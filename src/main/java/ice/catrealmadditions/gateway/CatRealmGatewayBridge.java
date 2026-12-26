@@ -20,6 +20,7 @@ public final class CatRealmGatewayBridge {
 		LOADING("同步中"),
 		LOADED("已同步"),
 		UNSUPPORTED("伺服器未提供"),
+		SKIPPED("已略過（偵測到官方模組）"),
 		FAILED("同步失敗");
 
 		private final String displayName;
@@ -35,6 +36,8 @@ public final class CatRealmGatewayBridge {
 
 	private static boolean initialized;
 	private static volatile boolean gatewayReady;
+	private static volatile boolean itemsSkipped;
+	private static volatile boolean emojisSkipped;
 	private static volatile SyncState itemsState = SyncState.IDLE;
 	private static volatile SyncState emojisState = SyncState.IDLE;
 	private static volatile @Nullable String lastItemsError;
@@ -58,55 +61,81 @@ public final class CatRealmGatewayBridge {
 		emojisClearedHandler = onCleared;
 	}
 
-	public static void init() {
+	public static void init(boolean skipItems, boolean skipEmojis) {
 		if (initialized) {
 			return;
 		}
 		initialized = true;
+		itemsSkipped = skipItems;
+		emojisSkipped = skipEmojis;
+		if (skipItems) {
+			itemsState = SyncState.SKIPPED;
+		}
+		if (skipEmojis) {
+			emojisState = SyncState.SKIPPED;
+		}
 
 		CatrealmGateway gateway = CatrealmGateway.get();
 		gateway.onReady(() -> {
 			gatewayReady = true;
-			CatRealmAdditionsClient.LOGGER.info("[CRAdd] CatrealmGateway ready; requesting items and emojis.");
-			requestConfiguredSections();
+			if (!itemsSkipped || !emojisSkipped) {
+				CatRealmAdditionsClient.LOGGER.info("[CRAdd] CatrealmGateway ready; requesting configured sections.");
+				requestConfiguredSections();
+			}
 		});
 
 		gateway.onClosed(() -> {
 			gatewayReady = false;
-			itemsState = SyncState.IDLE;
-			emojisState = SyncState.IDLE;
+			if (!itemsSkipped) {
+				itemsState = SyncState.IDLE;
+			}
+			if (!emojisSkipped) {
+				emojisState = SyncState.IDLE;
+			}
 			lastItemsError = null;
 			lastEmojisError = null;
-			if (itemsClearedHandler != null) {
+			if (!itemsSkipped && itemsClearedHandler != null) {
 				itemsClearedHandler.run();
 			}
-			if (emojisClearedHandler != null) {
+			if (!emojisSkipped && emojisClearedHandler != null) {
 				emojisClearedHandler.run();
 			}
 			CatRealmAdditionsClient.LOGGER.info("[CRAdd] CatrealmGateway closed; cleared synced data.");
 		});
 
-		gateway.items().onLoaded(() -> {
-			List<CustomItem> items = gateway.items().all();
-			itemsState = SyncState.LOADED;
-			lastItemsError = null;
-			if (itemsLoadedHandler != null) {
-				itemsLoadedHandler.accept(items);
-			}
-		});
+		if (!itemsSkipped) {
+			gateway.items().onLoaded(() -> {
+				List<CustomItem> items = gateway.items().all();
+				itemsState = SyncState.LOADED;
+				lastItemsError = null;
+				if (itemsLoadedHandler != null) {
+					itemsLoadedHandler.accept(items);
+				}
+			});
+		}
 
-		gateway.emojis().onLoaded(() -> {
-			List<Emoji> emojis = gateway.emojis().all();
-			emojisState = SyncState.LOADED;
-			lastEmojisError = null;
-			if (emojisLoadedHandler != null) {
-				emojisLoadedHandler.accept(emojis);
-			}
-		});
+		if (!emojisSkipped) {
+			gateway.emojis().onLoaded(() -> {
+				List<Emoji> emojis = gateway.emojis().all();
+				emojisState = SyncState.LOADED;
+				lastEmojisError = null;
+				if (emojisLoadedHandler != null) {
+					emojisLoadedHandler.accept(emojis);
+				}
+			});
+		}
 	}
 
 	public static boolean isGatewayReady() {
 		return gatewayReady && CatrealmGateway.get().isReady();
+	}
+
+	public static boolean isItemsSkipped() {
+		return itemsSkipped;
+	}
+
+	public static boolean isEmojisSkipped() {
+		return emojisSkipped;
 	}
 
 	public static SyncState getItemsState() {
@@ -125,17 +154,24 @@ public final class CatRealmGatewayBridge {
 		return lastEmojisError;
 	}
 
-	public static void requestConfiguredSections() {
+	public static boolean requestConfiguredSections() {
 		CatRealmConfig config = CatRealmConfig.get();
-		if (config.specialSync.enabled) {
+		boolean requested = false;
+		if (!itemsSkipped && config.specialSync.enabled) {
 			requestItems();
+			requested = true;
 		}
-		if (config.emojiSync.enabled) {
+		if (!emojisSkipped && config.emojiSync.enabled) {
 			requestEmojis();
+			requested = true;
 		}
+		return requested;
 	}
 
 	public static CompletableFuture<Void> requestItems() {
+		if (itemsSkipped) {
+			return CompletableFuture.completedFuture(null);
+		}
 		CatrealmGateway gateway = CatrealmGateway.get();
 		if (!gateway.isReady()) {
 			return CompletableFuture.failedFuture(new IllegalStateException("CatrealmGateway is not ready"));
@@ -161,6 +197,9 @@ public final class CatRealmGatewayBridge {
 	}
 
 	public static CompletableFuture<Void> requestEmojis() {
+		if (emojisSkipped) {
+			return CompletableFuture.completedFuture(null);
+		}
 		CatrealmGateway gateway = CatrealmGateway.get();
 		if (!gateway.isReady()) {
 			return CompletableFuture.failedFuture(new IllegalStateException("CatrealmGateway is not ready"));

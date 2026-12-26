@@ -56,34 +56,48 @@ public final class CatRealmCommands {
 		String rawAddress = CatRealmServerTracker.getCurrentRawAddress();
 		String addressDisplay = rawAddress.isEmpty() ? "無" : rawAddress;
 
-		SpecialSyncManager.Snapshot itemSnap = SpecialSyncManager.getSnapshot();
-		EmojiSyncManager.Snapshot emojiSnap = EmojiSyncManager.getSnapshot();
-		EmojiImageCache cache = EmojiImageCache.get();
-
 		source.sendFeedback(prefix().append(Component.literal("目前狀態：").withStyle(ChatFormatting.WHITE)));
 		source.sendFeedback(Component.literal(" - 伺服器: " + (state.onCatRealm() ? "貓域" : "非貓域伺服器") + " (" + addressDisplay + ")").withStyle(ChatFormatting.GRAY));
 		source.sendFeedback(Component.literal(" - 環境: " + state.environmentDisplayName()).withStyle(ChatFormatting.GRAY));
 		source.sendFeedback(Component.literal(" - Gateway: " + (CatRealmGatewayBridge.isGatewayReady() ? "已就緒" : "未連線")).withStyle(ChatFormatting.GRAY));
-		source.sendFeedback(Component.literal(
-				" - SpecialSync: " + CatRealmGatewayBridge.getItemsState().displayName()
-						+ "（物品 " + itemSnap.itemCount() + " 種 / 款式 " + itemSnap.variantCount()
-						+ " 個 / 啟用頁籤 " + itemSnap.activeCategoryCount() + " 個）"
-		).withStyle(ChatFormatting.GRAY));
-		source.sendFeedback(Component.literal(
-				" - EmojiSync: " + CatRealmGatewayBridge.getEmojisState().displayName()
-						+ "（表情 " + emojiSnap.emojiCount() + " 個 / 貼圖 " + emojiSnap.stickerCount()
-						+ " 張 / 快取 GPU " + cache.getLoadedGpuTextureCount()
-						+ "・磁碟 " + cache.getDiskCacheFileCount() + "）"
-		).withStyle(ChatFormatting.GRAY));
+		if (CatRealmGatewayBridge.isItemsSkipped()) {
+			source.sendFeedback(Component.literal(" - SpecialSync: 已略過（偵測到官方模組 special_sync）").withStyle(ChatFormatting.GRAY));
+		} else {
+			SpecialSyncManager.Snapshot itemSnap = SpecialSyncManager.getSnapshot();
+			source.sendFeedback(Component.literal(
+					" - SpecialSync: " + CatRealmGatewayBridge.getItemsState().displayName()
+							+ "（物品 " + itemSnap.itemCount() + " 種 / 款式 " + itemSnap.variantCount()
+							+ " 個 / 啟用頁籤 " + itemSnap.activeCategoryCount() + " 個）"
+			).withStyle(ChatFormatting.GRAY));
+		}
+		if (CatRealmGatewayBridge.isEmojisSkipped()) {
+			source.sendFeedback(Component.literal(" - EmojiSync: 已略過（偵測到官方模組 emoji_sync）").withStyle(ChatFormatting.GRAY));
+		} else {
+			EmojiSyncManager.Snapshot emojiSnap = EmojiSyncManager.getSnapshot();
+			EmojiImageCache cache = EmojiImageCache.get();
+			source.sendFeedback(Component.literal(
+					" - EmojiSync: " + CatRealmGatewayBridge.getEmojisState().displayName()
+							+ "（表情 " + emojiSnap.emojiCount() + " 個 / 貼圖 " + emojiSnap.stickerCount()
+							+ " 張 / 快取 GPU " + cache.getLoadedGpuTextureCount()
+							+ "・磁碟 " + cache.getDiskCacheFileCount() + "）"
+			).withStyle(ChatFormatting.GRAY));
+		}
 		return 1;
 	}
 
 	private static int triggerSync(FabricClientCommandSource source) {
+		if (CatRealmGatewayBridge.isItemsSkipped() && CatRealmGatewayBridge.isEmojisSkipped()) {
+			source.sendFeedback(prefix().append(Component.literal("偵測到官方 SpecialSync 與 EmojiSync，已自動略過內建同步。").withStyle(ChatFormatting.YELLOW)));
+			return 0;
+		}
 		if (!CatRealmGatewayBridge.isGatewayReady()) {
 			source.sendFeedback(prefix().append(Component.literal("目前未連上貓域 Gateway，無法同步。").withStyle(ChatFormatting.RED)));
 			return 0;
 		}
-		CatRealmGatewayBridge.requestConfiguredSections();
+		if (!CatRealmGatewayBridge.requestConfiguredSections()) {
+			source.sendFeedback(prefix().append(Component.literal("目前沒有啟用且需同步的項目。").withStyle(ChatFormatting.YELLOW)));
+			return 0;
+		}
 		source.sendFeedback(prefix().append(Component.literal("已重新請求貓域自訂物品與表情資料（30 秒內重複請求將沿用伺服器快取）。").withStyle(ChatFormatting.GREEN)));
 		return 1;
 	}

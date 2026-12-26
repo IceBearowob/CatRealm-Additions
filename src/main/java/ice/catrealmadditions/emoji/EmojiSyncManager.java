@@ -90,7 +90,7 @@ public final class EmojiSyncManager {
 	}
 
 	public static boolean shouldShowChatButton() {
-		if (!CatRealmConfig.get().emojiSync.enabled) {
+		if (!initialized || !CatRealmConfig.get().emojiSync.enabled) {
 			return false;
 		}
 		return CatRealmServerTracker.isOnCatRealm()

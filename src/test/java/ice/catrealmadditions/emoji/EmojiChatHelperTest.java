@@ -149,4 +149,9 @@ class EmojiChatHelperTest {
 		assertEquals(List.of("/cradd status"), EmojiChatHelper.splitMessageForCatRealm("/cradd status"));
 		assertEquals(List.of("純文字訊息"), EmojiChatHelper.splitMessageForCatRealm("純文字訊息"));
 	}
+
+	@Test
+	void chatButtonHiddenWhenEmojiSyncNotInitialized() {
+		assertFalse(EmojiSyncManager.shouldShowChatButton());
+	}
 }
