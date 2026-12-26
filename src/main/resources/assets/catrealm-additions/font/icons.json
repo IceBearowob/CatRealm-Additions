@@ -1,0 +1,22 @@
+{
+	"providers": [
+		{
+			"type": "bitmap",
+			"file": "catrealm-additions:font/left_click.png",
+			"ascent": 8,
+			"height": 9,
+			"chars": [
+				"\uE001"
+			]
+		},
+		{
+			"type": "bitmap",
+			"file": "catrealm-additions:font/command.png",
+			"ascent": 8,
+			"height": 9,
+			"chars": [
+				"\uE002"
+			]
+		}
+	]
+}

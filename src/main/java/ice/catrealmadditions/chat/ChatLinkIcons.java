@@ -1,0 +1,56 @@
+package ice.catrealmadditions.chat;
+
+import ice.catrealmadditions.CatRealmAdditionsClient;
+import net.minecraft.ChatFormatting;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.FontDescription;
+import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.network.chat.Style;
+import net.minecraft.resources.Identifier;
+
+/**
+ * Provides custom bitmap-font icons (left-click mouse and terminal command prompt)
+ * for chat hover tooltips and confirmation screens.
+ */
+public final class ChatLinkIcons {
+	public static final Identifier FONT_ID = Identifier.fromNamespaceAndPath(CatRealmAdditionsClient.MOD_ID, "icons");
+	public static final FontDescription ICON_FONT = new FontDescription.Resource(FONT_ID);
+	public static final String LEFT_CLICK_GLYPH = "\uE001";
+	public static final String COMMAND_GLYPH = "\uE002";
+
+	private ChatLinkIcons() {
+	}
+
+	public static MutableComponent leftClickIcon() {
+		return Component.literal(LEFT_CLICK_GLYPH)
+				.withStyle(Style.EMPTY.withFont(ICON_FONT).withColor(ChatFormatting.WHITE));
+	}
+
+	public static MutableComponent commandIcon() {
+		return Component.literal(COMMAND_GLYPH)
+				.withStyle(Style.EMPTY.withFont(ICON_FONT).withColor(ChatFormatting.WHITE));
+	}
+
+	public static MutableComponent actionHint(Component label) {
+		return Component.empty()
+				.append(leftClickIcon())
+				.append(Component.literal(" ").withStyle(ChatFormatting.WHITE))
+				.append(label);
+	}
+
+	public static MutableComponent commandPreview(String commandWithSlash) {
+		return Component.empty()
+				.append(commandIcon())
+				.append(Component.literal(" " + commandWithSlash).withStyle(ChatFormatting.DARK_GRAY));
+	}
+
+	public static MutableComponent commandChip(String commandWithSlash) {
+		return Component.empty()
+				.append(commandIcon())
+				.append(Component.literal(" " + commandWithSlash)
+						.withStyle(Style.EMPTY.withColor(ChatFormatting.GRAY)
+								.withBold(false)
+								.withItalic(false)
+								.withUnderlined(false)));
+	}
+}

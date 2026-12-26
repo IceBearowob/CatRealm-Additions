@@ -1,6 +1,8 @@
 package ice.catrealmadditions;
 
 import com.mojang.blaze3d.platform.InputConstants;
+import ice.catrealmadditions.chat.ChatLinkService;
+import ice.catrealmadditions.chat.GatewayPlayerIndex;
 import ice.catrealmadditions.command.CatRealmCommands;
 import ice.catrealmadditions.config.CatRealmConfig;
 import ice.catrealmadditions.config.CatRealmConfigScreen;
@@ -77,6 +79,8 @@ public final class CatRealmAdditionsClient implements ClientModInitializer {
 		}
 
 		CatRealmGatewayBridge.init(skipSpecialSync, skipEmojiSync);
+		GatewayPlayerIndex.init();
+		ChatLinkService.init();
 		CatRealmCommands.init();
 		LOGGER.info("CatRealm Additions client initialized.");
 	}

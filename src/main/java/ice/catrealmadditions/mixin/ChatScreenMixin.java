@@ -1,6 +1,7 @@
 package ice.catrealmadditions.mixin;
 
 import cat.realm.gateway.api.Emoji;
+import ice.catrealmadditions.chat.ChatLinkService;
 import ice.catrealmadditions.config.CatRealmConfig;
 import ice.catrealmadditions.emoji.EmojiChatDispatcher;
 import ice.catrealmadditions.emoji.EmojiChatHelper;
@@ -12,7 +13,9 @@ import net.minecraft.client.gui.screens.ChatScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
+import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.Style;
 import org.jspecify.annotations.Nullable;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -278,6 +281,21 @@ public abstract class ChatScreenMixin extends Screen {
 			if (catrealmadditions$picker.keyPressed(event)) {
 				cir.setReturnValue(true);
 			}
+		}
+	}
+
+	@Inject(method = "handleComponentClicked", at = @At("HEAD"), cancellable = true)
+	private void catrealmadditions$onHandleComponentClicked(
+			Style style,
+			boolean insertionMode,
+			CallbackInfoReturnable<Boolean> cir
+	) {
+		if (insertionMode || this.minecraft == null) {
+			return;
+		}
+		if (style.getClickEvent() instanceof ClickEvent.Custom custom
+				&& ChatLinkService.handleCustomClick(custom, this.minecraft)) {
+			cir.setReturnValue(true);
 		}
 	}
 

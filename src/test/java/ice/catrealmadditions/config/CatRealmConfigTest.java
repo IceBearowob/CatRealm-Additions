@@ -19,18 +19,26 @@ class CatRealmConfigTest {
 		assertTrue(config.emojiSync.closeChatAfterSend);
 		assertEquals(1050, config.emojiSync.splitSendIntervalMs);
 		assertEquals(24, config.emojiSync.maxRecentEmojis);
+		assertTrue(config.chatLinks.enabled);
+		assertTrue(config.chatLinks.commandLinks);
+		assertTrue(config.chatLinks.playerLinks);
+		assertTrue(config.chatLinks.showPlayerUuid);
+		assertTrue(config.chatLinks.mailLinks);
 	}
 
 	@Test
 	void sanitizeClampsOutOfRangeValuesAndRecoversNullSections() {
 		CatRealmConfig config = new CatRealmConfig();
 		config.specialSync = null;
+		config.chatLinks = null;
 		config.emojiSync.splitSendIntervalMs = 99999;
 		config.emojiSync.maxRecentEmojis = -5;
 		config.sanitize();
 
 		assertTrue(config.specialSync.enabled);
 		assertTrue(config.specialSync.addToVanillaTabs);
+		assertTrue(config.chatLinks.enabled);
+		assertTrue(config.chatLinks.mailLinks);
 		assertEquals(10000, config.emojiSync.splitSendIntervalMs);
 		assertEquals(0, config.emojiSync.maxRecentEmojis);
 
@@ -81,8 +89,10 @@ class CatRealmConfigTest {
 		CatRealmConfig draft = original.copy();
 		draft.specialSync.enabled = false;
 		draft.emojiSync.maxRecentEmojis = 8;
+		draft.chatLinks.commandLinks = false;
 
 		assertTrue(original.specialSync.enabled);
 		assertEquals(24, original.emojiSync.maxRecentEmojis);
+		assertTrue(original.chatLinks.commandLinks);
 	}
 }

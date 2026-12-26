@@ -3,6 +3,8 @@ package ice.catrealmadditions.command;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import ice.catrealmadditions.CatRealmAdditionsClient;
+import ice.catrealmadditions.chat.ChatLinkService;
+import ice.catrealmadditions.chat.GatewayPlayerIndex;
 import ice.catrealmadditions.config.CatRealmConfig;
 import ice.catrealmadditions.emoji.EmojiImageCache;
 import ice.catrealmadditions.emoji.EmojiSyncManager;
@@ -44,7 +46,12 @@ public final class CatRealmCommands {
 						.executes(ctx -> triggerSync(ctx.getSource())))
 				.then(ClientCommands.literal("cache")
 						.then(ClientCommands.literal("clear")
-								.executes(ctx -> clearEmojiCache(ctx.getSource()))));
+								.executes(ctx -> clearEmojiCache(ctx.getSource()))))
+				.then(ClientCommands.literal("chat")
+						.then(ClientCommands.literal("test")
+								.executes(ctx -> sendChatLinkTest(ctx.getSource())))
+						.then(ClientCommands.literal("debug")
+								.executes(ctx -> toggleChatDebug(ctx.getSource()))));
 
 		dispatcher.register(root);
 	}
@@ -55,6 +62,7 @@ public final class CatRealmCommands {
 		source.sendFeedback(Component.literal(" - /cradd status : 查看貓域伺服器連線、Gateway 與同步狀態").withStyle(ChatFormatting.GRAY));
 		source.sendFeedback(Component.literal(" - /cradd sync : 重新向 CatrealmGateway 請求貓域物品與表情資料").withStyle(ChatFormatting.GRAY));
 		source.sendFeedback(Component.literal(" - /cradd cache clear : 清除本機表情與貼圖快取").withStyle(ChatFormatting.GRAY));
+		source.sendFeedback(Component.literal(" - /cradd chat test : 在本地聊天欄輸出聊天點擊測試訊息").withStyle(ChatFormatting.GRAY));
 		return 1;
 	}
 
@@ -100,6 +108,15 @@ public final class CatRealmCommands {
 							+ "・磁碟 " + cache.getDiskCacheFileCount() + "）"
 			).withStyle(ChatFormatting.GRAY));
 		}
+		CatRealmConfig.ChatLinksConfig chatCfg = CatRealmConfig.get().chatLinks;
+		GatewayPlayerIndex.Snapshot playerSnap = GatewayPlayerIndex.getSnapshot();
+		source.sendFeedback(Component.literal(
+				" - ChatLinks: " + (chatCfg.enabled ? "啟用" : "停用")
+						+ "（指令 " + (chatCfg.commandLinks ? "開" : "關")
+						+ " / 玩家 " + (chatCfg.playerLinks ? "開" : "關")
+						+ " / 郵件 " + (chatCfg.mailLinks ? "開" : "關")
+						+ " / Gateway 玩家索引 " + playerSnap.playerCount() + " 人）"
+		).withStyle(ChatFormatting.GRAY));
 		return 1;
 	}
 
@@ -123,6 +140,19 @@ public final class CatRealmCommands {
 	private static int clearEmojiCache(FabricClientCommandSource source) {
 		int deleted = EmojiImageCache.get().clearAllCaches();
 		source.sendFeedback(prefix().append(Component.literal("已清除表情與貼圖快取（刪除 " + deleted + " 個快取檔）。").withStyle(ChatFormatting.GREEN)));
+		return 1;
+	}
+
+	private static int sendChatLinkTest(FabricClientCommandSource source) {
+		ChatLinkService.sendTestMessages(source);
+		return 1;
+	}
+
+	private static int toggleChatDebug(FabricClientCommandSource source) {
+		boolean enabled = ChatLinkService.toggleDebugLogging();
+		source.sendFeedback(prefix().append(Component.literal(
+				enabled ? "已開啟聊天元件結構除錯紀錄（輸出至 latest.log）。" : "已關閉聊天元件結構除錯紀錄。"
+		).withStyle(enabled ? ChatFormatting.YELLOW : ChatFormatting.GRAY)));
 		return 1;
 	}
 

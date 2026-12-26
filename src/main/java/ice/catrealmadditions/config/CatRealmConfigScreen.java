@@ -48,6 +48,11 @@ public final class CatRealmConfigScreen extends Screen {
 	private @Nullable CycleButton<Boolean> closeChatBtn;
 	private @Nullable IntSlider maxRecentSlider;
 	private @Nullable IntSlider splitIntervalSlider;
+	private @Nullable CycleButton<Boolean> chatLinksEnabledBtn;
+	private @Nullable CycleButton<Boolean> chatCommandLinksBtn;
+	private @Nullable CycleButton<Boolean> chatPlayerLinksBtn;
+	private @Nullable CycleButton<Boolean> chatPlayerUuidBtn;
+	private @Nullable CycleButton<Boolean> chatMailLinksBtn;
 	private @Nullable Button syncNowBtn;
 	private @Nullable Button clearCacheBtn;
 	private @Nullable StringWidget actionFeedbackLabel;
@@ -201,7 +206,52 @@ public final class CatRealmConfigScreen extends Screen {
 		this.list.addRow(new PairRow(this.keepPrefixBtn, this.closeChatBtn));
 		this.list.addRow(new PairRow(this.maxRecentSlider, this.splitIntervalSlider));
 
-		// Section 3: Maintenance
+		// Section 3: Chat Links
+		this.list.addRow(headerEntry(Component.translatable("gui.catrealm-additions.config.section.chat_links")
+				.withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD)));
+
+		this.chatLinksEnabledBtn = toggle(
+				"gui.catrealm-additions.config.chat_links.enabled",
+				"gui.catrealm-additions.config.chat_links.enabled.tooltip",
+				this.draft.chatLinks.enabled,
+				val -> {
+					this.draft.chatLinks.enabled = val;
+					refreshWidgetStates();
+				}
+		);
+		this.chatCommandLinksBtn = toggle(
+				"gui.catrealm-additions.config.chat_links.commands",
+				"gui.catrealm-additions.config.chat_links.commands.tooltip",
+				this.draft.chatLinks.commandLinks,
+				val -> this.draft.chatLinks.commandLinks = val
+		);
+		this.chatPlayerLinksBtn = toggle(
+				"gui.catrealm-additions.config.chat_links.players",
+				"gui.catrealm-additions.config.chat_links.players.tooltip",
+				this.draft.chatLinks.playerLinks,
+				val -> {
+					this.draft.chatLinks.playerLinks = val;
+					refreshWidgetStates();
+				}
+		);
+		this.chatPlayerUuidBtn = toggle(
+				"gui.catrealm-additions.config.chat_links.player_uuid",
+				"gui.catrealm-additions.config.chat_links.player_uuid.tooltip",
+				this.draft.chatLinks.showPlayerUuid,
+				val -> this.draft.chatLinks.showPlayerUuid = val
+		);
+		this.chatMailLinksBtn = toggle(
+				"gui.catrealm-additions.config.chat_links.mail",
+				"gui.catrealm-additions.config.chat_links.mail.tooltip",
+				this.draft.chatLinks.mailLinks,
+				val -> this.draft.chatLinks.mailLinks = val
+		);
+
+		this.list.addRow(new PairRow(this.chatLinksEnabledBtn, this.chatCommandLinksBtn));
+		this.list.addRow(new PairRow(this.chatPlayerLinksBtn, this.chatPlayerUuidBtn));
+		this.list.addRow(new PairRow(this.chatMailLinksBtn, null));
+
+		// Section 4: Maintenance
 		this.list.addRow(headerEntry(Component.translatable("gui.catrealm-additions.config.section.maintenance")
 				.withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD)));
 
@@ -248,6 +298,7 @@ public final class CatRealmConfigScreen extends Screen {
 		boolean emojisSkipped = CatRealmGatewayBridge.isEmojisSkipped();
 		boolean specialActive = !itemsSkipped && this.draft.specialSync.enabled;
 		boolean emojiActive = !emojisSkipped && this.draft.emojiSync.enabled;
+		boolean chatLinksActive = this.draft.chatLinks.enabled;
 
 		if (this.specialEnabledBtn != null) {
 			this.specialEnabledBtn.active = !itemsSkipped;
@@ -276,6 +327,19 @@ public final class CatRealmConfigScreen extends Screen {
 		}
 		if (this.splitIntervalSlider != null) {
 			this.splitIntervalSlider.active = emojiActive;
+		}
+
+		if (this.chatCommandLinksBtn != null) {
+			this.chatCommandLinksBtn.active = chatLinksActive;
+		}
+		if (this.chatPlayerLinksBtn != null) {
+			this.chatPlayerLinksBtn.active = chatLinksActive;
+		}
+		if (this.chatPlayerUuidBtn != null) {
+			this.chatPlayerUuidBtn.active = chatLinksActive && this.draft.chatLinks.playerLinks;
+		}
+		if (this.chatMailLinksBtn != null) {
+			this.chatMailLinksBtn.active = chatLinksActive;
 		}
 
 		if (this.syncNowBtn != null) {
@@ -342,6 +406,21 @@ public final class CatRealmConfigScreen extends Screen {
 		}
 		if (this.splitIntervalSlider != null) {
 			this.splitIntervalSlider.setIntValue(this.draft.emojiSync.splitSendIntervalMs);
+		}
+		if (this.chatLinksEnabledBtn != null) {
+			this.chatLinksEnabledBtn.setValue(this.draft.chatLinks.enabled);
+		}
+		if (this.chatCommandLinksBtn != null) {
+			this.chatCommandLinksBtn.setValue(this.draft.chatLinks.commandLinks);
+		}
+		if (this.chatPlayerLinksBtn != null) {
+			this.chatPlayerLinksBtn.setValue(this.draft.chatLinks.playerLinks);
+		}
+		if (this.chatPlayerUuidBtn != null) {
+			this.chatPlayerUuidBtn.setValue(this.draft.chatLinks.showPlayerUuid);
+		}
+		if (this.chatMailLinksBtn != null) {
+			this.chatMailLinksBtn.setValue(this.draft.chatLinks.mailLinks);
 		}
 		refreshWidgetStates();
 		setFeedback(Component.translatable("gui.catrealm-additions.config.feedback.reset")

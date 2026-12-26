@@ -27,6 +27,7 @@ public final class CatRealmConfig {
 
 	public SpecialSyncConfig specialSync = new SpecialSyncConfig();
 	public EmojiSyncConfig emojiSync = new EmojiSyncConfig();
+	public ChatLinksConfig chatLinks = new ChatLinksConfig();
 
 	public static final class SpecialSyncConfig {
 		public boolean enabled = true;
@@ -62,6 +63,24 @@ public final class CatRealmConfig {
 		}
 	}
 
+	public static final class ChatLinksConfig {
+		public boolean enabled = true;
+		public boolean commandLinks = true;
+		public boolean playerLinks = true;
+		public boolean showPlayerUuid = true;
+		public boolean mailLinks = true;
+
+		public ChatLinksConfig copy() {
+			ChatLinksConfig copy = new ChatLinksConfig();
+			copy.enabled = enabled;
+			copy.commandLinks = commandLinks;
+			copy.playerLinks = playerLinks;
+			copy.showPlayerUuid = showPlayerUuid;
+			copy.mailLinks = mailLinks;
+			return copy;
+		}
+	}
+
 	public static CatRealmConfig get() {
 		return instance;
 	}
@@ -74,6 +93,7 @@ public final class CatRealmConfig {
 		CatRealmConfig copy = new CatRealmConfig();
 		copy.specialSync = specialSync != null ? specialSync.copy() : new SpecialSyncConfig();
 		copy.emojiSync = emojiSync != null ? emojiSync.copy() : new EmojiSyncConfig();
+		copy.chatLinks = chatLinks != null ? chatLinks.copy() : new ChatLinksConfig();
 		copy.sanitize();
 		return copy;
 	}
@@ -172,6 +192,9 @@ public final class CatRealmConfig {
 		}
 		if (emojiSync == null) {
 			emojiSync = new EmojiSyncConfig();
+		}
+		if (chatLinks == null) {
+			chatLinks = new ChatLinksConfig();
 		}
 		emojiSync.splitSendIntervalMs = Math.clamp(emojiSync.splitSendIntervalMs, 0, 10000);
 		emojiSync.maxRecentEmojis = Math.clamp(emojiSync.maxRecentEmojis, 0, 128);
