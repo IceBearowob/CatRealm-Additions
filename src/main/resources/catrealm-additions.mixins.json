@@ -3,7 +3,10 @@
 	"package": "ice.catrealmadditions.mixin",
 	"compatibilityLevel": "JAVA_25",
 	"client": [
-		"ClientPacketListenerMixin"
+		"ChatScreenMixin",
+		"ClientPacketListenerMixin",
+		"CreativeModeTabAccessor",
+		"CreativeModeTabsAccessor"
 	],
 	"injectors": {
 		"defaultRequire": 1

@@ -53,7 +53,7 @@ public final class CatRealmServerTracker {
 		return currentRawAddress;
 	}
 
-	public static void registerListener(Consumer<CatRealmServerState> listener) {
+	public static void registerListener(@Nullable Consumer<CatRealmServerState> listener) {
 		if (listener != null) {
 			LISTENERS.add(listener);
 		}
@@ -105,24 +105,24 @@ public final class CatRealmServerTracker {
 		return TEST_PATCH_PATTERN.matcher(stripped).find();
 	}
 
-	public static boolean isCatRealmAddress(String rawAddress) {
+	public static boolean isCatRealmAddress(@Nullable String rawAddress) {
 		String host = normalizeHost(rawAddress);
 		return !host.isEmpty() && matchesDomain(host, BASE_DOMAIN);
 	}
 
-	public static boolean isTestAddress(String rawAddress) {
+	public static boolean isTestAddress(@Nullable String rawAddress) {
 		String host = normalizeHost(rawAddress);
 		return !host.isEmpty() && matchesDomain(host, TEST_DOMAIN);
 	}
 
-	private static void updateFromClient(Minecraft client, ClientPacketListener handler) {
+	private static void updateFromClient(Minecraft client, @Nullable ClientPacketListener handler) {
 		ServerData serverData = client.getCurrentServer();
 		if (serverData == null && handler != null) {
 			serverData = handler.getServerData();
 		}
 
 		CatRealmServerState nextState;
-		if (serverData != null && serverData.ip != null) {
+		if (serverData != null && !serverData.ip.isBlank()) {
 			currentRawAddress = serverData.ip;
 			boolean onCatRealm = isCatRealmAddress(serverData.ip);
 			boolean testServer = onCatRealm && isTestAddress(serverData.ip);
@@ -155,7 +155,7 @@ public final class CatRealmServerTracker {
 		}
 	}
 
-	private static String normalizeHost(String rawAddress) {
+	private static String normalizeHost(@Nullable String rawAddress) {
 		if (rawAddress == null || rawAddress.isBlank()) {
 			return "";
 		}

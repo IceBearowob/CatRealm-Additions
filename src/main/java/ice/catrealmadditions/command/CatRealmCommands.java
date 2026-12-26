@@ -2,15 +2,18 @@ package ice.catrealmadditions.command;
 
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
+import ice.catrealmadditions.emoji.EmojiImageCache;
+import ice.catrealmadditions.emoji.EmojiSyncManager;
+import ice.catrealmadditions.gateway.CatRealmGatewayBridge;
 import ice.catrealmadditions.server.CatRealmServerState;
 import ice.catrealmadditions.server.CatRealmServerTracker;
+import ice.catrealmadditions.special.SpecialSyncManager;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
-import org.jspecify.annotations.NonNull;
 
 /**
  * Registers client-side commands under /catrealmadditions and /cradd.
@@ -26,18 +29,25 @@ public final class CatRealmCommands {
 		});
 	}
 
-	private static void registerRoot(CommandDispatcher<FabricClientCommandSource> dispatcher, @NonNull String rootName) {
+	private static void registerRoot(CommandDispatcher<FabricClientCommandSource> dispatcher, String rootName) {
 		LiteralArgumentBuilder<FabricClientCommandSource> root = ClientCommands.literal(rootName)
 				.executes(ctx -> sendHelp(ctx.getSource()))
 				.then(ClientCommands.literal("status")
-						.executes(ctx -> sendStatus(ctx.getSource())));
+						.executes(ctx -> sendStatus(ctx.getSource())))
+				.then(ClientCommands.literal("sync")
+						.executes(ctx -> triggerSync(ctx.getSource())))
+				.then(ClientCommands.literal("cache")
+						.then(ClientCommands.literal("clear")
+								.executes(ctx -> clearEmojiCache(ctx.getSource()))));
 
 		dispatcher.register(root);
 	}
 
 	private static int sendHelp(FabricClientCommandSource source) {
 		source.sendFeedback(prefix().append(Component.literal("可用指令（亦可使用 /cradd）：").withStyle(ChatFormatting.WHITE)));
-		source.sendFeedback(Component.literal(" - /cradd status : 查看貓域伺服器連線與環境狀態").withStyle(ChatFormatting.GRAY));
+		source.sendFeedback(Component.literal(" - /cradd status : 查看貓域伺服器連線、Gateway 與同步狀態").withStyle(ChatFormatting.GRAY));
+		source.sendFeedback(Component.literal(" - /cradd sync : 重新向 CatrealmGateway 請求貓域物品與表情資料").withStyle(ChatFormatting.GRAY));
+		source.sendFeedback(Component.literal(" - /cradd cache clear : 清除本機表情與貼圖快取").withStyle(ChatFormatting.GRAY));
 		return 1;
 	}
 
@@ -46,9 +56,41 @@ public final class CatRealmCommands {
 		String rawAddress = CatRealmServerTracker.getCurrentRawAddress();
 		String addressDisplay = rawAddress.isEmpty() ? "無" : rawAddress;
 
+		SpecialSyncManager.Snapshot itemSnap = SpecialSyncManager.getSnapshot();
+		EmojiSyncManager.Snapshot emojiSnap = EmojiSyncManager.getSnapshot();
+		EmojiImageCache cache = EmojiImageCache.get();
+
 		source.sendFeedback(prefix().append(Component.literal("目前狀態：").withStyle(ChatFormatting.WHITE)));
 		source.sendFeedback(Component.literal(" - 伺服器: " + (state.onCatRealm() ? "貓域" : "非貓域伺服器") + " (" + addressDisplay + ")").withStyle(ChatFormatting.GRAY));
 		source.sendFeedback(Component.literal(" - 環境: " + state.environmentDisplayName()).withStyle(ChatFormatting.GRAY));
+		source.sendFeedback(Component.literal(" - Gateway: " + (CatRealmGatewayBridge.isGatewayReady() ? "已就緒" : "未連線")).withStyle(ChatFormatting.GRAY));
+		source.sendFeedback(Component.literal(
+				" - SpecialSync: " + CatRealmGatewayBridge.getItemsState().displayName()
+						+ "（物品 " + itemSnap.itemCount() + " 種 / 款式 " + itemSnap.variantCount()
+						+ " 個 / 啟用頁籤 " + itemSnap.activeCategoryCount() + " 個）"
+		).withStyle(ChatFormatting.GRAY));
+		source.sendFeedback(Component.literal(
+				" - EmojiSync: " + CatRealmGatewayBridge.getEmojisState().displayName()
+						+ "（表情 " + emojiSnap.emojiCount() + " 個 / 貼圖 " + emojiSnap.stickerCount()
+						+ " 張 / 快取 GPU " + cache.getLoadedGpuTextureCount()
+						+ "・磁碟 " + cache.getDiskCacheFileCount() + "）"
+		).withStyle(ChatFormatting.GRAY));
+		return 1;
+	}
+
+	private static int triggerSync(FabricClientCommandSource source) {
+		if (!CatRealmGatewayBridge.isGatewayReady()) {
+			source.sendFeedback(prefix().append(Component.literal("目前未連上貓域 Gateway，無法同步。").withStyle(ChatFormatting.RED)));
+			return 0;
+		}
+		CatRealmGatewayBridge.requestConfiguredSections();
+		source.sendFeedback(prefix().append(Component.literal("已重新請求貓域自訂物品與表情資料（30 秒內重複請求將沿用伺服器快取）。").withStyle(ChatFormatting.GREEN)));
+		return 1;
+	}
+
+	private static int clearEmojiCache(FabricClientCommandSource source) {
+		int deleted = EmojiImageCache.get().clearAllCaches();
+		source.sendFeedback(prefix().append(Component.literal("已清除表情與貼圖快取（刪除 " + deleted + " 個快取檔）。").withStyle(ChatFormatting.GREEN)));
 		return 1;
 	}
 
