@@ -4,7 +4,6 @@ import ice.catrealmadditions.CatRealmAdditionsClient;
 import ice.catrealmadditions.config.CatRealmConfig;
 import ice.catrealmadditions.server.CatRealmServerTracker;
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
-import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.ConfirmScreen;
@@ -46,17 +45,9 @@ public final class ChatLinkService {
 	}
 
 	public static void init() {
-		if (initialized) {
-			return;
-		}
+		// Incoming system and player messages are enhanced via ChatComponentMixin so
+		// ChatListener logs the original server text to latest.log without PUA icon glyphs.
 		initialized = true;
-
-		ClientReceiveMessageEvents.MODIFY_GAME.register((message, overlay) -> {
-			if (overlay) {
-				return message;
-			}
-			return transformIncoming(message);
-		});
 	}
 
 	public static ClickEvent.Custom createConfirmCommandClickEvent(String normalizedCommand) {
