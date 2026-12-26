@@ -37,7 +37,8 @@ public final class ChatComponentTransformer {
 		if (!context.config().enabled) {
 			return message;
 		}
-		return transformNode(message, context, false, null, false);
+		Component transformed = transformNode(message, context, false, null, false);
+		return WhisperReplyEnhancer.enhance(message, transformed, context);
 	}
 
 	private Component transformNode(

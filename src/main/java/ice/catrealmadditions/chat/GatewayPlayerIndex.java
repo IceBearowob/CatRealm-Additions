@@ -65,9 +65,18 @@ public final class GatewayPlayerIndex {
 	public record Snapshot(
 			Map<String, PlayerEntry> byLowerName,
 			Map<String, PlayerEntry> byLowerNick,
-			List<String> sortedNicks
+			List<String> sortedNicks,
+			Map<UUID, PlayerEntry> byUuid
 	) {
-		public static final Snapshot EMPTY = new Snapshot(Map.of(), Map.of(), List.of());
+		public static final Snapshot EMPTY = new Snapshot(Map.of(), Map.of(), List.of(), Map.of());
+
+		public Snapshot(
+				Map<String, PlayerEntry> byLowerName,
+				Map<String, PlayerEntry> byLowerNick,
+				List<String> sortedNicks
+		) {
+			this(byLowerName, byLowerNick, sortedNicks, indexByUuid(byLowerName.values()));
+		}
 
 		public int playerCount() {
 			return byLowerName.size();
@@ -85,6 +94,13 @@ public final class GatewayPlayerIndex {
 				return null;
 			}
 			return byLowerNick.get(nick.toLowerCase(Locale.ROOT));
+		}
+
+		public @Nullable PlayerEntry findByUuid(@Nullable UUID uuid) {
+			if (uuid == null) {
+				return null;
+			}
+			return byUuid.get(uuid);
 		}
 	}
 
@@ -275,7 +291,17 @@ public final class GatewayPlayerIndex {
 				.distinct()
 				.sorted((a, b) -> Integer.compare(b.length(), a.length()))
 				.toList();
-		return new Snapshot(Map.copyOf(byName), Map.copyOf(byNick), sortedNicks);
+		return new Snapshot(Map.copyOf(byName), Map.copyOf(byNick), sortedNicks, indexByUuid(byName.values()));
+	}
+
+	private static Map<UUID, PlayerEntry> indexByUuid(Collection<PlayerEntry> entries) {
+		Map<UUID, PlayerEntry> byUuid = new HashMap<>();
+		for (PlayerEntry entry : entries) {
+			if (entry.uuid() != null) {
+				byUuid.putIfAbsent(entry.uuid(), entry);
+			}
+		}
+		return Map.copyOf(byUuid);
 	}
 
 	private static @Nullable String normalizeNick(@Nullable String nick, String name) {

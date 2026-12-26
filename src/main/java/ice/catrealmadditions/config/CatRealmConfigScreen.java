@@ -53,6 +53,7 @@ public final class CatRealmConfigScreen extends Screen {
 	private @Nullable CycleButton<Boolean> chatPlayerLinksBtn;
 	private @Nullable CycleButton<Boolean> chatPlayerUuidBtn;
 	private @Nullable CycleButton<Boolean> chatMailLinksBtn;
+	private @Nullable CycleButton<Boolean> chatWhisperReplyBtn;
 	private @Nullable Button syncNowBtn;
 	private @Nullable Button clearCacheBtn;
 	private @Nullable StringWidget actionFeedbackLabel;
@@ -246,10 +247,16 @@ public final class CatRealmConfigScreen extends Screen {
 				this.draft.chatLinks.mailLinks,
 				val -> this.draft.chatLinks.mailLinks = val
 		);
+		this.chatWhisperReplyBtn = toggle(
+				"gui.catrealm-additions.config.chat_links.whisper_reply",
+				"gui.catrealm-additions.config.chat_links.whisper_reply.tooltip",
+				this.draft.chatLinks.whisperReply,
+				val -> this.draft.chatLinks.whisperReply = val
+		);
 
 		this.list.addRow(new PairRow(this.chatLinksEnabledBtn, this.chatCommandLinksBtn));
 		this.list.addRow(new PairRow(this.chatPlayerLinksBtn, this.chatPlayerUuidBtn));
-		this.list.addRow(new PairRow(this.chatMailLinksBtn, null));
+		this.list.addRow(new PairRow(this.chatMailLinksBtn, this.chatWhisperReplyBtn));
 
 		// Section 4: Maintenance
 		this.list.addRow(headerEntry(Component.translatable("gui.catrealm-additions.config.section.maintenance")
@@ -341,6 +348,9 @@ public final class CatRealmConfigScreen extends Screen {
 		if (this.chatMailLinksBtn != null) {
 			this.chatMailLinksBtn.active = chatLinksActive;
 		}
+		if (this.chatWhisperReplyBtn != null) {
+			this.chatWhisperReplyBtn.active = chatLinksActive;
+		}
 
 		if (this.syncNowBtn != null) {
 			boolean canSync = CatRealmGatewayBridge.isGatewayReady() && (!itemsSkipped || !emojisSkipped);
@@ -421,6 +431,9 @@ public final class CatRealmConfigScreen extends Screen {
 		}
 		if (this.chatMailLinksBtn != null) {
 			this.chatMailLinksBtn.setValue(this.draft.chatLinks.mailLinks);
+		}
+		if (this.chatWhisperReplyBtn != null) {
+			this.chatWhisperReplyBtn.setValue(this.draft.chatLinks.whisperReply);
 		}
 		refreshWidgetStates();
 		setFeedback(Component.translatable("gui.catrealm-additions.config.feedback.reset")

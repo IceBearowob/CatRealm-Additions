@@ -115,6 +115,7 @@ public final class CatRealmCommands {
 						+ "（指令 " + (chatCfg.commandLinks ? "開" : "關")
 						+ " / 玩家 " + (chatCfg.playerLinks ? "開" : "關")
 						+ " / 郵件 " + (chatCfg.mailLinks ? "開" : "關")
+						+ " / 私訊 " + (chatCfg.whisperReply ? "開" : "關")
 						+ " / Gateway 玩家索引 " + playerSnap.playerCount() + " 人）"
 		).withStyle(ChatFormatting.GRAY));
 		return 1;

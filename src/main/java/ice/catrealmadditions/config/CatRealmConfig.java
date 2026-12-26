@@ -69,6 +69,7 @@ public final class CatRealmConfig {
 		public boolean playerLinks = true;
 		public boolean showPlayerUuid = true;
 		public boolean mailLinks = true;
+		public boolean whisperReply = true;
 
 		public ChatLinksConfig copy() {
 			ChatLinksConfig copy = new ChatLinksConfig();
@@ -77,6 +78,7 @@ public final class CatRealmConfig {
 			copy.playerLinks = playerLinks;
 			copy.showPlayerUuid = showPlayerUuid;
 			copy.mailLinks = mailLinks;
+			copy.whisperReply = whisperReply;
 			return copy;
 		}
 	}

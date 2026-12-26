@@ -24,6 +24,7 @@ class CatRealmConfigTest {
 		assertTrue(config.chatLinks.playerLinks);
 		assertTrue(config.chatLinks.showPlayerUuid);
 		assertTrue(config.chatLinks.mailLinks);
+		assertTrue(config.chatLinks.whisperReply);
 	}
 
 	@Test
@@ -39,6 +40,7 @@ class CatRealmConfigTest {
 		assertTrue(config.specialSync.addToVanillaTabs);
 		assertTrue(config.chatLinks.enabled);
 		assertTrue(config.chatLinks.mailLinks);
+		assertTrue(config.chatLinks.whisperReply);
 		assertEquals(10000, config.emojiSync.splitSendIntervalMs);
 		assertEquals(0, config.emojiSync.maxRecentEmojis);
 
@@ -90,9 +92,11 @@ class CatRealmConfigTest {
 		draft.specialSync.enabled = false;
 		draft.emojiSync.maxRecentEmojis = 8;
 		draft.chatLinks.commandLinks = false;
+		draft.chatLinks.whisperReply = false;
 
 		assertTrue(original.specialSync.enabled);
 		assertEquals(24, original.emojiSync.maxRecentEmojis);
 		assertTrue(original.chatLinks.commandLinks);
+		assertTrue(original.chatLinks.whisperReply);
 	}
 }

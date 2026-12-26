@@ -5,12 +5,20 @@ import net.minecraft.ChatFormatting;
 import net.minecraft.nbt.StringTag;
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.FontDescription;
+import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.network.chat.Style;
 import net.minecraft.network.chat.TextColor;
+import net.minecraft.network.chat.contents.objects.PlayerSprite;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.item.component.ResolvableProfile;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -20,6 +28,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ChatComponentTransformerTest {
 	private static final ChatComponentTransformer TRANSFORMER = ChatComponentTransformer.createDefault();
+
+	@BeforeEach
+	@AfterEach
+	void clearWhisperTracker() {
+		WhisperTargetTracker.clear();
+	}
 
 	private static GatewayPlayerIndex.Snapshot samplePlayers() {
 		return GatewayPlayerIndex.fromEntries(List.of(
@@ -233,6 +247,183 @@ class ChatComponentTransformerTest {
 
 		Component output = TRANSFORMER.transform(msg, ChatLinkContext.create(cfg, msg.getString(), samplePlayers()));
 		assertFalse(collectLeaves(output, Style.EMPTY).stream().anyMatch(s -> s.style().getClickEvent() != null));
+	}
+
+	@Test
+	void outgoingWhisperWithPlayerSpriteAndSystemCatAppendsResendButton() {
+		CatRealmConfig.ChatLinksConfig cfg = new CatRealmConfig.ChatLinksConfig();
+		Component msg = Component.empty()
+				.append(Component.literal("\uE010 "))
+				.append(Component.literal("<我> → <"))
+				.append(Component.object(new PlayerSprite(ResolvableProfile.createUnresolved("system_cat"), true)))
+				.append(Component.literal("\uE020系統貓").withStyle(ChatFormatting.GREEN))
+				.append(Component.literal("> 1"));
+
+		Component output = TRANSFORMER.transform(msg, ChatLinkContext.create(cfg, msg.getString(), GatewayPlayerIndex.Snapshot.EMPTY));
+		assertTrue(output.getString().endsWith(" " + ChatLinkIcons.RESEND_GLYPH));
+
+		LeafSpan resendLeaf = findGlyphLeaf(output, ChatLinkIcons.RESEND_GLYPH);
+		assertEquals(0x5B5B5B, resendLeaf.style().getColor().getValue());
+		ClickEvent.SuggestCommand suggest = assertInstanceOf(ClickEvent.SuggestCommand.class, resendLeaf.style().getClickEvent());
+		assertEquals("/msg system_cat ", suggest.command());
+		HoverEvent.ShowText hover = assertInstanceOf(HoverEvent.ShowText.class, resendLeaf.style().getHoverEvent());
+		assertTrue(hover.value().getString().contains("/msg system_cat"));
+	}
+
+	@Test
+	void outgoingWhisperResolvesGatewayNicknameAndBuiltinSystemCatFallback() {
+		CatRealmConfig.ChatLinksConfig cfg = new CatRealmConfig.ChatLinksConfig();
+
+		// Gateway friend nickname
+		Component nickWhisper = Component.literal("[M] <我> → <\uE100AAAAAAAAAA> hello /menu");
+		Component nickOut = TRANSFORMER.transform(nickWhisper, ChatLinkContext.create(cfg, nickWhisper.getString(), samplePlayers()));
+		LeafSpan nickResend = findGlyphLeaf(nickOut, ChatLinkIcons.RESEND_GLYPH);
+		ClickEvent.SuggestCommand nickSuggest = assertInstanceOf(ClickEvent.SuggestCommand.class, nickResend.style().getClickEvent());
+		assertEquals("/msg Ice_CatBear ", nickSuggest.command());
+		// Command inside the whisper body still works
+		assertTrue(collectLeaves(nickOut, Style.EMPTY).stream()
+				.anyMatch(s -> s.style().getClickEvent() instanceof ClickEvent.Custom));
+
+		// Built-in 系統貓 fallback when no PlayerSprite or Gateway entry is present
+		Component botWhisper = Component.literal("\uE010 <我> → <\uE020系統貓> 1");
+		Component botOut = TRANSFORMER.transform(botWhisper, ChatLinkContext.create(cfg, botWhisper.getString(), GatewayPlayerIndex.Snapshot.EMPTY));
+		ClickEvent.SuggestCommand botSuggest = assertInstanceOf(ClickEvent.SuggestCommand.class, findGlyphLeaf(botOut, ChatLinkIcons.RESEND_GLYPH).style().getClickEvent());
+		assertEquals("/msg system_cat ", botSuggest.command());
+	}
+
+	@Test
+	void incomingWhisperWithTimestampAndBedrockDotNameAppendsBlueReplyButton() {
+		CatRealmConfig.ChatLinksConfig cfg = new CatRealmConfig.ChatLinksConfig();
+		Component msg = Component.literal("[01:25:30] \uE010 <\uE101.JakeMitten4510> → <我> 嗨嗨");
+
+		Component output = TRANSFORMER.transform(msg, ChatLinkContext.create(cfg, msg.getString(), samplePlayers()));
+		LeafSpan replyLeaf = findGlyphLeaf(output, ChatLinkIcons.REPLY_GLYPH);
+		assertEquals(0x1970B6, replyLeaf.style().getColor().getValue());
+		ClickEvent.SuggestCommand suggest = assertInstanceOf(ClickEvent.SuggestCommand.class, replyLeaf.style().getClickEvent());
+		assertEquals("/msg .JakeMitten4510 ", suggest.command());
+
+		// Incoming whisper with parenthesized Chinese nickname and PlayerSprite
+		Component cjkNickMsg = Component.empty()
+				.append(Component.literal("\uE010 <"))
+				.append(Component.object(new PlayerSprite(ResolvableProfile.createUnresolved("1020_bring"), true)))
+				.append(Component.literal("\uE0201020(期末版)> → <我> 冰熊安"));
+		Component cjkNickOut = TRANSFORMER.transform(cjkNickMsg, ChatLinkContext.create(cfg, cjkNickMsg.getString(), GatewayPlayerIndex.Snapshot.EMPTY));
+		LeafSpan cjkReplyLeaf = findGlyphLeaf(cjkNickOut, ChatLinkIcons.REPLY_GLYPH);
+		assertEquals(0x1970B6, cjkReplyLeaf.style().getColor().getValue());
+		assertEquals("/msg 1020_bring ", assertInstanceOf(ClickEvent.SuggestCommand.class, cjkReplyLeaf.style().getClickEvent()).command());
+	}
+
+	@Test
+	void whisperTargetTrackerResolvesUnknownNicknameAndCachesForIncomingReply() {
+		CatRealmConfig.ChatLinksConfig cfg = new CatRealmConfig.ChatLinksConfig();
+		WhisperTargetTracker.recordOutgoingCommand("msg secret_npc 你好");
+
+		Component outgoing = Component.literal("[M] <我> → <神祕NPC> 你好");
+		Component outTransformed = TRANSFORMER.transform(outgoing, ChatLinkContext.create(cfg, outgoing.getString(), GatewayPlayerIndex.Snapshot.EMPTY));
+		assertEquals("/msg secret_npc ", assertInstanceOf(ClickEvent.SuggestCommand.class, findGlyphLeaf(outTransformed, ChatLinkIcons.RESEND_GLYPH).style().getClickEvent()).command());
+
+		// Subsequent incoming whisper from the same nickname resolves from session cache
+		Component incoming = Component.literal("[M] <神祕NPC> → <我> 收到");
+		Component inTransformed = TRANSFORMER.transform(incoming, ChatLinkContext.create(cfg, incoming.getString(), GatewayPlayerIndex.Snapshot.EMPTY));
+		assertEquals("/msg secret_npc ", assertInstanceOf(ClickEvent.SuggestCommand.class, findGlyphLeaf(inTransformed, ChatLinkIcons.REPLY_GLYPH).style().getClickEvent()).command());
+	}
+
+	@Test
+	void whisperResolvesFromTabDisplayNameMap() {
+		CatRealmConfig.ChatLinksConfig cfg = new CatRealmConfig.ChatLinksConfig();
+		Component msg = Component.literal("[M] <小貓咪> → <我> 測試");
+		ChatLinkContext ctx = ChatLinkContext.create(
+				cfg,
+				msg.getString(),
+				GatewayPlayerIndex.Snapshot.EMPTY,
+				Map.of("小貓咪", "TabCatPlayer")
+		);
+
+		Component output = TRANSFORMER.transform(msg, ctx);
+		assertEquals("/msg TabCatPlayer ", assertInstanceOf(ClickEvent.SuggestCommand.class, findGlyphLeaf(output, ChatLinkIcons.REPLY_GLYPH).style().getClickEvent()).command());
+	}
+
+	@Test
+	void whisperButtonSkipsNonWhispersExistingReplyButtonsAndDisabledConfig() {
+		CatRealmConfig.ChatLinksConfig cfg = new CatRealmConfig.ChatLinksConfig();
+
+		// Normal chat and leave messages should not get a reply button
+		Component normal = Component.literal("<MohDragon> <我> → <系統貓> 1");
+		Component normalOut = TRANSFORMER.transform(normal, ChatLinkContext.create(cfg, normal.getString(), samplePlayers()));
+		assertFalse(normalOut.getString().contains(ChatLinkIcons.RESEND_GLYPH));
+		assertFalse(normalOut.getString().contains(ChatLinkIcons.REPLY_GLYPH));
+
+		// Already has a trailing /msg SuggestCommand button (e.g. from another mod)
+		Component alreadyHasBtn = Component.literal("[M] <我> → <系統貓> 1 ")
+				.append(Component.literal("➦").withStyle(Style.EMPTY.withClickEvent(new ClickEvent.SuggestCommand("/msg system_cat "))));
+		Component dedupOut = TRANSFORMER.transform(alreadyHasBtn, ChatLinkContext.create(cfg, alreadyHasBtn.getString(), samplePlayers()));
+		assertFalse(dedupOut.getString().contains(ChatLinkIcons.RESEND_GLYPH));
+		assertFalse(dedupOut.getString().contains(ChatLinkIcons.REPLY_GLYPH));
+
+		// Config toggle disabled
+		cfg.whisperReply = false;
+		Component whisper = Component.literal("[M] <我> → <系統貓> 1");
+		Component disabledOut = TRANSFORMER.transform(whisper, ChatLinkContext.create(cfg, whisper.getString(), samplePlayers()));
+		assertFalse(disabledOut.getString().contains(ChatLinkIcons.RESEND_GLYPH));
+		assertFalse(disabledOut.getString().contains(ChatLinkIcons.REPLY_GLYPH));
+	}
+
+	@Test
+	void realCatRealmWhisperWithServerPuaBadgeChatManagerMeAndCustomFontRankIcon() {
+		CatRealmConfig.ChatLinksConfig cfg = new CatRealmConfig.ChatLinksConfig();
+		FontDescription serverBadgeFont = new FontDescription.Resource(Identifier.fromNamespaceAndPath("catrealm", "badges"));
+		FontDescription serverRankFont = new FontDescription.Resource(Identifier.fromNamespaceAndPath("catrealm", "ranks"));
+
+		// Exact structure captured from CatRealm /cradd chat debug (including colliding \uE003 server badge!)
+		Component realOutgoing = Component.empty()
+				.append(Component.empty().withStyle(Style.EMPTY.withColor(TextColor.fromRgb(0xBFBFBF)))
+						.append(Component.empty()
+								.append(Component.empty().append(Component.literal("\uE003")
+										.withStyle(Style.EMPTY.withColor(TextColor.fromRgb(0xBFBFBF)).withFont(serverBadgeFont))))
+								.append(Component.literal(" "))
+								.append(Component.empty()
+										.append(Component.literal("<"))
+										.append(Component.translatable("plugins.chat_manager.me"))
+										.append(Component.literal("> → "))
+										.append(Component.literal("<"))
+										.append(Component.empty().append(Component.literal("7")
+												.withStyle(Style.EMPTY.withColor(TextColor.fromRgb(0xBFBFBF)).withFont(serverRankFont))))
+										.append(Component.literal("系統貓").withStyle(Style.EMPTY.withColor(TextColor.fromRgb(0x5B9632))))
+										.append(Component.empty().withStyle(Style.EMPTY.withColor(TextColor.fromRgb(0xBFBFBF)))
+												.append(Component.literal("(system_cat)")))
+										.append(Component.literal(">")))
+								.append(Component.literal(" "))
+								.append(Component.literal("a"))));
+
+		Component out = TRANSFORMER.transform(realOutgoing, ChatLinkContext.create(cfg, realOutgoing.getString(), GatewayPlayerIndex.Snapshot.EMPTY));
+		LeafSpan resendLeaf = collectLeaves(out, Style.EMPTY).stream()
+				.filter(s -> s.text().equals(ChatLinkIcons.RESEND_GLYPH)
+						&& ChatLinkIcons.ICON_FONT.equals(s.style().getFont()))
+				.findFirst()
+				.orElseThrow(() -> new AssertionError("Missing catrealm-additions resend glyph"));
+		assertEquals("/msg system_cat ", assertInstanceOf(ClickEvent.SuggestCommand.class, resendLeaf.style().getClickEvent()).command());
+
+		// Incoming whisper with custom-font ASCII rank digit '7' prepended to player name (no real-ID suffix)
+		Component realIncoming = Component.empty()
+				.append(Component.literal("M").withStyle(Style.EMPTY.withFont(serverBadgeFont)))
+				.append(Component.literal(" <"))
+				.append(Component.literal("7").withStyle(Style.EMPTY.withFont(serverRankFont)))
+				.append(Component.literal("MohDragon"))
+				.append(Component.literal("> → <"))
+				.append(Component.translatable("plugins.chat_manager.me"))
+				.append(Component.literal("> 安安"));
+
+		Component inOut = TRANSFORMER.transform(realIncoming, ChatLinkContext.create(cfg, realIncoming.getString(), samplePlayers()));
+		LeafSpan replyLeaf = findGlyphLeaf(inOut, ChatLinkIcons.REPLY_GLYPH);
+		assertEquals(0x1970B6, replyLeaf.style().getColor().getValue());
+		assertEquals("/msg MohDragon ", assertInstanceOf(ClickEvent.SuggestCommand.class, replyLeaf.style().getClickEvent()).command());
+	}
+
+	private static LeafSpan findGlyphLeaf(Component component, String glyph) {
+		return collectLeaves(component, Style.EMPTY).stream()
+				.filter(s -> s.text().equals(glyph))
+				.findFirst()
+				.orElseThrow(() -> new AssertionError("Missing glyph " + glyph + " in: " + component.getString()));
 	}
 
 	private static void assertRunCommand(List<LeafSpan> leaves, String expectedText, String expectedCommand) {

@@ -14,11 +14,15 @@ import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.FontDescription;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.resources.Identifier;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -45,8 +49,16 @@ public final class ChatLinkService {
 	}
 
 	public static void init() {
+		if (initialized) {
+			return;
+		}
 		// Incoming system and player messages are enhanced via ChatComponentMixin so
 		// ChatListener logs the original server text to latest.log without PUA icon glyphs.
+		CatRealmServerTracker.registerListener(state -> {
+			if (!state.onCatRealm()) {
+				WhisperTargetTracker.clear();
+			}
+		});
 		initialized = true;
 	}
 
@@ -62,18 +74,31 @@ public final class ChatLinkService {
 		if (debugLogging) {
 			CatRealmAdditionsClient.LOGGER.info("[CRAdd][ChatDebug] Incoming: {}", describeComponent(message));
 		}
-		return transformWithCurrentPlayers(message, config, List.of());
+		Component result = transformWithCurrentPlayers(message, config, List.of());
+		if (debugLogging && result != message) {
+			CatRealmAdditionsClient.LOGGER.info("[CRAdd][ChatDebug] Transformed: {}", describeComponent(result));
+		}
+		return result;
 	}
 
 	private static String describeComponent(Component component) {
 		StringBuilder sb = new StringBuilder("{text=");
-		sb.append(component.getContents());
+		sb.append(escapeNonPrintable(component.getContents().toString()));
 		var style = component.getStyle();
 		if (style.getColor() != null) {
 			sb.append(", color=").append(style.getColor().serialize());
 		}
+		if (!FontDescription.DEFAULT.equals(style.getFont())) {
+			sb.append(", font=").append(style.getFont());
+		}
 		if (style.getClickEvent() != null) {
 			sb.append(", click=").append(style.getClickEvent().action());
+		}
+		if (style.getHoverEvent() != null) {
+			sb.append(", hover=").append(style.getHoverEvent().action());
+		}
+		if (style.getInsertion() != null) {
+			sb.append(", insertion=").append(style.getInsertion());
 		}
 		if (!component.getSiblings().isEmpty()) {
 			sb.append(", extra=[");
@@ -86,6 +111,20 @@ public final class ChatLinkService {
 			sb.append(']');
 		}
 		sb.append('}');
+		return sb.toString();
+	}
+
+	private static String escapeNonPrintable(String s) {
+		StringBuilder sb = new StringBuilder(s.length());
+		for (int i = 0; i < s.length(); i++) {
+			char c = s.charAt(i);
+			int type = Character.getType(c);
+			if (type == Character.PRIVATE_USE || type == Character.CONTROL || type == Character.FORMAT) {
+				sb.append(String.format("\\u%04X", (int) c));
+			} else {
+				sb.append(c);
+			}
+		}
 		return sb.toString();
 	}
 
@@ -184,11 +223,21 @@ public final class ChatLinkService {
 				.append(Component.literal(".JakeMitten4510").withStyle(ChatFormatting.WHITE))
 				.append(Component.literal("' 發送來的新郵件 [希望和你成為朋友]").withStyle(ChatFormatting.GOLD));
 
+		Component sample4 = Component.literal("[M] ").withStyle(ChatFormatting.LIGHT_PURPLE)
+				.append(Component.literal("<我> → <").withStyle(ChatFormatting.WHITE))
+				.append(Component.literal("系統貓").withStyle(ChatFormatting.GREEN))
+				.append(Component.literal("> 1").withStyle(ChatFormatting.WHITE));
+
+		Component sample5 = Component.literal("[M] ").withStyle(ChatFormatting.LIGHT_PURPLE)
+				.append(Component.literal("<MohDragon> → <我> 哈囉！").withStyle(ChatFormatting.WHITE));
+
 		source.sendFeedback(Component.literal("[CatRealmAdditions] ").withStyle(ChatFormatting.GOLD)
 				.append(Component.literal("聊天點擊測試訊息（本地預覽，不送往伺服器）：").withStyle(ChatFormatting.WHITE)));
 		source.sendFeedback(transformWithCurrentPlayers(sample1, config, samplePlayers));
 		source.sendFeedback(transformWithCurrentPlayers(sample2, config, samplePlayers));
 		source.sendFeedback(transformWithCurrentPlayers(sample3, config, samplePlayers));
+		source.sendFeedback(transformWithCurrentPlayers(sample4, config, samplePlayers));
+		source.sendFeedback(transformWithCurrentPlayers(sample5, config, samplePlayers));
 	}
 
 	private static Component transformWithCurrentPlayers(
@@ -196,7 +245,8 @@ public final class ChatLinkService {
 			CatRealmConfig.ChatLinksConfig config,
 			List<GatewayPlayerIndex.PlayerEntry> extraPlayers
 	) {
-		List<GatewayPlayerIndex.PlayerEntry> onlineEntries = collectOnlinePlayers();
+		OnlinePlayerData onlineData = collectOnlinePlayers();
+		List<GatewayPlayerIndex.PlayerEntry> onlineEntries = onlineData.entries();
 		if (!extraPlayers.isEmpty()) {
 			onlineEntries = new ArrayList<>(onlineEntries);
 			onlineEntries.addAll(extraPlayers);
@@ -205,27 +255,42 @@ public final class ChatLinkService {
 				GatewayPlayerIndex.getSnapshot(),
 				onlineEntries
 		);
-		ChatLinkContext context = ChatLinkContext.create(config, message.getString(), merged);
+		ChatLinkContext context = ChatLinkContext.create(config, message.getString(), merged, onlineData.tabDisplayNames());
 		return TRANSFORMER.transform(message, context);
 	}
 
-	private static List<GatewayPlayerIndex.PlayerEntry> collectOnlinePlayers() {
+	private static OnlinePlayerData collectOnlinePlayers() {
 		Minecraft client = Minecraft.getInstance();
 		ClientPacketListener connection = client.getConnection();
 		if (connection == null) {
-			return List.of();
+			return OnlinePlayerData.EMPTY;
 		}
 		var online = connection.getOnlinePlayers();
 		if (online.isEmpty()) {
-			return List.of();
+			return OnlinePlayerData.EMPTY;
 		}
 		List<GatewayPlayerIndex.PlayerEntry> result = new ArrayList<>(online.size());
+		Map<String, String> tabDisplayNames = new HashMap<>();
 		for (PlayerInfo info : online) {
 			String name = info.getProfile().name();
 			if (name != null && !name.isEmpty()) {
 				result.add(GatewayPlayerIndex.PlayerEntry.onlinePlayer(name, info.getProfile().id()));
+				Component tabDisplay = info.getTabListDisplayName();
+				if (tabDisplay != null) {
+					String cleaned = WhisperReplyEnhancer.cleanPartyDisplayText(tabDisplay.getString());
+					if (!cleaned.isEmpty() && !cleaned.equalsIgnoreCase(name)) {
+						tabDisplayNames.putIfAbsent(cleaned.toLowerCase(Locale.ROOT), name);
+					}
+				}
 			}
 		}
-		return result;
+		return new OnlinePlayerData(result, tabDisplayNames.isEmpty() ? Map.of() : Map.copyOf(tabDisplayNames));
+	}
+
+	private record OnlinePlayerData(
+			List<GatewayPlayerIndex.PlayerEntry> entries,
+			Map<String, String> tabDisplayNames
+	) {
+		private static final OnlinePlayerData EMPTY = new OnlinePlayerData(List.of(), Map.of());
 	}
 }

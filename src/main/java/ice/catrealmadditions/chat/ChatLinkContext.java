@@ -3,6 +3,8 @@ package ice.catrealmadditions.chat;
 import ice.catrealmadditions.config.CatRealmConfig;
 import org.jspecify.annotations.Nullable;
 
+import java.util.Locale;
+import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -15,6 +17,7 @@ public record ChatLinkContext(
 		boolean mailNotification,
 		@Nullable String mailSubject,
 		GatewayPlayerIndex.Snapshot players,
+		Map<String, String> tabDisplayNames,
 		boolean codeSpanNode
 ) {
 	private static final String MAIL_PREFIX_MARKER = "收到了由";
@@ -28,16 +31,32 @@ public record ChatLinkContext(
 			String fullMessageText,
 			GatewayPlayerIndex.Snapshot players
 	) {
+		return create(config, fullMessageText, players, Map.of());
+	}
+
+	public static ChatLinkContext create(
+			CatRealmConfig.ChatLinksConfig config,
+			String fullMessageText,
+			GatewayPlayerIndex.Snapshot players,
+			Map<String, String> tabDisplayNames
+	) {
 		boolean isMail = isMailNotificationText(fullMessageText);
 		String subject = isMail ? extractMailSubject(fullMessageText) : null;
-		return new ChatLinkContext(config, fullMessageText, isMail, subject, players, false);
+		return new ChatLinkContext(config, fullMessageText, isMail, subject, players, tabDisplayNames, false);
 	}
 
 	public ChatLinkContext withCodeSpan(boolean codeSpan) {
 		if (this.codeSpanNode == codeSpan) {
 			return this;
 		}
-		return new ChatLinkContext(config, fullMessageText, mailNotification, mailSubject, players, codeSpan);
+		return new ChatLinkContext(config, fullMessageText, mailNotification, mailSubject, players, tabDisplayNames, codeSpan);
+	}
+
+	public @Nullable String findByTabDisplayName(String cleanedDisplayName) {
+		if (cleanedDisplayName.isEmpty() || tabDisplayNames.isEmpty()) {
+			return null;
+		}
+		return tabDisplayNames.get(cleanedDisplayName.toLowerCase(Locale.ROOT));
 	}
 
 	public static boolean isMailNotificationText(String fullText) {
