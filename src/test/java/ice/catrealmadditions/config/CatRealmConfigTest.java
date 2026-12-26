@@ -1,0 +1,88 @@
+package ice.catrealmadditions.config;
+
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class CatRealmConfigTest {
+	@Test
+	void defaultsEnableVanillaTabPlacementAndCoreFeatures() {
+		CatRealmConfig config = new CatRealmConfig();
+		assertTrue(config.specialSync.enabled);
+		assertTrue(config.specialSync.addCatRealmTabs);
+		assertTrue(config.specialSync.addToVanillaTabs);
+		assertTrue(config.emojiSync.enabled);
+		assertTrue(config.emojiSync.animateGifOnHover);
+		assertTrue(config.emojiSync.keepChannelPrefix);
+		assertTrue(config.emojiSync.closeChatAfterSend);
+		assertEquals(1050, config.emojiSync.splitSendIntervalMs);
+		assertEquals(24, config.emojiSync.maxRecentEmojis);
+	}
+
+	@Test
+	void sanitizeClampsOutOfRangeValuesAndRecoversNullSections() {
+		CatRealmConfig config = new CatRealmConfig();
+		config.specialSync = null;
+		config.emojiSync.splitSendIntervalMs = 99999;
+		config.emojiSync.maxRecentEmojis = -5;
+		config.sanitize();
+
+		assertTrue(config.specialSync.enabled);
+		assertTrue(config.specialSync.addToVanillaTabs);
+		assertEquals(10000, config.emojiSync.splitSendIntervalMs);
+		assertEquals(0, config.emojiSync.maxRecentEmojis);
+
+		config.emojiSync.splitSendIntervalMs = -100;
+		config.emojiSync.maxRecentEmojis = 500;
+		config.sanitize();
+		assertEquals(0, config.emojiSync.splitSendIntervalMs);
+		assertEquals(128, config.emojiSync.maxRecentEmojis);
+	}
+
+	@Test
+	void fromJsonIgnoresRemovedLegacyCacheFields() {
+		String legacyJson = """
+				{
+				  "specialSync": {
+				    "enabled": true,
+				    "addCatRealmTabs": true,
+				    "addToVanillaTabs": false
+				  },
+				  "emojiSync": {
+				    "enabled": true,
+				    "animateGifOnHover": false,
+				    "keepChannelPrefix": true,
+				    "closeChatAfterSend": false,
+				    "splitSendIntervalMs": 1500,
+				    "maxGpuTextures": 512,
+				    "maxDiskCacheEntries": 4000,
+				    "maxRecentEmojis": 40
+				  }
+				}
+				""";
+
+		CatRealmConfig parsed = CatRealmConfig.fromJson(legacyJson);
+		assertFalse(parsed.specialSync.addToVanillaTabs);
+		assertFalse(parsed.emojiSync.animateGifOnHover);
+		assertFalse(parsed.emojiSync.closeChatAfterSend);
+		assertEquals(1500, parsed.emojiSync.splitSendIntervalMs);
+		assertEquals(40, parsed.emojiSync.maxRecentEmojis);
+
+		String serialized = parsed.toJson();
+		assertFalse(serialized.contains("maxGpuTextures"));
+		assertFalse(serialized.contains("maxDiskCacheEntries"));
+	}
+
+	@Test
+	void copyProducesIsolatedDraft() {
+		CatRealmConfig original = new CatRealmConfig();
+		CatRealmConfig draft = original.copy();
+		draft.specialSync.enabled = false;
+		draft.emojiSync.maxRecentEmojis = 8;
+
+		assertTrue(original.specialSync.enabled);
+		assertEquals(24, original.emojiSync.maxRecentEmojis);
+	}
+}

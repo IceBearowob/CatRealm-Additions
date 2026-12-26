@@ -4,6 +4,9 @@ import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonParseException;
 import ice.catrealmadditions.CatRealmAdditionsClient;
+import ice.catrealmadditions.emoji.EmojiSyncManager;
+import ice.catrealmadditions.gateway.CatRealmGatewayBridge;
+import ice.catrealmadditions.special.SpecialSyncManager;
 import net.fabricmc.loader.api.FabricLoader;
 
 import java.io.IOException;
@@ -28,7 +31,15 @@ public final class CatRealmConfig {
 	public static final class SpecialSyncConfig {
 		public boolean enabled = true;
 		public boolean addCatRealmTabs = true;
-		public boolean addToVanillaTabs = false;
+		public boolean addToVanillaTabs = true;
+
+		public SpecialSyncConfig copy() {
+			SpecialSyncConfig copy = new SpecialSyncConfig();
+			copy.enabled = enabled;
+			copy.addCatRealmTabs = addCatRealmTabs;
+			copy.addToVanillaTabs = addToVanillaTabs;
+			return copy;
+		}
 	}
 
 	public static final class EmojiSyncConfig {
@@ -37,9 +48,18 @@ public final class CatRealmConfig {
 		public boolean keepChannelPrefix = true;
 		public boolean closeChatAfterSend = true;
 		public int splitSendIntervalMs = 1050;
-		public int maxGpuTextures = 256;
-		public int maxDiskCacheEntries = 2000;
 		public int maxRecentEmojis = 24;
+
+		public EmojiSyncConfig copy() {
+			EmojiSyncConfig copy = new EmojiSyncConfig();
+			copy.enabled = enabled;
+			copy.animateGifOnHover = animateGifOnHover;
+			copy.keepChannelPrefix = keepChannelPrefix;
+			copy.closeChatAfterSend = closeChatAfterSend;
+			copy.splitSendIntervalMs = splitSendIntervalMs;
+			copy.maxRecentEmojis = maxRecentEmojis;
+			return copy;
+		}
 	}
 
 	public static CatRealmConfig get() {
@@ -50,22 +70,47 @@ public final class CatRealmConfig {
 		return FabricLoader.getInstance().getConfigDir().resolve(FILE_NAME);
 	}
 
+	public CatRealmConfig copy() {
+		CatRealmConfig copy = new CatRealmConfig();
+		copy.specialSync = specialSync != null ? specialSync.copy() : new SpecialSyncConfig();
+		copy.emojiSync = emojiSync != null ? emojiSync.copy() : new EmojiSyncConfig();
+		copy.sanitize();
+		return copy;
+	}
+
+	public static CatRealmConfig fromJson(String json) {
+		CatRealmConfig parsed = GSON.fromJson(json, CatRealmConfig.class);
+		CatRealmConfig loaded = parsed != null ? parsed : new CatRealmConfig();
+		loaded.sanitize();
+		return loaded;
+	}
+
+	public String toJson() {
+		sanitize();
+		return GSON.toJson(this);
+	}
+
 	public static void load() {
 		Path path = getConfigPath();
-		CatRealmConfig loaded = new CatRealmConfig();
-		if (Files.exists(path)) {
-			try (Reader reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
-				CatRealmConfig parsed = GSON.fromJson(reader, CatRealmConfig.class);
-				if (parsed != null) {
-					loaded = parsed;
-				}
-			} catch (IOException | JsonParseException e) {
-				CatRealmAdditionsClient.LOGGER.warn("[CRAdd] Failed to read config {}, using defaults.", path, e);
-			}
-		}
-		loaded.sanitize();
+		CatRealmConfig loaded = readFromPath(path);
 		instance = loaded;
 		save();
+	}
+
+	public static void reloadAndApply() {
+		CatRealmConfig previous = instance.copy();
+		CatRealmConfig loaded = readFromPath(getConfigPath());
+		instance = loaded;
+		save();
+		applyRuntimeChanges(previous, loaded);
+	}
+
+	public static void applyAndSave(CatRealmConfig next) {
+		CatRealmConfig previous = instance.copy();
+		CatRealmConfig sanitized = next != null ? next.copy() : new CatRealmConfig();
+		instance = sanitized;
+		save();
+		applyRuntimeChanges(previous, sanitized);
 	}
 
 	public static void save() {
@@ -82,7 +127,46 @@ public final class CatRealmConfig {
 		}
 	}
 
-	private void sanitize() {
+	private static CatRealmConfig readFromPath(Path path) {
+		CatRealmConfig loaded = new CatRealmConfig();
+		if (Files.exists(path)) {
+			try (Reader reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
+				CatRealmConfig parsed = GSON.fromJson(reader, CatRealmConfig.class);
+				if (parsed != null) {
+					loaded = parsed;
+				}
+			} catch (IOException | JsonParseException e) {
+				CatRealmAdditionsClient.LOGGER.warn("[CRAdd] Failed to read config {}, using defaults.", path, e);
+			}
+		}
+		loaded.sanitize();
+		return loaded;
+	}
+
+	private static void applyRuntimeChanges(CatRealmConfig previous, CatRealmConfig current) {
+		if (!CatRealmGatewayBridge.isItemsSkipped()) {
+			boolean specialChanged = previous.specialSync.enabled != current.specialSync.enabled
+					|| previous.specialSync.addCatRealmTabs != current.specialSync.addCatRealmTabs
+					|| previous.specialSync.addToVanillaTabs != current.specialSync.addToVanillaTabs;
+			if (specialChanged) {
+				SpecialSyncManager.scheduleCreativeTabRebuild();
+			}
+			if (!previous.specialSync.enabled && current.specialSync.enabled && CatRealmGatewayBridge.isGatewayReady()) {
+				CatRealmGatewayBridge.requestItems();
+			}
+		}
+
+		if (!CatRealmGatewayBridge.isEmojisSkipped()) {
+			if (!previous.emojiSync.enabled && current.emojiSync.enabled && CatRealmGatewayBridge.isGatewayReady()) {
+				CatRealmGatewayBridge.requestEmojis();
+			}
+			if (previous.emojiSync.maxRecentEmojis != current.emojiSync.maxRecentEmojis) {
+				EmojiSyncManager.trimRecentToConfig();
+			}
+		}
+	}
+
+	public void sanitize() {
 		if (specialSync == null) {
 			specialSync = new SpecialSyncConfig();
 		}
@@ -90,8 +174,6 @@ public final class CatRealmConfig {
 			emojiSync = new EmojiSyncConfig();
 		}
 		emojiSync.splitSendIntervalMs = Math.clamp(emojiSync.splitSendIntervalMs, 0, 10000);
-		emojiSync.maxGpuTextures = Math.clamp(emojiSync.maxGpuTextures, 32, 1024);
-		emojiSync.maxDiskCacheEntries = Math.clamp(emojiSync.maxDiskCacheEntries, 100, 10000);
 		emojiSync.maxRecentEmojis = Math.clamp(emojiSync.maxRecentEmojis, 0, 128);
 	}
 }

@@ -7,7 +7,6 @@ import com.mojang.renderpearl.api.textures.AddressMode;
 import com.mojang.renderpearl.api.textures.FilterMode;
 import com.mojang.renderpearl.api.textures.GpuSampler;
 import ice.catrealmadditions.CatRealmAdditionsClient;
-import ice.catrealmadditions.config.CatRealmConfig;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
@@ -41,6 +40,8 @@ public final class EmojiImageCache {
 	private static final int MAX_STATIC_EMOJI_PX = 64;
 	private static final int MAX_STATIC_STICKER_PX = 128;
 	private static final int MAX_GIF_FRAME_PX = 64;
+	private static final int MAX_STATIC_GPU_ENTRIES = 256;
+	private static final int MAX_DISK_CACHE_ENTRIES = 2000;
 	private static final int MAX_ANIM_GPU_ENTRIES = 16;
 	private static final int MAX_UPLOADS_PER_FRAME = 4;
 	private static final long FAILURE_RETRY_COOLDOWN_MS = 60_000L;
@@ -399,9 +400,8 @@ public final class EmojiImageCache {
 	}
 
 	private void trimStaticGpuCache() {
-		int max = CatRealmConfig.get().emojiSync.maxGpuTextures;
 		Iterator<Map.Entry<Long, StaticTexture>> it = staticGpuCache.entrySet().iterator();
-		while (staticGpuCache.size() > max && it.hasNext()) {
+		while (staticGpuCache.size() > MAX_STATIC_GPU_ENTRIES && it.hasNext()) {
 			Map.Entry<Long, StaticTexture> eldest = it.next();
 			eldest.getValue().close();
 			it.remove();
@@ -491,19 +491,18 @@ public final class EmojiImageCache {
 	}
 
 	private void trimDiskCacheIfNeeded() {
-		int maxEntries = CatRealmConfig.get().emojiSync.maxDiskCacheEntries;
 		if (!Files.isDirectory(diskCacheDir)) {
 			return;
 		}
 		try (Stream<Path> stream = Files.list(diskCacheDir)) {
 			List<Path> files = stream.filter(Files::isRegularFile).toList();
-			if (files.size() <= maxEntries) {
+			if (files.size() <= MAX_DISK_CACHE_ENTRIES) {
 				return;
 			}
 			List<Path> sortedByMtime = files.stream()
 					.sorted((a, b) -> Long.compare(lastModifiedMillis(a), lastModifiedMillis(b)))
 					.toList();
-			int toDelete = sortedByMtime.size() - maxEntries;
+			int toDelete = sortedByMtime.size() - MAX_DISK_CACHE_ENTRIES;
 			for (int i = 0; i < toDelete; i++) {
 				Files.deleteIfExists(sortedByMtime.get(i));
 			}

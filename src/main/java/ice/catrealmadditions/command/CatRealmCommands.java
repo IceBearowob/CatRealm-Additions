@@ -2,6 +2,8 @@ package ice.catrealmadditions.command;
 
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
+import ice.catrealmadditions.CatRealmAdditionsClient;
+import ice.catrealmadditions.config.CatRealmConfig;
 import ice.catrealmadditions.emoji.EmojiImageCache;
 import ice.catrealmadditions.emoji.EmojiSyncManager;
 import ice.catrealmadditions.gateway.CatRealmGatewayBridge;
@@ -32,6 +34,10 @@ public final class CatRealmCommands {
 	private static void registerRoot(CommandDispatcher<FabricClientCommandSource> dispatcher, String rootName) {
 		LiteralArgumentBuilder<FabricClientCommandSource> root = ClientCommands.literal(rootName)
 				.executes(ctx -> sendHelp(ctx.getSource()))
+				.then(ClientCommands.literal("config")
+						.executes(ctx -> openConfigScreen())
+						.then(ClientCommands.literal("reload")
+								.executes(ctx -> reloadConfig(ctx.getSource()))))
 				.then(ClientCommands.literal("status")
 						.executes(ctx -> sendStatus(ctx.getSource())))
 				.then(ClientCommands.literal("sync")
@@ -44,10 +50,22 @@ public final class CatRealmCommands {
 	}
 
 	private static int sendHelp(FabricClientCommandSource source) {
-		source.sendFeedback(prefix().append(Component.literal("可用指令（亦可使用 /cradd）：").withStyle(ChatFormatting.WHITE)));
+		source.sendFeedback(prefix().append(Component.literal("可用指令（亦可使用 /cradd，一般設定建議透過 Mod Menu 或快捷鍵）：").withStyle(ChatFormatting.WHITE)));
+		source.sendFeedback(Component.literal(" - /cradd config : 開啟設定畫面（/cradd config reload 重載設定檔）").withStyle(ChatFormatting.GRAY));
 		source.sendFeedback(Component.literal(" - /cradd status : 查看貓域伺服器連線、Gateway 與同步狀態").withStyle(ChatFormatting.GRAY));
 		source.sendFeedback(Component.literal(" - /cradd sync : 重新向 CatrealmGateway 請求貓域物品與表情資料").withStyle(ChatFormatting.GRAY));
 		source.sendFeedback(Component.literal(" - /cradd cache clear : 清除本機表情與貼圖快取").withStyle(ChatFormatting.GRAY));
+		return 1;
+	}
+
+	private static int openConfigScreen() {
+		CatRealmAdditionsClient.requestOpenConfigScreen();
+		return 1;
+	}
+
+	private static int reloadConfig(FabricClientCommandSource source) {
+		CatRealmConfig.reloadAndApply();
+		source.sendFeedback(prefix().append(Component.literal("已重新載入並套用設定檔。").withStyle(ChatFormatting.GREEN)));
 		return 1;
 	}
 

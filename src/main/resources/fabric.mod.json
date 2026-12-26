@@ -13,6 +13,9 @@
 	"entrypoints": {
 		"client": [
 			"ice.catrealmadditions.CatRealmAdditionsClient"
+		],
+		"modmenu": [
+			"ice.catrealmadditions.config.CatRealmModMenuIntegration"
 		]
 	},
 	"mixins": [

@@ -174,6 +174,25 @@ public final class EmojiSyncManager {
 		saveRecentIds();
 	}
 
+	public static synchronized void trimRecentToConfig() {
+		int maxRecent = CatRealmConfig.get().emojiSync.maxRecentEmojis;
+		boolean changed = false;
+		if (maxRecent <= 0) {
+			if (!recentIds.isEmpty()) {
+				recentIds.clear();
+				changed = true;
+			}
+		} else {
+			while (recentIds.size() > maxRecent) {
+				recentIds.removeLast();
+				changed = true;
+			}
+		}
+		if (changed) {
+			saveRecentIds();
+		}
+	}
+
 	private static synchronized List<Emoji> getRecentEmojis(Snapshot snapshot) {
 		if (recentIds.isEmpty() || snapshot.byId().isEmpty()) {
 			return List.of();

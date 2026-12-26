@@ -8,6 +8,10 @@ repositories {
 	flatDir {
 		dirs projectDir, 'libs'
 	}
+	maven {
+		name = 'TerraformersMC'
+		url = 'https://maven.terraformersmc.com/releases/'
+	}
 }
 
 loom {
@@ -29,6 +33,9 @@ dependencies {
 	// CatrealmGateway mod jar (bundled via Fabric Jar-in-Jar)
 	implementation "cat.realm:CatrealmGateway:${project.catrealm_gateway_version}"
 	include "cat.realm:CatrealmGateway:${project.catrealm_gateway_version}"
+
+	// Optional Mod Menu integration (compile-only soft dependency)
+	compileOnly "com.terraformersmc:modmenu:${project.modmenu_version}"
 
 	testImplementation platform('org.junit:junit-bom:5.12.2')
 	testImplementation 'org.junit.jupiter:junit-jupiter'

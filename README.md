@@ -27,9 +27,16 @@
 
 All Rights Reserved (ARR)。內嵌第三方元件（`CatrealmGateway`）依其原授權條款（MIT）釋出。
 
-## 客戶端指令
+## 設定方式
+
+- **Mod Menu**：於模組列表點選 `CatRealm Additions` → 設定（可選安裝，未安裝不影響啟動）。
+- **快捷鍵**：於原版「控制 → 按鍵綁定 → CatRealm Additions → 開啟設定畫面」自訂按鍵（預設未綁定）。
+- 設定檔儲存於 `config/catrealm-additions.json`，畫面內亦提供「立即重新同步」與「清除表情快取」按鈕。
+
+## 客戶端指令（Debug／備用）
 
 支援 `/catrealmadditions` 與縮寫 `/cradd`：
+- `/cradd config`：開啟設定畫面（`/cradd config reload` 重新載入設定檔）
 - `/cradd status`：查看目前貓域伺服器連線、環境、Gateway 與 SpecialSync／EmojiSync 狀態
 - `/cradd sync`：手動重新向 `CatrealmGateway` 請求物品與表情資料
 - `/cradd cache clear`：清除本機表情與貼圖快取
