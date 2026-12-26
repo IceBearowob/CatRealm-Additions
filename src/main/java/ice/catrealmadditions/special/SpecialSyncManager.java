@@ -51,10 +51,11 @@ public final class SpecialSyncManager {
 	public record Snapshot(
 			List<CustomItem> allItems,
 			Map<SpecialTabCategory, List<CustomItem>> byCategory,
+			Map<ResourceKey<CreativeModeTab>, List<CustomItem>> ungroupedByVanillaTab,
 			Map<ResourceKey<CreativeModeTab>, List<CustomItem>> byVanillaTab,
 			int variantCount
 	) {
-		public static final Snapshot EMPTY = new Snapshot(List.of(), Map.of(), Map.of(), 0);
+		public static final Snapshot EMPTY = new Snapshot(List.of(), Map.of(), Map.of(), Map.of(), 0);
 
 		public int itemCount() {
 			return allItems.size();
@@ -104,16 +105,22 @@ public final class SpecialSyncManager {
 		sorted.sort(ITEM_ORDER);
 
 		EnumMap<SpecialTabCategory, List<CustomItem>> categoryBuckets = new EnumMap<>(SpecialTabCategory.class);
-		Map<ResourceKey<CreativeModeTab>, List<CustomItem>> vanillaBuckets = new HashMap<>();
+		Map<ResourceKey<CreativeModeTab>, List<CustomItem>> ungroupedVanillaBuckets = new HashMap<>();
+		Map<ResourceKey<CreativeModeTab>, List<CustomItem>> allVanillaBuckets = new HashMap<>();
 		int variants = 0;
 
 		for (CustomItem item : sorted) {
 			SpecialTabCategory category = SpecialTabCategory.fromGroup(item.group());
-			categoryBuckets.computeIfAbsent(category, ignored -> new ArrayList<>()).add(item);
-
 			ResourceKey<CreativeModeTab> vanillaTab = SpecialTabCategory.resolveVanillaTab(item.tab());
+
+			if (category != null) {
+				categoryBuckets.computeIfAbsent(category, ignored -> new ArrayList<>()).add(item);
+			} else if (vanillaTab != null) {
+				ungroupedVanillaBuckets.computeIfAbsent(vanillaTab, ignored -> new ArrayList<>()).add(item);
+			}
+
 			if (vanillaTab != null) {
-				vanillaBuckets.computeIfAbsent(vanillaTab, ignored -> new ArrayList<>()).add(item);
+				allVanillaBuckets.computeIfAbsent(vanillaTab, ignored -> new ArrayList<>()).add(item);
 			}
 
 			variants += item.variants().size();
@@ -124,15 +131,21 @@ public final class SpecialSyncManager {
 			immutableCategories.put(entry.getKey(), List.copyOf(entry.getValue()));
 		}
 
-		Map<ResourceKey<CreativeModeTab>, List<CustomItem>> immutableVanilla = new HashMap<>();
-		for (Map.Entry<ResourceKey<CreativeModeTab>, List<CustomItem>> entry : vanillaBuckets.entrySet()) {
-			immutableVanilla.put(entry.getKey(), List.copyOf(entry.getValue()));
+		Map<ResourceKey<CreativeModeTab>, List<CustomItem>> immutableUngroupedVanilla = new HashMap<>();
+		for (Map.Entry<ResourceKey<CreativeModeTab>, List<CustomItem>> entry : ungroupedVanillaBuckets.entrySet()) {
+			immutableUngroupedVanilla.put(entry.getKey(), List.copyOf(entry.getValue()));
+		}
+
+		Map<ResourceKey<CreativeModeTab>, List<CustomItem>> immutableAllVanilla = new HashMap<>();
+		for (Map.Entry<ResourceKey<CreativeModeTab>, List<CustomItem>> entry : allVanillaBuckets.entrySet()) {
+			immutableAllVanilla.put(entry.getKey(), List.copyOf(entry.getValue()));
 		}
 
 		return new Snapshot(
 				List.copyOf(sorted),
 				Map.copyOf(immutableCategories),
-				Map.copyOf(immutableVanilla),
+				Map.copyOf(immutableUngroupedVanilla),
+				Map.copyOf(immutableAllVanilla),
 				variants
 		);
 	}
@@ -174,7 +187,7 @@ public final class SpecialSyncManager {
 
 	private static void onModifyVanillaTab(CreativeModeTab tab, FabricCreativeModeTabOutput output) {
 		CatRealmConfig.SpecialSyncConfig config = CatRealmConfig.get().specialSync;
-		if (!config.enabled || !config.addToVanillaTabs) {
+		if (!config.enabled) {
 			return;
 		}
 
@@ -183,7 +196,11 @@ public final class SpecialSyncManager {
 			return;
 		}
 
-		List<CustomItem> items = currentSnapshot.byVanillaTab().get(tabKey);
+		// Ungrouped CatRealm items (group == null) belong directly in their vanilla creative tab;
+		// when addToVanillaTabs is enabled, grouped items are also mirrored into vanilla tabs.
+		List<CustomItem> items = config.addToVanillaTabs
+				? currentSnapshot.byVanillaTab().get(tabKey)
+				: currentSnapshot.ungroupedByVanillaTab().get(tabKey);
 		if (items == null || items.isEmpty()) {
 			return;
 		}

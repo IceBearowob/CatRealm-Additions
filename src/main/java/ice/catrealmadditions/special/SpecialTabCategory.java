@@ -96,13 +96,6 @@ public enum SpecialTabCategory {
 			"itemGroup.catrealm-additions.season_weapons",
 			List.of("season.1.sword", "season.2.sword", "season.3.sword"),
 			() -> Items.NETHERITE_SWORD
-	),
-	OTHER(
-			null,
-			"catrealm_other",
-			"itemGroup.catrealm-additions.other",
-			List.of("gift_box", "surprise_box"),
-			() -> Items.CHEST
 	);
 
 	private static final Map<String, ResourceKey<CreativeModeTab>> VANILLA_TABS = Map.ofEntries(
@@ -168,9 +161,9 @@ public enum SpecialTabCategory {
 		return new ItemStack(fallbackIconSupplier.get());
 	}
 
-	public static SpecialTabCategory fromGroup(@Nullable String rawGroup) {
+	public static @Nullable SpecialTabCategory fromGroup(@Nullable String rawGroup) {
 		if (rawGroup == null || rawGroup.isBlank()) {
-			return OTHER;
+			return null;
 		}
 		String normalized = rawGroup.trim().toLowerCase(Locale.ROOT);
 		for (SpecialTabCategory category : values()) {
@@ -178,7 +171,7 @@ public enum SpecialTabCategory {
 				return category;
 			}
 		}
-		return OTHER;
+		return null;
 	}
 
 	public static @Nullable ResourceKey<CreativeModeTab> resolveVanillaTab(@Nullable String rawTab) {

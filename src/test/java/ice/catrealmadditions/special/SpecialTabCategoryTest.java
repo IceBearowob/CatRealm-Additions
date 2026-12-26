@@ -21,11 +21,11 @@ class SpecialTabCategoryTest {
 	}
 
 	@Test
-	void fallsBackToOtherForNullOrUnknownGroup() {
-		assertEquals(SpecialTabCategory.OTHER, SpecialTabCategory.fromGroup(null));
-		assertEquals(SpecialTabCategory.OTHER, SpecialTabCategory.fromGroup(""));
-		assertEquals(SpecialTabCategory.OTHER, SpecialTabCategory.fromGroup("   "));
-		assertEquals(SpecialTabCategory.OTHER, SpecialTabCategory.fromGroup("future_new_group"));
+	void returnsNullForNullOrUnknownGroupSoItemGoesToVanillaTab() {
+		assertNull(SpecialTabCategory.fromGroup(null));
+		assertNull(SpecialTabCategory.fromGroup(""));
+		assertNull(SpecialTabCategory.fromGroup("   "));
+		assertNull(SpecialTabCategory.fromGroup("future_new_group"));
 	}
 
 	@Test
