@@ -16,6 +16,9 @@
 		],
 		"modmenu": [
 			"ice.catrealmadditions.config.CatRealmModMenuIntegration"
+		],
+		"jade": [
+			"ice.catrealmadditions.compat.jade.CatRealmJadePlugin"
 		]
 	},
 	"mixins": [

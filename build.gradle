@@ -11,6 +11,17 @@ repositories {
 		name = 'TerraformersMC'
 		url = 'https://maven.terraformersmc.com/releases/'
 	}
+	exclusiveContent {
+		forRepository {
+			maven {
+				name = 'Modrinth'
+				url = 'https://api.modrinth.com/maven'
+			}
+		}
+		filter {
+			includeGroup 'maven.modrinth'
+		}
+	}
 }
 
 loom {
@@ -35,6 +46,9 @@ dependencies {
 
 	// Optional Mod Menu integration (compile-only soft dependency)
 	compileOnly "com.terraformersmc:modmenu:${project.modmenu_version}"
+
+	// Optional Jade HUD integration (compile-only soft dependency)
+	compileOnly "maven.modrinth:jade:${project.jade_version}"
 
 	testImplementation platform('org.junit:junit-bom:5.12.2')
 	testImplementation 'org.junit.jupiter:junit-jupiter'

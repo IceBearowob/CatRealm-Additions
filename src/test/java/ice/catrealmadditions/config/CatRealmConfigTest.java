@@ -25,6 +25,8 @@ class CatRealmConfigTest {
 		assertTrue(config.chatLinks.showPlayerUuid);
 		assertTrue(config.chatLinks.mailLinks);
 		assertTrue(config.chatLinks.whisperReply);
+		assertTrue(config.mobHud.enabled);
+		assertEquals(500, config.mobHud.refreshIntervalMs);
 	}
 
 	@Test
@@ -32,6 +34,7 @@ class CatRealmConfigTest {
 		CatRealmConfig config = new CatRealmConfig();
 		config.specialSync = null;
 		config.chatLinks = null;
+		config.mobHud = null;
 		config.emojiSync.splitSendIntervalMs = 99999;
 		config.emojiSync.maxRecentEmojis = -5;
 		config.sanitize();
@@ -41,14 +44,22 @@ class CatRealmConfigTest {
 		assertTrue(config.chatLinks.enabled);
 		assertTrue(config.chatLinks.mailLinks);
 		assertTrue(config.chatLinks.whisperReply);
+		assertTrue(config.mobHud.enabled);
+		assertEquals(500, config.mobHud.refreshIntervalMs);
 		assertEquals(10000, config.emojiSync.splitSendIntervalMs);
 		assertEquals(0, config.emojiSync.maxRecentEmojis);
 
 		config.emojiSync.splitSendIntervalMs = -100;
 		config.emojiSync.maxRecentEmojis = 500;
+		config.mobHud.refreshIntervalMs = 100;
 		config.sanitize();
 		assertEquals(0, config.emojiSync.splitSendIntervalMs);
 		assertEquals(128, config.emojiSync.maxRecentEmojis);
+		assertEquals(500, config.mobHud.refreshIntervalMs);
+
+		config.mobHud.refreshIntervalMs = 99999;
+		config.sanitize();
+		assertEquals(5000, config.mobHud.refreshIntervalMs);
 	}
 
 	@Test
@@ -93,10 +104,14 @@ class CatRealmConfigTest {
 		draft.emojiSync.maxRecentEmojis = 8;
 		draft.chatLinks.commandLinks = false;
 		draft.chatLinks.whisperReply = false;
+		draft.mobHud.enabled = false;
+		draft.mobHud.refreshIntervalMs = 1200;
 
 		assertTrue(original.specialSync.enabled);
 		assertEquals(24, original.emojiSync.maxRecentEmojis);
 		assertTrue(original.chatLinks.commandLinks);
 		assertTrue(original.chatLinks.whisperReply);
+		assertTrue(original.mobHud.enabled);
+		assertEquals(500, original.mobHud.refreshIntervalMs);
 	}
 }

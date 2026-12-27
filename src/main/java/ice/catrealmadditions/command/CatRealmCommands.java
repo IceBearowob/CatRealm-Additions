@@ -1,5 +1,7 @@
 package ice.catrealmadditions.command;
 
+import cat.realm.gateway.api.CatrealmGateway;
+import cat.realm.gateway.api.MobLook;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import ice.catrealmadditions.CatRealmAdditionsClient;
@@ -9,14 +11,22 @@ import ice.catrealmadditions.config.CatRealmConfig;
 import ice.catrealmadditions.emoji.EmojiImageCache;
 import ice.catrealmadditions.emoji.EmojiSyncManager;
 import ice.catrealmadditions.gateway.CatRealmGatewayBridge;
+import ice.catrealmadditions.mobhud.CatRealmMobLookService;
+import ice.catrealmadditions.mobhud.MobLookCache;
 import ice.catrealmadditions.server.CatRealmServerTracker;
 import ice.catrealmadditions.special.SpecialSyncManager;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
+import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.ChatFormatting;
+import net.minecraft.client.Minecraft;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.world.entity.Entity;
+
+import java.text.DecimalFormat;
 
 /**
  * Registers client-side commands under /catrealmadditions and /cradd.
@@ -50,7 +60,9 @@ public final class CatRealmCommands {
 						.then(ClientCommands.literal("test")
 								.executes(ctx -> sendChatLinkTest(ctx.getSource())))
 						.then(ClientCommands.literal("debug")
-								.executes(ctx -> toggleChatDebug(ctx.getSource()))));
+								.executes(ctx -> toggleChatDebug(ctx.getSource()))))
+				.then(ClientCommands.literal("mob")
+						.executes(ctx -> inspectAimedMob(ctx.getSource())));
 
 		dispatcher.register(root);
 	}
@@ -63,6 +75,7 @@ public final class CatRealmCommands {
 		source.sendFeedback(Component.literal(" - /cradd cache clear : 清除本機表情與貼圖快取").withStyle(ChatFormatting.GRAY));
 		source.sendFeedback(Component.literal(" - /cradd chat test : 在本地聊天欄輸出聊天點擊測試訊息").withStyle(ChatFormatting.GRAY));
 		source.sendFeedback(Component.literal(" - /cradd chat debug : 切換聊天元件結構除錯紀錄（輸出至 latest.log）").withStyle(ChatFormatting.GRAY));
+		source.sendFeedback(Component.literal(" - /cradd mob : 查詢目前準心對準實體的 CatrealmGateway lookMob 結果").withStyle(ChatFormatting.GRAY));
 		return 1;
 	}
 
@@ -119,6 +132,16 @@ public final class CatRealmCommands {
 						+ " / 私訊 " + (chatCfg.whisperReply ? "開" : "關")
 						+ " / Gateway 玩家索引 " + playerSnap.playerCount() + " 人）"
 		).withStyle(ChatFormatting.GRAY));
+		CatRealmConfig.MobHudConfig mobCfg = CatRealmConfig.get().mobHud;
+		MobLookCache.Snapshot mobSnap = CatRealmMobLookService.getSnapshot();
+		boolean jadeLoaded = FabricLoader.getInstance().isModLoaded("jade");
+		source.sendFeedback(Component.literal(
+				" - MobHud: " + (mobCfg.enabled ? "啟用" : "停用")
+						+ "（Jade " + (jadeLoaded ? "已載入" : "未安裝")
+						+ " / 更新間隔 " + mobCfg.refreshIntervalMs + " ms"
+						+ " / 已快取生物 " + mobSnap.customMobCount() + " 隻"
+						+ (mobSnap.unsupported() ? " / 伺服器未提供 lookMob" : "") + "）"
+		).withStyle(ChatFormatting.GRAY));
 		return 1;
 	}
 
@@ -155,6 +178,47 @@ public final class CatRealmCommands {
 		source.sendFeedback(prefix().append(Component.literal(
 				enabled ? "已開啟聊天元件結構除錯紀錄（輸出至 latest.log）。" : "已關閉聊天元件結構除錯紀錄。"
 		).withStyle(enabled ? ChatFormatting.YELLOW : ChatFormatting.GRAY)));
+		return 1;
+	}
+
+	private static int inspectAimedMob(FabricClientCommandSource source) {
+		if (!CatRealmGatewayBridge.isGatewayReady()) {
+			source.sendFeedback(prefix().append(Component.literal("目前未連上貓域 Gateway，無法查詢自訂生物。").withStyle(ChatFormatting.RED)));
+			return 0;
+		}
+		Entity entity = CatRealmMobLookService.findAimedEntity(Minecraft.getInstance());
+		if (entity == null) {
+			source.sendFeedback(prefix().append(Component.literal("目前準心未對準任何可查詢實體。").withStyle(ChatFormatting.YELLOW)));
+			return 0;
+		}
+		String typeId = BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).toString();
+		CatrealmGateway.get().lookMob(entity.getUUID()).whenComplete((result, error) -> {
+			if (error != null) {
+				Throwable cause = error;
+				while (cause.getCause() != null && cause.getClass().getName().endsWith("CompletionException")) {
+					cause = cause.getCause();
+				}
+				String detail = cause.getMessage() != null ? cause.getMessage() : cause.getClass().getSimpleName();
+				source.sendFeedback(prefix().append(Component.literal(
+						"lookMob 查詢失敗 (" + typeId + "): " + detail
+				).withStyle(ChatFormatting.RED)));
+				return;
+			}
+			if (result == null || result.isEmpty()) {
+				source.sendFeedback(prefix().append(Component.literal(
+						"目標非貓域自訂生物 (" + typeId + ", " + entity.getUUID() + ")"
+				).withStyle(ChatFormatting.GRAY)));
+				return;
+			}
+			MobLook mob = result.get();
+			Component name = MobLookCache.resolveName(mob, entity.getName());
+			DecimalFormat df = new DecimalFormat("0.##");
+			source.sendFeedback(prefix()
+					.append(Component.literal("生物: ").withStyle(ChatFormatting.WHITE))
+					.append(name)
+					.append(Component.literal(" | 血量: " + df.format(mob.health()) + " / " + df.format(mob.maxHealth())
+							+ " | 實體: " + typeId + " | UUID: " + mob.uuid()).withStyle(ChatFormatting.GRAY)));
+		});
 		return 1;
 	}
 

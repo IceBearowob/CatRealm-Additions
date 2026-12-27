@@ -6,6 +6,7 @@ import com.google.gson.JsonParseException;
 import ice.catrealmadditions.CatRealmAdditionsClient;
 import ice.catrealmadditions.emoji.EmojiSyncManager;
 import ice.catrealmadditions.gateway.CatRealmGatewayBridge;
+import ice.catrealmadditions.mobhud.CatRealmMobLookService;
 import ice.catrealmadditions.special.SpecialSyncManager;
 import net.fabricmc.loader.api.FabricLoader;
 
@@ -28,6 +29,7 @@ public final class CatRealmConfig {
 	public SpecialSyncConfig specialSync = new SpecialSyncConfig();
 	public EmojiSyncConfig emojiSync = new EmojiSyncConfig();
 	public ChatLinksConfig chatLinks = new ChatLinksConfig();
+	public MobHudConfig mobHud = new MobHudConfig();
 
 	public static final class SpecialSyncConfig {
 		public boolean enabled = true;
@@ -83,6 +85,18 @@ public final class CatRealmConfig {
 		}
 	}
 
+	public static final class MobHudConfig {
+		public boolean enabled = true;
+		public int refreshIntervalMs = 500;
+
+		public MobHudConfig copy() {
+			MobHudConfig copy = new MobHudConfig();
+			copy.enabled = enabled;
+			copy.refreshIntervalMs = refreshIntervalMs;
+			return copy;
+		}
+	}
+
 	public static CatRealmConfig get() {
 		return instance;
 	}
@@ -96,6 +110,7 @@ public final class CatRealmConfig {
 		copy.specialSync = specialSync != null ? specialSync.copy() : new SpecialSyncConfig();
 		copy.emojiSync = emojiSync != null ? emojiSync.copy() : new EmojiSyncConfig();
 		copy.chatLinks = chatLinks != null ? chatLinks.copy() : new ChatLinksConfig();
+		copy.mobHud = mobHud != null ? mobHud.copy() : new MobHudConfig();
 		copy.sanitize();
 		return copy;
 	}
@@ -186,6 +201,10 @@ public final class CatRealmConfig {
 				EmojiSyncManager.trimRecentToConfig();
 			}
 		}
+
+		if (previous.mobHud.enabled && !current.mobHud.enabled) {
+			CatRealmMobLookService.clear();
+		}
 	}
 
 	public void sanitize() {
@@ -198,7 +217,11 @@ public final class CatRealmConfig {
 		if (chatLinks == null) {
 			chatLinks = new ChatLinksConfig();
 		}
+		if (mobHud == null) {
+			mobHud = new MobHudConfig();
+		}
 		emojiSync.splitSendIntervalMs = Math.clamp(emojiSync.splitSendIntervalMs, 0, 10000);
 		emojiSync.maxRecentEmojis = Math.clamp(emojiSync.maxRecentEmojis, 0, 128);
+		mobHud.refreshIntervalMs = Math.clamp(mobHud.refreshIntervalMs, 500, 5000);
 	}
 }

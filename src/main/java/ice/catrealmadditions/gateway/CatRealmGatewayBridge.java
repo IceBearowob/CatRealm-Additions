@@ -5,6 +5,7 @@ import cat.realm.gateway.api.CustomItem;
 import cat.realm.gateway.api.Emoji;
 import ice.catrealmadditions.CatRealmAdditionsClient;
 import ice.catrealmadditions.config.CatRealmConfig;
+import ice.catrealmadditions.mobhud.CatRealmMobLookService;
 import org.jspecify.annotations.Nullable;
 
 import java.util.List;
@@ -139,6 +140,7 @@ public final class CatRealmGatewayBridge {
 			gatewayReady = false;
 			ITEMS.onClosed(itemsClearedHandler);
 			EMOJIS.onClosed(emojisClearedHandler);
+			CatRealmMobLookService.clear();
 			CatRealmAdditionsClient.LOGGER.info("[CRAdd] CatrealmGateway closed; cleared synced data.");
 		});
 

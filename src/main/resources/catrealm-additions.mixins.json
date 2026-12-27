@@ -1,13 +1,15 @@
 {
 	"required": true,
 	"package": "ice.catrealmadditions.mixin",
+	"plugin": "ice.catrealmadditions.mixin.CatRealmMixinPlugin",
 	"compatibilityLevel": "JAVA_25",
 	"client": [
 		"ChatComponentMixin",
 		"ChatScreenMixin",
 		"ClientPacketListenerMixin",
 		"CreativeModeTabAccessor",
-		"CreativeModeTabsAccessor"
+		"CreativeModeTabsAccessor",
+		"compat.jade.JadeCanBeTargetMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1

@@ -54,6 +54,8 @@ public final class CatRealmConfigScreen extends Screen {
 	private @Nullable CycleButton<Boolean> chatPlayerUuidBtn;
 	private @Nullable CycleButton<Boolean> chatMailLinksBtn;
 	private @Nullable CycleButton<Boolean> chatWhisperReplyBtn;
+	private @Nullable CycleButton<Boolean> mobHudEnabledBtn;
+	private @Nullable IntSlider mobHudRefreshSlider;
 	private @Nullable Button syncNowBtn;
 	private @Nullable Button clearCacheBtn;
 	private @Nullable StringWidget actionFeedbackLabel;
@@ -259,7 +261,34 @@ public final class CatRealmConfigScreen extends Screen {
 		this.list.addRow(new PairRow(this.chatPlayerLinksBtn, this.chatPlayerUuidBtn));
 		this.list.addRow(new PairRow(this.chatMailLinksBtn, this.chatWhisperReplyBtn));
 
-		// Section 4: Maintenance
+		// Section 4: Jade CatRealm Mob Display
+		this.list.addRow(headerEntry(Component.translatable("gui.catrealm-additions.config.section.mob_hud")
+				.withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD)));
+
+		this.mobHudEnabledBtn = toggle(
+				"gui.catrealm-additions.config.mob_hud.enabled",
+				"gui.catrealm-additions.config.mob_hud.enabled.tooltip",
+				this.draft.mobHud.enabled,
+				val -> {
+					this.draft.mobHud.enabled = val;
+					refreshWidgetStates();
+				}
+		);
+		this.mobHudRefreshSlider = new IntSlider(
+				HALF_WIDTH,
+				500,
+				5000,
+				100,
+				this.draft.mobHud.refreshIntervalMs,
+				val -> Component.translatable("gui.catrealm-additions.config.mob_hud.refresh_interval", val),
+				val -> this.draft.mobHud.refreshIntervalMs = val
+		);
+		this.mobHudRefreshSlider.setTooltip(Tooltip.create(
+				Component.translatable("gui.catrealm-additions.config.mob_hud.refresh_interval.tooltip")));
+
+		this.list.addRow(new PairRow(this.mobHudEnabledBtn, this.mobHudRefreshSlider));
+
+		// Section 5: Maintenance
 		this.list.addRow(headerEntry(Component.translatable("gui.catrealm-additions.config.section.maintenance")
 				.withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD)));
 
@@ -351,6 +380,9 @@ public final class CatRealmConfigScreen extends Screen {
 		}
 		if (this.chatWhisperReplyBtn != null) {
 			this.chatWhisperReplyBtn.active = chatLinksActive;
+		}
+		if (this.mobHudRefreshSlider != null) {
+			this.mobHudRefreshSlider.active = this.draft.mobHud.enabled;
 		}
 
 		if (this.syncNowBtn != null) {
