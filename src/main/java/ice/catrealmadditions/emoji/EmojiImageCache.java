@@ -66,18 +66,7 @@ public final class EmojiImageCache {
 			int totalDurationMs
 	) {
 		public int frameIndexAt(long elapsedMs) {
-			if (frameCount <= 1 || totalDurationMs <= 0) {
-				return 0;
-			}
-			long t = Math.floorMod(elapsedMs, totalDurationMs);
-			int acc = 0;
-			for (int i = 0; i < frameDelaysMs.length; i++) {
-				acc += frameDelaysMs[i];
-				if (t < acc) {
-					return i;
-				}
-			}
-			return frameCount - 1;
+			return GifDecoder.frameIndexAt(frameCount, frameDelaysMs, totalDurationMs, elapsedMs);
 		}
 
 		void close() {
@@ -90,6 +79,11 @@ public final class EmojiImageCache {
 
 	private record PendingAnimUpload(long emojiId, GifDecoder.DecodedSpriteSheet decoded) {
 	}
+
+	private static final String USER_AGENT = "CatRealmAdditions/" + FabricLoader.getInstance()
+			.getModContainer(CatRealmAdditionsClient.MOD_ID)
+			.map(container -> container.getMetadata().getVersion().getFriendlyString())
+			.orElse("unknown");
 
 	private final Path diskCacheDir;
 	private final HttpClient httpClient;
@@ -425,7 +419,7 @@ public final class EmojiImageCache {
 			HttpRequest request = HttpRequest.newBuilder(uri)
 					.GET()
 					.timeout(Duration.ofSeconds(8))
-					.header("User-Agent", "CatRealmAdditions/Minecraft-26.4.1")
+					.header("User-Agent", USER_AGENT)
 					.build();
 			HttpResponse<byte[]> response = httpClient.send(request, HttpResponse.BodyHandlers.ofByteArray());
 			if (!EmojiChatHelper.isAllowedDiscordUri(response.uri())) {

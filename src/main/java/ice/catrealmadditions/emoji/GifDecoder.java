@@ -51,19 +51,23 @@ public final class GifDecoder {
 			int[] argbPixels
 	) {
 		public int frameIndexAt(long elapsedMs) {
-			if (frameCount <= 1 || totalDurationMs <= 0) {
-				return 0;
-			}
-			long t = Math.floorMod(elapsedMs, totalDurationMs);
-			int acc = 0;
-			for (int i = 0; i < frameDelaysMs.length; i++) {
-				acc += frameDelaysMs[i];
-				if (t < acc) {
-					return i;
-				}
-			}
-			return frameCount - 1;
+			return GifDecoder.frameIndexAt(frameCount, frameDelaysMs, totalDurationMs, elapsedMs);
 		}
+	}
+
+	public static int frameIndexAt(int frameCount, int[] frameDelaysMs, int totalDurationMs, long elapsedMs) {
+		if (frameCount <= 1 || totalDurationMs <= 0) {
+			return 0;
+		}
+		long t = Math.floorMod(elapsedMs, totalDurationMs);
+		int acc = 0;
+		for (int i = 0; i < frameDelaysMs.length; i++) {
+			acc += frameDelaysMs[i];
+			if (t < acc) {
+				return i;
+			}
+		}
+		return frameCount - 1;
 	}
 
 	public static @Nullable DecodedImage decodeStatic(byte[] bytes, int maxDimension) throws IOException {

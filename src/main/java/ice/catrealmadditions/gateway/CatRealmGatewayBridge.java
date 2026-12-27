@@ -10,6 +10,7 @@ import org.jspecify.annotations.Nullable;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 /**
  * Bridges CatrealmGateway lifecycle and on-demand sections (items, emojis) into CatRealm Additions.
@@ -34,14 +35,70 @@ public final class CatRealmGatewayBridge {
 		}
 	}
 
+	private static final class SectionSlot {
+		private final String label;
+		private volatile boolean skipped;
+		private volatile SyncState state = SyncState.IDLE;
+		private volatile @Nullable String lastError;
+
+		private SectionSlot(String label) {
+			this.label = label;
+		}
+
+		private void configureSkipped(boolean skip) {
+			this.skipped = skip;
+			if (skip) {
+				this.state = SyncState.SKIPPED;
+			}
+		}
+
+		private void onClosed(@Nullable Runnable clearedHandler) {
+			if (!this.skipped) {
+				this.state = SyncState.IDLE;
+				this.lastError = null;
+				if (clearedHandler != null) {
+					clearedHandler.run();
+				}
+			}
+		}
+
+		private void onLoaded() {
+			this.state = SyncState.LOADED;
+			this.lastError = null;
+		}
+
+		private CompletableFuture<Void> request(Supplier<CompletableFuture<Void>> call) {
+			if (this.skipped) {
+				return CompletableFuture.completedFuture(null);
+			}
+			if (!CatrealmGateway.get().isReady()) {
+				return CompletableFuture.failedFuture(new IllegalStateException("CatrealmGateway is not ready"));
+			}
+			this.state = SyncState.LOADING;
+			this.lastError = null;
+			return call.get().whenComplete((ignored, error) -> {
+				if (error != null) {
+					Throwable cause = unwrap(error);
+					if (cause instanceof UnsupportedOperationException) {
+						this.state = SyncState.UNSUPPORTED;
+					} else if (gatewayReady) {
+						this.state = SyncState.FAILED;
+					} else {
+						this.state = SyncState.IDLE;
+					}
+					this.lastError = cause.getMessage() != null ? cause.getMessage() : cause.getClass().getSimpleName();
+					CatRealmAdditionsClient.LOGGER.warn("[CRAdd] Failed to request CatRealm {}: {}", this.label, this.lastError);
+				} else if (this.state == SyncState.LOADING) {
+					this.state = SyncState.LOADED;
+				}
+			});
+		}
+	}
+
 	private static boolean initialized;
 	private static volatile boolean gatewayReady;
-	private static volatile boolean itemsSkipped;
-	private static volatile boolean emojisSkipped;
-	private static volatile SyncState itemsState = SyncState.IDLE;
-	private static volatile SyncState emojisState = SyncState.IDLE;
-	private static volatile @Nullable String lastItemsError;
-	private static volatile @Nullable String lastEmojisError;
+	private static final SectionSlot ITEMS = new SectionSlot("items");
+	private static final SectionSlot EMOJIS = new SectionSlot("emojis");
 
 	private static @Nullable Consumer<List<CustomItem>> itemsLoadedHandler;
 	private static @Nullable Runnable itemsClearedHandler;
@@ -66,19 +123,13 @@ public final class CatRealmGatewayBridge {
 			return;
 		}
 		initialized = true;
-		itemsSkipped = skipItems;
-		emojisSkipped = skipEmojis;
-		if (skipItems) {
-			itemsState = SyncState.SKIPPED;
-		}
-		if (skipEmojis) {
-			emojisState = SyncState.SKIPPED;
-		}
+		ITEMS.configureSkipped(skipItems);
+		EMOJIS.configureSkipped(skipEmojis);
 
 		CatrealmGateway gateway = CatrealmGateway.get();
 		gateway.onReady(() -> {
 			gatewayReady = true;
-			if (!itemsSkipped || !emojisSkipped) {
+			if (!ITEMS.skipped || !EMOJIS.skipped) {
 				CatRealmAdditionsClient.LOGGER.info("[CRAdd] CatrealmGateway ready; requesting configured sections.");
 				requestConfiguredSections();
 			}
@@ -86,39 +137,25 @@ public final class CatRealmGatewayBridge {
 
 		gateway.onClosed(() -> {
 			gatewayReady = false;
-			if (!itemsSkipped) {
-				itemsState = SyncState.IDLE;
-			}
-			if (!emojisSkipped) {
-				emojisState = SyncState.IDLE;
-			}
-			lastItemsError = null;
-			lastEmojisError = null;
-			if (!itemsSkipped && itemsClearedHandler != null) {
-				itemsClearedHandler.run();
-			}
-			if (!emojisSkipped && emojisClearedHandler != null) {
-				emojisClearedHandler.run();
-			}
+			ITEMS.onClosed(itemsClearedHandler);
+			EMOJIS.onClosed(emojisClearedHandler);
 			CatRealmAdditionsClient.LOGGER.info("[CRAdd] CatrealmGateway closed; cleared synced data.");
 		});
 
-		if (!itemsSkipped) {
+		if (!ITEMS.skipped) {
 			gateway.items().onLoaded(() -> {
 				List<CustomItem> items = gateway.items().all();
-				itemsState = SyncState.LOADED;
-				lastItemsError = null;
+				ITEMS.onLoaded();
 				if (itemsLoadedHandler != null) {
 					itemsLoadedHandler.accept(items);
 				}
 			});
 		}
 
-		if (!emojisSkipped) {
+		if (!EMOJIS.skipped) {
 			gateway.emojis().onLoaded(() -> {
 				List<Emoji> emojis = gateway.emojis().all();
-				emojisState = SyncState.LOADED;
-				lastEmojisError = null;
+				EMOJIS.onLoaded();
 				if (emojisLoadedHandler != null) {
 					emojisLoadedHandler.accept(emojis);
 				}
@@ -131,37 +168,37 @@ public final class CatRealmGatewayBridge {
 	}
 
 	public static boolean isItemsSkipped() {
-		return itemsSkipped;
+		return ITEMS.skipped;
 	}
 
 	public static boolean isEmojisSkipped() {
-		return emojisSkipped;
+		return EMOJIS.skipped;
 	}
 
 	public static SyncState getItemsState() {
-		return itemsState;
+		return ITEMS.state;
 	}
 
 	public static SyncState getEmojisState() {
-		return emojisState;
+		return EMOJIS.state;
 	}
 
 	public static @Nullable String getLastItemsError() {
-		return lastItemsError;
+		return ITEMS.lastError;
 	}
 
 	public static @Nullable String getLastEmojisError() {
-		return lastEmojisError;
+		return EMOJIS.lastError;
 	}
 
 	public static boolean requestConfiguredSections() {
 		CatRealmConfig config = CatRealmConfig.get();
 		boolean requested = false;
-		if (!itemsSkipped && config.specialSync.enabled) {
+		if (!ITEMS.skipped && config.specialSync.enabled) {
 			requestItems();
 			requested = true;
 		}
-		if (!emojisSkipped && config.emojiSync.enabled) {
+		if (!EMOJIS.skipped && config.emojiSync.enabled) {
 			requestEmojis();
 			requested = true;
 		}
@@ -169,59 +206,11 @@ public final class CatRealmGatewayBridge {
 	}
 
 	public static CompletableFuture<Void> requestItems() {
-		if (itemsSkipped) {
-			return CompletableFuture.completedFuture(null);
-		}
-		CatrealmGateway gateway = CatrealmGateway.get();
-		if (!gateway.isReady()) {
-			return CompletableFuture.failedFuture(new IllegalStateException("CatrealmGateway is not ready"));
-		}
-		itemsState = SyncState.LOADING;
-		lastItemsError = null;
-		return gateway.items().request().whenComplete((ignored, error) -> {
-			if (error != null) {
-				Throwable cause = unwrap(error);
-				if (cause instanceof UnsupportedOperationException) {
-					itemsState = SyncState.UNSUPPORTED;
-				} else if (gatewayReady) {
-					itemsState = SyncState.FAILED;
-				} else {
-					itemsState = SyncState.IDLE;
-				}
-				lastItemsError = cause.getMessage() != null ? cause.getMessage() : cause.getClass().getSimpleName();
-				CatRealmAdditionsClient.LOGGER.warn("[CRAdd] Failed to request CatRealm items: {}", lastItemsError);
-			} else if (itemsState == SyncState.LOADING) {
-				itemsState = SyncState.LOADED;
-			}
-		});
+		return ITEMS.request(() -> CatrealmGateway.get().items().request());
 	}
 
 	public static CompletableFuture<Void> requestEmojis() {
-		if (emojisSkipped) {
-			return CompletableFuture.completedFuture(null);
-		}
-		CatrealmGateway gateway = CatrealmGateway.get();
-		if (!gateway.isReady()) {
-			return CompletableFuture.failedFuture(new IllegalStateException("CatrealmGateway is not ready"));
-		}
-		emojisState = SyncState.LOADING;
-		lastEmojisError = null;
-		return gateway.emojis().request().whenComplete((ignored, error) -> {
-			if (error != null) {
-				Throwable cause = unwrap(error);
-				if (cause instanceof UnsupportedOperationException) {
-					emojisState = SyncState.UNSUPPORTED;
-				} else if (gatewayReady) {
-					emojisState = SyncState.FAILED;
-				} else {
-					emojisState = SyncState.IDLE;
-				}
-				lastEmojisError = cause.getMessage() != null ? cause.getMessage() : cause.getClass().getSimpleName();
-				CatRealmAdditionsClient.LOGGER.warn("[CRAdd] Failed to request CatRealm emojis: {}", lastEmojisError);
-			} else if (emojisState == SyncState.LOADING) {
-				emojisState = SyncState.LOADED;
-			}
-		});
+		return EMOJIS.request(() -> CatrealmGateway.get().emojis().request());
 	}
 
 	private static Throwable unwrap(Throwable error) {

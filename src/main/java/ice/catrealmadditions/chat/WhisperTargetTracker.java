@@ -16,8 +16,8 @@ import java.util.regex.Pattern;
 public final class WhisperTargetTracker {
 	static final long RECENT_OUTGOING_WINDOW_MS = 5_000L;
 	private static final int MAX_ALIAS_ENTRIES = 256;
-	private static final Pattern WHISPER_COMMAND_PATTERN = Pattern.compile(
-			"^/?(?i)(?:msg|tell|w)\\s+(\\.?[A-Za-z0-9_]{1,16})(?:\\s+.*)?$"
+	static final Pattern WHISPER_COMMAND_TARGET = Pattern.compile(
+			"^/?(?i)(?:msg|tell|w)\\s+(\\.?[A-Za-z0-9_]{1,16})(?:\\s|$)"
 	);
 
 	private static final Map<String, String> DISPLAY_TO_USERNAME = new ConcurrentHashMap<>();
@@ -35,8 +35,8 @@ public final class WhisperTargetTracker {
 		if (command == null || command.isBlank()) {
 			return;
 		}
-		Matcher matcher = WHISPER_COMMAND_PATTERN.matcher(command.trim());
-		if (!matcher.matches()) {
+		Matcher matcher = WHISPER_COMMAND_TARGET.matcher(command.trim());
+		if (!matcher.find()) {
 			return;
 		}
 		lastOutgoingTarget = matcher.group(1);

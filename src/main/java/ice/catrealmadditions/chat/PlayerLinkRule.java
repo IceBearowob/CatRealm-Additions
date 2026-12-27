@@ -17,7 +17,7 @@ import java.util.regex.Pattern;
  * and known Gateway nicknames in chat text, linking them to {@code /player show <name>}.
  */
 public final class PlayerLinkRule implements ChatLinkRule {
-	private static final Pattern NAME_TOKEN_PATTERN = Pattern.compile("(?<![A-Za-z0-9_])(\\.?[A-Za-z0-9_]{1,16})(?![A-Za-z0-9_])");
+	static final Pattern NAME_TOKEN_PATTERN = Pattern.compile("(?<![A-Za-z0-9_])(\\.?[A-Za-z0-9_]{1,16})(?![A-Za-z0-9_])");
 
 	@Override
 	public List<ChatLinkMatch> findMatches(String text, ChatLinkContext context) {
@@ -159,7 +159,7 @@ public final class PlayerLinkRule implements ChatLinkRule {
 							.withStyle(ChatFormatting.YELLOW));
 		}
 
-		// Action + command preview (matches Screenshot 2 layout)
+		// Action + command preview
 		tooltip.append(Component.literal("\n\n"))
 				.append(ChatLinkIcons.actionHint(
 						Component.translatable("gui.catrealm-additions.chat_links.hover.player_action")

@@ -1,6 +1,6 @@
 # CatRealm Additions
 
-貓域伺服器非官方專屬輔助模組（Minecraft 26.4.1 Fabric 客戶端限定），已內嵌 `CatrealmGateway`（Jar-in-Jar），可獨立安裝或與 `Catnip Tools` 並存使用。
+貓域伺服器非官方專屬輔助模組（Minecraft 26.4.1 Fabric 客戶端限定），已內嵌 `CatrealmGateway`（Jar-in-Jar）。若偵測到官方 `special_sync` 或 `emoji_sync` 模組，會自動略過對應內建功能以避免重複。
 
 ## 整合功能
 
@@ -10,14 +10,22 @@
 
 ### EmojiSync（貓域 Discord 表情與貼圖）
 - 透過 `CatrealmGateway` 同步貓域 Discord 群組表情符號與貼圖，支援常用紀錄、分類頁籤與名稱／標籤即時搜尋。
-- 聊天輸入欄右側新增「表情」按鈕開啟浮動面板：
-  - 左鍵點擊可直接發送（會自動保留 `@`、`!`、`$`、`#`、`^` 或 `/msg <ID> ` 頻道前綴）；
+- 聊天輸入欄右側新增「貼圖」與「表情符號」兩個圖示按鈕開啟浮動面板：
+  - 左鍵點擊可直接發送（會自動保留 `^`、`!`、`@`、`#`、`$` 或 `/msg <ID> ` 頻道前綴）；
   - `Shift + 左鍵` 改為插入網址至輸入框；
+  - 混打文字與多個表情網址時自動依設定間隔分段發送；
   - 動態表情預設於滑鼠懸停時才播放 GIF 動畫，並具備本機磁碟與 GPU LRU 快取。
+
+### ChatLinks（聊天點擊跳轉與私訊快捷回覆）
+- 在不覆蓋伺服器既有點擊事件且不污染 `latest.log` 的前提下，自動增強貓域聊天訊息：
+  - **指令點擊跳轉**：辨識貓域指令（支援反引號程式碼片段與裸指令），點擊一律開啟原生確認畫面，涉及傳送／消費／變更資料的指令會額外顯示警示。
+  - **玩家名稱點擊**：依 `CatrealmGateway`（好友、房間、屏蔽、領地成員）與線上玩家列表比對名稱與暱稱，點擊開啟 `/player show <玩家>`，懸停顯示關係徽章、備註與可選 UUID。
+  - **新郵件通知點擊**：點擊新郵件通知本體開啟 `/mail`，寄件者名稱仍可獨立點擊查看玩家狀態。
+  - **私訊快捷回覆按鈕**：在貓域私訊尾端附掛回覆／再次傳送圖示按鈕，點擊即可在輸入框帶入 `/msg <玩家> `。
 
 ## 支援伺服器
 
-僅在貓域伺服器及其子網域節點（例如 `catrealm.net`、`test.catrealm.net`、`cloudflare.test.catrealm.net`）啟用，並支援正式服／測試服（透過 Tab 補丁「試驗」偵測）環境辨識。
+僅在貓域伺服器及其子網域節點（`catrealm.net`、`*.catrealm.net`）啟用。
 
 ## 開發建置需求
 
@@ -37,6 +45,8 @@ All Rights Reserved (ARR)。內嵌第三方元件（`CatrealmGateway`）依其�
 
 支援 `/catrealmadditions` 與縮寫 `/cradd`：
 - `/cradd config`：開啟設定畫面（`/cradd config reload` 重新載入設定檔）
-- `/cradd status`：查看目前貓域伺服器連線、環境、Gateway 與 SpecialSync／EmojiSync 狀態
+- `/cradd status`：查看目前貓域伺服器連線、Gateway、SpecialSync／EmojiSync 與 ChatLinks 狀態
 - `/cradd sync`：手動重新向 `CatrealmGateway` 請求物品與表情資料
 - `/cradd cache clear`：清除本機表情與貼圖快取
+- `/cradd chat test`：在本地聊天欄輸出聊天點擊測試訊息
+- `/cradd chat debug`：切換聊天元件結構除錯紀錄（輸出至 `latest.log`）

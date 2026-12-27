@@ -9,7 +9,6 @@ import ice.catrealmadditions.config.CatRealmConfig;
 import ice.catrealmadditions.emoji.EmojiImageCache;
 import ice.catrealmadditions.emoji.EmojiSyncManager;
 import ice.catrealmadditions.gateway.CatRealmGatewayBridge;
-import ice.catrealmadditions.server.CatRealmServerState;
 import ice.catrealmadditions.server.CatRealmServerTracker;
 import ice.catrealmadditions.special.SpecialSyncManager;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
@@ -63,6 +62,7 @@ public final class CatRealmCommands {
 		source.sendFeedback(Component.literal(" - /cradd sync : 重新向 CatrealmGateway 請求貓域物品與表情資料").withStyle(ChatFormatting.GRAY));
 		source.sendFeedback(Component.literal(" - /cradd cache clear : 清除本機表情與貼圖快取").withStyle(ChatFormatting.GRAY));
 		source.sendFeedback(Component.literal(" - /cradd chat test : 在本地聊天欄輸出聊天點擊測試訊息").withStyle(ChatFormatting.GRAY));
+		source.sendFeedback(Component.literal(" - /cradd chat debug : 切換聊天元件結構除錯紀錄（輸出至 latest.log）").withStyle(ChatFormatting.GRAY));
 		return 1;
 	}
 
@@ -78,22 +78,22 @@ public final class CatRealmCommands {
 	}
 
 	private static int sendStatus(FabricClientCommandSource source) {
-		CatRealmServerState state = CatRealmServerTracker.getCurrentState();
+		boolean onCatRealm = CatRealmServerTracker.isOnCatRealm();
 		String rawAddress = CatRealmServerTracker.getCurrentRawAddress();
 		String addressDisplay = rawAddress.isEmpty() ? "無" : rawAddress;
 
 		source.sendFeedback(prefix().append(Component.literal("目前狀態：").withStyle(ChatFormatting.WHITE)));
-		source.sendFeedback(Component.literal(" - 伺服器: " + (state.onCatRealm() ? "貓域" : "非貓域伺服器") + " (" + addressDisplay + ")").withStyle(ChatFormatting.GRAY));
-		source.sendFeedback(Component.literal(" - 環境: " + state.environmentDisplayName()).withStyle(ChatFormatting.GRAY));
+		source.sendFeedback(Component.literal(" - 伺服器: " + (onCatRealm ? "貓域" : "非貓域伺服器") + " (" + addressDisplay + ")").withStyle(ChatFormatting.GRAY));
 		source.sendFeedback(Component.literal(" - Gateway: " + (CatRealmGatewayBridge.isGatewayReady() ? "已就緒" : "未連線")).withStyle(ChatFormatting.GRAY));
 		if (CatRealmGatewayBridge.isItemsSkipped()) {
 			source.sendFeedback(Component.literal(" - SpecialSync: 已略過（偵測到官方模組 special_sync）").withStyle(ChatFormatting.GRAY));
 		} else {
 			SpecialSyncManager.Snapshot itemSnap = SpecialSyncManager.getSnapshot();
+			String itemsError = formatErrorSuffix(CatRealmGatewayBridge.getLastItemsError());
 			source.sendFeedback(Component.literal(
 					" - SpecialSync: " + CatRealmGatewayBridge.getItemsState().displayName()
 							+ "（物品 " + itemSnap.itemCount() + " 種 / 款式 " + itemSnap.variantCount()
-							+ " 個 / 啟用頁籤 " + itemSnap.activeCategoryCount() + " 個）"
+							+ " 個 / 啟用頁籤 " + itemSnap.activeCategoryCount() + " 個）" + itemsError
 			).withStyle(ChatFormatting.GRAY));
 		}
 		if (CatRealmGatewayBridge.isEmojisSkipped()) {
@@ -101,11 +101,12 @@ public final class CatRealmCommands {
 		} else {
 			EmojiSyncManager.Snapshot emojiSnap = EmojiSyncManager.getSnapshot();
 			EmojiImageCache cache = EmojiImageCache.get();
+			String emojisError = formatErrorSuffix(CatRealmGatewayBridge.getLastEmojisError());
 			source.sendFeedback(Component.literal(
 					" - EmojiSync: " + CatRealmGatewayBridge.getEmojisState().displayName()
 							+ "（表情 " + emojiSnap.emojiCount() + " 個 / 貼圖 " + emojiSnap.stickerCount()
 							+ " 張 / 快取 GPU " + cache.getLoadedGpuTextureCount()
-							+ "・磁碟 " + cache.getDiskCacheFileCount() + "）"
+							+ "・磁碟 " + cache.getDiskCacheFileCount() + "）" + emojisError
 			).withStyle(ChatFormatting.GRAY));
 		}
 		CatRealmConfig.ChatLinksConfig chatCfg = CatRealmConfig.get().chatLinks;
@@ -155,6 +156,10 @@ public final class CatRealmCommands {
 				enabled ? "已開啟聊天元件結構除錯紀錄（輸出至 latest.log）。" : "已關閉聊天元件結構除錯紀錄。"
 		).withStyle(enabled ? ChatFormatting.YELLOW : ChatFormatting.GRAY)));
 		return 1;
+	}
+
+	private static String formatErrorSuffix(@org.jspecify.annotations.Nullable String error) {
+		return (error != null && !error.isBlank()) ? " [" + error + "]" : "";
 	}
 
 	private static MutableComponent prefix() {

@@ -27,12 +27,10 @@ import java.util.regex.Pattern;
 public final class WhisperReplyEnhancer {
 	private static final String CATREALM_ME_KEY = "plugins.chat_manager.me";
 	private static final Pattern VALID_PLAYER_NAME = Pattern.compile("^\\.?[A-Za-z0-9_]{1,16}$");
-	private static final Pattern NAME_TOKEN_PATTERN = Pattern.compile("(?<![A-Za-z0-9_])(\\.?[A-Za-z0-9_]{1,16})(?![A-Za-z0-9_])");
 	private static final Pattern TRAILING_PAREN_NAME_PATTERN = Pattern.compile("\\((\\.?[A-Za-z0-9_]{1,16})\\)\\s*$");
 	private static final Pattern PAREN_NAME_PATTERN = Pattern.compile("\\((\\.?[A-Za-z0-9_]{1,16})\\)");
 	private static final Pattern LEGACY_FORMATTING_PATTERN = Pattern.compile("(?i)§[0-9a-fk-orx]");
 	private static final Pattern PLAYER_HEAD_FALLBACK_PATTERN = Pattern.compile("\\[(?:[^\\[\\]]+\\s+head|unknown player head)]", Pattern.CASE_INSENSITIVE);
-	private static final Pattern MSG_COMMAND_TARGET = Pattern.compile("^/?(?i)(?:msg|tell|w)\\s+(\\.?[A-Za-z0-9_]{1,16})(?:\\s|$)");
 	private static final Pattern PLAYER_SHOW_TARGET = Pattern.compile("^/?(?i)player\\s+show\\s+(\\.?[A-Za-z0-9_]{1,16})(?:\\s|$)");
 
 	private static final Pattern WHISPER_HEADER_PATTERN = Pattern.compile(
@@ -166,29 +164,9 @@ public final class WhisperReplyEnhancer {
 	}
 
 	private static boolean spanContainsChatManagerMeKey(Component root, int spanStart, int spanEnd) {
-		int[] cursor = new int[]{0};
-		return walkForMeKey(root, cursor, spanStart, spanEnd);
-	}
-
-	private static boolean walkForMeKey(Component node, int[] cursor, int spanStart, int spanEnd) {
-		int start = cursor[0];
-		int selfLen = node.plainCopy().getString().length();
-		int end = start + selfLen;
-		cursor[0] = end;
-
-		boolean overlaps = selfLen > 0
-				? (start < spanEnd && end > spanStart)
-				: (start >= spanStart && start <= spanEnd);
-		if (overlaps && node.getContents() instanceof TranslatableContents translatable
-				&& CATREALM_ME_KEY.equals(translatable.getKey())) {
-			return true;
-		}
-		for (Component sibling : node.getSiblings()) {
-			if (walkForMeKey(sibling, cursor, spanStart, spanEnd)) {
-				return true;
-			}
-		}
-		return false;
+		return walkComponentSpan(root, spanStart, spanEnd, (node, effectiveStyle, selfText, start) ->
+				node.getContents() instanceof TranslatableContents translatable
+						&& CATREALM_ME_KEY.equals(translatable.getKey()));
 	}
 
 	private static String extractCleanPartyDisplayText(Component original, ParsedWhisper parsed) {
@@ -202,18 +180,38 @@ public final class WhisperReplyEnhancer {
 
 	private static String extractDefaultFontTextInSpan(Component root, int spanStart, int spanEnd) {
 		StringBuilder sb = new StringBuilder();
-		int[] cursor = new int[]{0};
-		collectDefaultFontText(root, Style.EMPTY, cursor, spanStart, spanEnd, sb);
+		walkComponentSpan(root, spanStart, spanEnd, (node, effectiveStyle, selfText, start) -> {
+			if (!selfText.isEmpty()
+					&& !(node.getContents() instanceof ObjectContents)
+					&& FontDescription.DEFAULT.equals(effectiveStyle.getFont())) {
+				int sliceStart = Math.max(0, spanStart - start);
+				int sliceEnd = Math.min(selfText.length(), spanEnd - start);
+				if (sliceEnd > sliceStart) {
+					sb.append(selfText, sliceStart, sliceEnd);
+				}
+			}
+			return false;
+		});
 		return sb.toString();
 	}
 
-	private static void collectDefaultFontText(
+	@FunctionalInterface
+	private interface SpanVisitor {
+		/** Returns {@code true} to stop traversal early. */
+		boolean visit(Component node, Style effectiveStyle, String selfText, int nodeStart);
+	}
+
+	private static boolean walkComponentSpan(Component root, int spanStart, int spanEnd, SpanVisitor visitor) {
+		return walkComponentSpan(root, Style.EMPTY, new int[]{0}, spanStart, spanEnd, visitor);
+	}
+
+	private static boolean walkComponentSpan(
 			Component node,
 			Style parentStyle,
 			int[] cursor,
 			int spanStart,
 			int spanEnd,
-			StringBuilder out
+			SpanVisitor visitor
 	) {
 		Style effectiveStyle = node.getStyle().applyTo(parentStyle);
 		int start = cursor[0];
@@ -221,19 +219,18 @@ public final class WhisperReplyEnhancer {
 		int end = start + selfText.length();
 		cursor[0] = end;
 
-		if (!selfText.isEmpty() && start < spanEnd && end > spanStart
-				&& !(node.getContents() instanceof ObjectContents)
-				&& FontDescription.DEFAULT.equals(effectiveStyle.getFont())) {
-			int sliceStart = Math.max(0, spanStart - start);
-			int sliceEnd = Math.min(selfText.length(), spanEnd - start);
-			if (sliceEnd > sliceStart) {
-				out.append(selfText, sliceStart, sliceEnd);
+		boolean overlaps = !selfText.isEmpty()
+				? (start < spanEnd && end > spanStart)
+				: (start >= spanStart && start <= spanEnd);
+		if (overlaps && visitor.visit(node, effectiveStyle, selfText, start)) {
+			return true;
+		}
+		for (Component sibling : node.getSiblings()) {
+			if (walkComponentSpan(sibling, effectiveStyle, cursor, spanStart, spanEnd, visitor)) {
+				return true;
 			}
 		}
-
-		for (Component sibling : node.getSiblings()) {
-			collectDefaultFontText(sibling, effectiveStyle, cursor, spanStart, spanEnd, out);
-		}
+		return false;
 	}
 
 	private static @Nullable String resolveTargetUsername(
@@ -331,7 +328,7 @@ public final class WhisperReplyEnhancer {
 		}
 
 		// Token scan for names with rank text prefixes (e.g. "[VIP] MohDragon")
-		Matcher tokenMatcher = NAME_TOKEN_PATTERN.matcher(cleaned);
+		Matcher tokenMatcher = PlayerLinkRule.NAME_TOKEN_PATTERN.matcher(cleaned);
 		while (tokenMatcher.find()) {
 			String token = tokenMatcher.group(1);
 			GatewayPlayerIndex.PlayerEntry entry = players.findByName(token);
@@ -366,59 +363,27 @@ public final class WhisperReplyEnhancer {
 			int partyEnd,
 			GatewayPlayerIndex.Snapshot players
 	) {
-		int[] cursor = new int[]{0};
-		return walkSpan(root, Style.EMPTY, cursor, partyStart, partyEnd, players);
-	}
-
-	private static @Nullable String walkSpan(
-			Component node,
-			Style parentStyle,
-			int[] cursor,
-			int partyStart,
-			int partyEnd,
-			GatewayPlayerIndex.Snapshot players
-	) {
-		Style effectiveStyle = node.getStyle().applyTo(parentStyle);
-		int start = cursor[0];
-		int selfLen = node.plainCopy().getString().length();
-		int end = start + selfLen;
-		cursor[0] = end;
-
-		boolean overlaps = selfLen > 0
-				? (start < partyEnd && end > partyStart)
-				: (start >= partyStart && start <= partyEnd);
-
-		if (overlaps) {
-			if (node.getContents() instanceof ObjectContents objectContents
-					&& objectContents.contents() instanceof PlayerSprite sprite) {
-				String fromSprite = extractFromPlayerSprite(sprite, players);
-				if (fromSprite != null) {
-					return fromSprite;
-				}
-			}
-			String fromStyle = extractFromStyle(effectiveStyle, players);
-			if (fromStyle != null) {
-				return fromStyle;
+		@Nullable String[] found = new String[1];
+		walkComponentSpan(root, partyStart, partyEnd, (node, effectiveStyle, selfText, start) -> {
+			String direct = extractDirectTarget(node, effectiveStyle, players);
+			if (direct != null) {
+				found[0] = direct;
+				return true;
 			}
 			if (node.getContents() instanceof TranslatableContents translatable) {
 				for (Object arg : translatable.getArgs()) {
 					if (arg instanceof Component argComponent) {
 						String fromArg = extractAnyTargetFromSubtree(argComponent, effectiveStyle, players);
 						if (fromArg != null) {
-							return fromArg;
+							found[0] = fromArg;
+							return true;
 						}
 					}
 				}
 			}
-		}
-
-		for (Component sibling : node.getSiblings()) {
-			String found = walkSpan(sibling, effectiveStyle, cursor, partyStart, partyEnd, players);
-			if (found != null) {
-				return found;
-			}
-		}
-		return null;
+			return false;
+		});
+		return found[0];
 	}
 
 	private static @Nullable String extractAnyTargetFromSubtree(
@@ -427,16 +392,9 @@ public final class WhisperReplyEnhancer {
 			GatewayPlayerIndex.Snapshot players
 	) {
 		Style effectiveStyle = node.getStyle().applyTo(parentStyle);
-		if (node.getContents() instanceof ObjectContents objectContents
-				&& objectContents.contents() instanceof PlayerSprite sprite) {
-			String fromSprite = extractFromPlayerSprite(sprite, players);
-			if (fromSprite != null) {
-				return fromSprite;
-			}
-		}
-		String fromStyle = extractFromStyle(effectiveStyle, players);
-		if (fromStyle != null) {
-			return fromStyle;
+		String direct = extractDirectTarget(node, effectiveStyle, players);
+		if (direct != null) {
+			return direct;
 		}
 		for (Component sibling : node.getSiblings()) {
 			String found = extractAnyTargetFromSubtree(sibling, effectiveStyle, players);
@@ -445,6 +403,21 @@ public final class WhisperReplyEnhancer {
 			}
 		}
 		return null;
+	}
+
+	private static @Nullable String extractDirectTarget(
+			Component node,
+			Style effectiveStyle,
+			GatewayPlayerIndex.Snapshot players
+	) {
+		if (node.getContents() instanceof ObjectContents objectContents
+				&& objectContents.contents() instanceof PlayerSprite sprite) {
+			String fromSprite = extractFromPlayerSprite(sprite, players);
+			if (fromSprite != null) {
+				return fromSprite;
+			}
+		}
+		return extractFromStyle(effectiveStyle, players);
 	}
 
 	private static @Nullable String extractFromPlayerSprite(PlayerSprite sprite, GatewayPlayerIndex.Snapshot players) {
@@ -470,7 +443,7 @@ public final class WhisperReplyEnhancer {
 	private static @Nullable String extractFromStyle(Style style, GatewayPlayerIndex.Snapshot players) {
 		ClickEvent clickEvent = style.getClickEvent();
 		if (clickEvent instanceof ClickEvent.SuggestCommand suggest) {
-			String target = extractCommandTarget(suggest.command(), MSG_COMMAND_TARGET);
+			String target = extractCommandTarget(suggest.command(), WhisperTargetTracker.WHISPER_COMMAND_TARGET);
 			if (target != null) {
 				return target;
 			}
@@ -479,7 +452,7 @@ public final class WhisperReplyEnhancer {
 			if (target != null) {
 				return target;
 			}
-			target = extractCommandTarget(run.command(), MSG_COMMAND_TARGET);
+			target = extractCommandTarget(run.command(), WhisperTargetTracker.WHISPER_COMMAND_TARGET);
 			if (target != null) {
 				return target;
 			}
@@ -507,7 +480,7 @@ public final class WhisperReplyEnhancer {
 		}
 		for (String line : hoverText.split("\\R")) {
 			String trimmed = line.trim();
-			String fromCmd = extractCommandTarget(trimmed, MSG_COMMAND_TARGET);
+			String fromCmd = extractCommandTarget(trimmed, WhisperTargetTracker.WHISPER_COMMAND_TARGET);
 			if (fromCmd != null) {
 				return fromCmd;
 			}
@@ -520,7 +493,7 @@ public final class WhisperReplyEnhancer {
 				return paren.group(1);
 			}
 		}
-		Matcher tokenMatcher = NAME_TOKEN_PATTERN.matcher(hoverText);
+		Matcher tokenMatcher = PlayerLinkRule.NAME_TOKEN_PATTERN.matcher(hoverText);
 		while (tokenMatcher.find()) {
 			String token = tokenMatcher.group(1);
 			GatewayPlayerIndex.PlayerEntry entry = players.findByName(token);
@@ -549,7 +522,7 @@ public final class WhisperReplyEnhancer {
 			return false;
 		}
 		if (last.style().getClickEvent() instanceof ClickEvent.SuggestCommand suggest) {
-			return MSG_COMMAND_TARGET.matcher(suggest.command().trim()).find();
+			return WhisperTargetTracker.WHISPER_COMMAND_TARGET.matcher(suggest.command().trim()).find();
 		}
 		return false;
 	}

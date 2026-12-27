@@ -54,8 +54,8 @@ public final class ChatLinkService {
 		}
 		// Incoming system and player messages are enhanced via ChatComponentMixin so
 		// ChatListener logs the original server text to latest.log without PUA icon glyphs.
-		CatRealmServerTracker.registerListener(state -> {
-			if (!state.onCatRealm()) {
+		CatRealmServerTracker.registerListener(onCatRealm -> {
+			if (!onCatRealm) {
 				WhisperTargetTracker.clear();
 			}
 		});

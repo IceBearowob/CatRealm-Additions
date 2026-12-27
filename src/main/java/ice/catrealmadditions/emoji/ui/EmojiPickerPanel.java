@@ -69,7 +69,7 @@ public final class EmojiPickerPanel implements GuiEventListener, NarratableEntry
 
 	private long hoveredEmojiId = Long.MIN_VALUE;
 	private long hoverStartMs;
-	private long lastSnapshotVersion = -1;
+	private EmojiSyncManager.@Nullable Snapshot lastSnapshot;
 
 	public EmojiPickerPanel(
 			Font font,
@@ -120,7 +120,7 @@ public final class EmojiPickerPanel implements GuiEventListener, NarratableEntry
 			if (activeTab == EmojiSyncManager.CategoryTab.RECENT && !EmojiSyncManager.hasRecentEmojis()) {
 				activeTab = EmojiSyncManager.CategoryTab.EMOJI;
 			} else if (EmojiSyncManager.hasRecentEmojis() && searchBox.getValue().isEmpty()
-					&& activeTab == EmojiSyncManager.CategoryTab.EMOJI && lastSnapshotVersion == -1) {
+					&& activeTab == EmojiSyncManager.CategoryTab.EMOJI && lastSnapshot == null) {
 				activeTab = EmojiSyncManager.CategoryTab.RECENT;
 			}
 			searchBox.setFocused(false);
@@ -129,10 +129,6 @@ public final class EmojiPickerPanel implements GuiEventListener, NarratableEntry
 			searchBox.setFocused(false);
 			hoveredEmojiId = Long.MIN_VALUE;
 		}
-	}
-
-	public void toggle() {
-		setOpen(!open);
 	}
 
 	public EmojiSyncManager.CategoryTab getActiveTab() {
@@ -160,10 +156,6 @@ public final class EmojiPickerPanel implements GuiEventListener, NarratableEntry
 
 	public boolean isDraggingScrollbar() {
 		return open && draggingScrollbar;
-	}
-
-	public void clearSearchFocus() {
-		searchBox.setFocused(false);
 	}
 
 	public void render(GuiGraphicsExtractor guiGraphics) {
@@ -229,39 +221,36 @@ public final class EmojiPickerPanel implements GuiEventListener, NarratableEntry
 	}
 
 	private void renderGrid(GuiGraphicsExtractor guiGraphics, int mouseX, int mouseY) {
-		int gridX = gridX();
-		int gridY = gridY();
-		int gridW = gridWidth();
-		int gridH = gridHeight();
+		GridLayout grid = gridLayout();
 
 		if (visibleEntries.isEmpty()) {
 			hoveredEmojiId = Long.MIN_VALUE;
-			renderEmptyState(guiGraphics, gridX, gridY, gridW, gridH, mouseX, mouseY);
+			renderEmptyState(guiGraphics, grid, mouseX, mouseY);
 			return;
 		}
 
-		int cellSize = currentCellSize();
-		int gap = 4;
-		int cols = computeColumns(gridW, cellSize, gap);
-		int rowHeight = cellSize + gap;
-		int totalRows = (visibleEntries.size() + cols - 1) / cols;
-		int contentHeight = totalRows * rowHeight - gap;
-		int maxScroll = Math.max(0, contentHeight - gridH);
+		int cellSize = grid.cellSize();
+		int gap = grid.gap();
+		int cols = grid.cols();
+		int rowHeight = grid.rowHeight();
+		int totalRows = grid.totalRows(visibleEntries.size());
+		int contentHeight = grid.contentHeight(visibleEntries.size());
+		int maxScroll = grid.maxScroll(visibleEntries.size());
 		scrollOffset = Math.clamp(scrollOffset, 0, maxScroll);
 
 		int firstRow = Math.max(0, scrollOffset / rowHeight);
-		int lastRow = Math.min(totalRows - 1, (scrollOffset + gridH) / rowHeight);
+		int lastRow = Math.min(totalRows - 1, (scrollOffset + grid.height()) / rowHeight);
 		int prefetchLastRow = Math.min(totalRows - 1, lastRow + 1);
 
 		Emoji hoveredEmoji = null;
-		boolean mouseInGrid = isInside(mouseX, mouseY, gridX, gridY, gridW, gridH);
+		boolean mouseInGrid = isInside(mouseX, mouseY, grid.x(), grid.y(), grid.width(), grid.height());
 		boolean allowHoverAnim = CatRealmConfig.get().emojiSync.animateGifOnHover;
 		EmojiImageCache cache = EmojiImageCache.get();
 
-		guiGraphics.enableScissor(gridX, gridY, gridX + gridW, gridY + gridH);
+		guiGraphics.enableScissor(grid.x(), grid.y(), grid.x() + grid.width(), grid.y() + grid.height());
 		try {
 			for (int row = firstRow; row <= prefetchLastRow; row++) {
-				int drawY = gridY + row * rowHeight - scrollOffset;
+				int drawY = grid.y() + row * rowHeight - scrollOffset;
 				for (int col = 0; col < cols; col++) {
 					int index = row * cols + col;
 					if (index >= visibleEntries.size()) {
@@ -273,7 +262,7 @@ public final class EmojiPickerPanel implements GuiEventListener, NarratableEntry
 						continue;
 					}
 
-					int drawX = gridX + col * (cellSize + gap);
+					int drawX = grid.x() + col * (cellSize + gap);
 					boolean cellHovered = mouseInGrid && isInside(mouseX, mouseY, drawX, drawY, cellSize, cellSize);
 					if (cellHovered) {
 						hoveredEmoji = emoji;
@@ -381,9 +370,9 @@ public final class EmojiPickerPanel implements GuiEventListener, NarratableEntry
 		// Scrollbar
 		if (maxScroll > 0) {
 			int trackX = x + width - PADDING - SCROLLBAR_WIDTH + 2;
-			guiGraphics.fill(trackX, gridY, trackX + SCROLLBAR_WIDTH, gridY + gridH, SCROLLBAR_TRACK);
-			int thumbH = Math.max(18, (int) ((long) gridH * gridH / Math.max(1, contentHeight)));
-			int thumbY = gridY + (int) ((long) (gridH - thumbH) * scrollOffset / maxScroll);
+			guiGraphics.fill(trackX, grid.y(), trackX + SCROLLBAR_WIDTH, grid.y() + grid.height(), SCROLLBAR_TRACK);
+			int thumbH = Math.max(18, (int) ((long) grid.height() * grid.height() / Math.max(1, contentHeight)));
+			int thumbY = grid.y() + (int) ((long) (grid.height() - thumbH) * scrollOffset / maxScroll);
 			boolean overThumb = draggingScrollbar || isInside(mouseX, mouseY, trackX - 1, thumbY, SCROLLBAR_WIDTH + 2, thumbH);
 			guiGraphics.fill(
 					trackX,
@@ -397,15 +386,12 @@ public final class EmojiPickerPanel implements GuiEventListener, NarratableEntry
 
 	private void renderEmptyState(
 			GuiGraphicsExtractor guiGraphics,
-			int gridX,
-			int gridY,
-			int gridW,
-			int gridH,
+			GridLayout grid,
 			int mouseX,
 			int mouseY
 	) {
-		int centerX = gridX + gridW / 2;
-		int centerY = gridY + gridH / 2 - 10;
+		int centerX = grid.x() + grid.width() / 2;
+		int centerY = grid.y() + grid.height() / 2 - 10;
 
 		CatRealmGatewayBridge.SyncState state = CatRealmGatewayBridge.getEmojisState();
 		Component message;
@@ -434,18 +420,15 @@ public final class EmojiPickerPanel implements GuiEventListener, NarratableEntry
 		guiGraphics.centeredText(font, message, centerX, centerY, 0xFFB0BACB);
 
 		if (showRetry) {
-			int btnW = 68;
-			int btnH = 16;
-			int btnX = centerX - btnW / 2;
-			int btnY = centerY + 16;
-			boolean hovered = isInside(mouseX, mouseY, btnX, btnY, btnW, btnH);
-			guiGraphics.fill(btnX, btnY, btnX + btnW, btnY + btnH, hovered ? 0xFF3E4B63 : 0xFF2B3445);
-			drawBorder(guiGraphics, btnX, btnY, btnW, btnH, hovered ? TAB_ACTIVE_COLOR : BORDER_COLOR);
+			Rect retry = retryButtonRect(grid);
+			boolean hovered = isInside(mouseX, mouseY, retry.x(), retry.y(), retry.w(), retry.h());
+			guiGraphics.fill(retry.x(), retry.y(), retry.x() + retry.w(), retry.y() + retry.h(), hovered ? 0xFF3E4B63 : 0xFF2B3445);
+			drawBorder(guiGraphics, retry.x(), retry.y(), retry.w(), retry.h(), hovered ? TAB_ACTIVE_COLOR : BORDER_COLOR);
 			guiGraphics.centeredText(
 					font,
 					Component.translatable("gui.catrealm-additions.emoji.retry"),
 					centerX,
-					btnY + 4,
+					retry.y() + 4,
 					0xFFFFFFFF
 			);
 		}
@@ -526,21 +509,13 @@ public final class EmojiPickerPanel implements GuiEventListener, NarratableEntry
 		}
 		searchBox.setFocused(false);
 
-		int gridX = gridX();
-		int gridY = gridY();
-		int gridW = gridWidth();
-		int gridH = gridHeight();
+		GridLayout grid = gridLayout();
 
 		// Empty state retry button
 		if (visibleEntries.isEmpty()) {
 			if (CatRealmGatewayBridge.isGatewayReady()) {
-				int centerX = gridX + gridW / 2;
-				int centerY = gridY + gridH / 2 - 10;
-				int btnW = 68;
-				int btnH = 16;
-				int btnX = centerX - btnW / 2;
-				int btnY = centerY + 16;
-				if (isInside(mx, my, btnX, btnY, btnW, btnH)) {
+				Rect retry = retryButtonRect(grid);
+				if (isInside(mx, my, retry.x(), retry.y(), retry.w(), retry.h())) {
 					CatRealmGatewayBridge.requestEmojis();
 					return true;
 				}
@@ -549,10 +524,10 @@ public final class EmojiPickerPanel implements GuiEventListener, NarratableEntry
 		}
 
 		// Scrollbar click/drag
-		int maxScroll = computeMaxScroll();
+		int maxScroll = grid.maxScroll(visibleEntries.size());
 		if (maxScroll > 0) {
 			int trackX = x + width - PADDING - SCROLLBAR_WIDTH + 2;
-			if (isInside(mx, my, trackX - 2, gridY, SCROLLBAR_WIDTH + 4, gridH)) {
+			if (isInside(mx, my, trackX - 2, grid.y(), SCROLLBAR_WIDTH + 4, grid.height())) {
 				draggingScrollbar = true;
 				dragStartY = my;
 				dragStartScroll = scrollOffset;
@@ -561,8 +536,8 @@ public final class EmojiPickerPanel implements GuiEventListener, NarratableEntry
 		}
 
 		// Emoji cell click
-		if (event.isLeftMouse() && isInside(mx, my, gridX, gridY, gridW, gridH)) {
-			Emoji clicked = findEmojiAt(mx, my);
+		if (event.isLeftMouse() && isInside(mx, my, grid.x(), grid.y(), grid.width(), grid.height())) {
+			Emoji clicked = findEmojiAt(grid, mx, my);
 			if (clicked != null) {
 				onEmojiSelected.accept(clicked, event.hasShiftDown());
 				return true;
@@ -670,9 +645,8 @@ public final class EmojiPickerPanel implements GuiEventListener, NarratableEntry
 
 	private void syncEntriesIfSnapshotChanged() {
 		EmojiSyncManager.Snapshot snapshot = EmojiSyncManager.getSnapshot();
-		long version = ((long) snapshot.totalCount() << 32) ^ System.identityHashCode(snapshot);
-		if (version != lastSnapshotVersion) {
-			lastSnapshotVersion = version;
+		if (snapshot != lastSnapshot) {
+			lastSnapshot = snapshot;
 			refreshEntries();
 		}
 	}
@@ -689,18 +663,6 @@ public final class EmojiPickerPanel implements GuiEventListener, NarratableEntry
 		searchBox.setWidth(Math.max(40, width - PADDING * 2 - clearReserve));
 	}
 
-	private int gridX() {
-		return x + PADDING;
-	}
-
-	private int gridY() {
-		return y + HEADER_HEIGHT + SEARCH_ROW_HEIGHT + 3;
-	}
-
-	private int gridWidth() {
-		return Math.max(40, width - PADDING * 2 - SCROLLBAR_WIDTH - 2);
-	}
-
 	private int gridHeight() {
 		return Math.max(40, height - HEADER_HEIGHT - SEARCH_ROW_HEIGHT - PADDING - 4);
 	}
@@ -709,46 +671,71 @@ public final class EmojiPickerPanel implements GuiEventListener, NarratableEntry
 		return activeTab == EmojiSyncManager.CategoryTab.STICKER ? 52 : 30;
 	}
 
-	private int computeColumns(int gridW, int cellSize, int gap) {
-		return Math.max(1, (gridW + gap) / (cellSize + gap));
+	private GridLayout gridLayout() {
+		int gx = x + PADDING;
+		int gy = y + HEADER_HEIGHT + SEARCH_ROW_HEIGHT + 3;
+		int gw = Math.max(40, width - PADDING * 2 - SCROLLBAR_WIDTH - 2);
+		int gh = gridHeight();
+		int cellSize = currentCellSize();
+		int gap = 4;
+		int cols = Math.max(1, (gw + gap) / (cellSize + gap));
+		return new GridLayout(gx, gy, gw, gh, cellSize, gap, cols);
+	}
+
+	private static Rect retryButtonRect(GridLayout grid) {
+		int btnW = 68;
+		int btnH = 16;
+		int centerX = grid.x() + grid.width() / 2;
+		int centerY = grid.y() + grid.height() / 2 - 10;
+		return new Rect(centerX - btnW / 2, centerY + 16, btnW, btnH);
 	}
 
 	private int computeMaxScroll() {
-		if (visibleEntries.isEmpty()) {
-			return 0;
-		}
-		int cellSize = currentCellSize();
-		int gap = 4;
-		int cols = computeColumns(gridWidth(), cellSize, gap);
-		int totalRows = (visibleEntries.size() + cols - 1) / cols;
-		int contentHeight = totalRows * (cellSize + gap) - gap;
-		return Math.max(0, contentHeight - gridHeight());
+		return gridLayout().maxScroll(visibleEntries.size());
 	}
 
 	private void clampScroll() {
 		scrollOffset = Math.clamp(scrollOffset, 0, computeMaxScroll());
 	}
 
-	private @Nullable Emoji findEmojiAt(double mx, double my) {
-		int cellSize = currentCellSize();
-		int gap = 4;
-		int cols = computeColumns(gridWidth(), cellSize, gap);
-		int relX = (int) (mx - gridX());
-		int relY = (int) (my - gridY()) + scrollOffset;
+	private @Nullable Emoji findEmojiAt(GridLayout grid, double mx, double my) {
+		int relX = (int) (mx - grid.x());
+		int relY = (int) (my - grid.y()) + scrollOffset;
 		if (relX < 0 || relY < 0) {
 			return null;
 		}
-		int stride = cellSize + gap;
+		int stride = grid.rowHeight();
 		int col = relX / stride;
 		int row = relY / stride;
-		if (col >= cols || (relX % stride) >= cellSize || (relY % stride) >= cellSize) {
+		if (col >= grid.cols() || (relX % stride) >= grid.cellSize() || (relY % stride) >= grid.cellSize()) {
 			return null;
 		}
-		int index = row * cols + col;
+		int index = row * grid.cols() + col;
 		if (index < 0 || index >= visibleEntries.size()) {
 			return null;
 		}
 		return visibleEntries.get(index);
+	}
+
+	private record GridLayout(int x, int y, int width, int height, int cellSize, int gap, int cols) {
+		int rowHeight() {
+			return cellSize + gap;
+		}
+
+		int totalRows(int count) {
+			return (count + cols - 1) / cols;
+		}
+
+		int contentHeight(int count) {
+			return count <= 0 ? 0 : totalRows(count) * rowHeight() - gap;
+		}
+
+		int maxScroll(int count) {
+			return Math.max(0, contentHeight(count) - height);
+		}
+	}
+
+	private record Rect(int x, int y, int w, int h) {
 	}
 
 	private static Component tabLabel(EmojiSyncManager.CategoryTab tab, EmojiSyncManager.Snapshot snapshot) {

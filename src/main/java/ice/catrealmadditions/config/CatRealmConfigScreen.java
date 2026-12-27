@@ -35,7 +35,7 @@ public final class CatRealmConfigScreen extends Screen {
 	private static final int ROW_HEIGHT = 25;
 
 	private final @Nullable Screen parent;
-	private final HeaderAndFooterLayout layout = new HeaderAndFooterLayout(this, 33, 36);
+	private HeaderAndFooterLayout layout = new HeaderAndFooterLayout(this, 33, 36);
 	private CatRealmConfig draft;
 
 	private @Nullable ConfigList list;
@@ -66,6 +66,7 @@ public final class CatRealmConfigScreen extends Screen {
 
 	@Override
 	protected void init() {
+		this.layout = new HeaderAndFooterLayout(this, 33, 36);
 		this.layout.addTitleHeader(this.title, this.font);
 		this.list = this.layout.addToContents(new ConfigList(this.minecraft, this.width, this.layout));
 		populateEntries();
@@ -390,52 +391,7 @@ public final class CatRealmConfigScreen extends Screen {
 
 	private void resetToDefaults() {
 		this.draft = new CatRealmConfig();
-		if (this.specialEnabledBtn != null) {
-			this.specialEnabledBtn.setValue(this.draft.specialSync.enabled);
-		}
-		if (this.addCatRealmTabsBtn != null) {
-			this.addCatRealmTabsBtn.setValue(this.draft.specialSync.addCatRealmTabs);
-		}
-		if (this.addToVanillaTabsBtn != null) {
-			this.addToVanillaTabsBtn.setValue(this.draft.specialSync.addToVanillaTabs);
-		}
-		if (this.emojiEnabledBtn != null) {
-			this.emojiEnabledBtn.setValue(this.draft.emojiSync.enabled);
-		}
-		if (this.animateGifBtn != null) {
-			this.animateGifBtn.setValue(this.draft.emojiSync.animateGifOnHover);
-		}
-		if (this.keepPrefixBtn != null) {
-			this.keepPrefixBtn.setValue(this.draft.emojiSync.keepChannelPrefix);
-		}
-		if (this.closeChatBtn != null) {
-			this.closeChatBtn.setValue(this.draft.emojiSync.closeChatAfterSend);
-		}
-		if (this.maxRecentSlider != null) {
-			this.maxRecentSlider.setIntValue(this.draft.emojiSync.maxRecentEmojis);
-		}
-		if (this.splitIntervalSlider != null) {
-			this.splitIntervalSlider.setIntValue(this.draft.emojiSync.splitSendIntervalMs);
-		}
-		if (this.chatLinksEnabledBtn != null) {
-			this.chatLinksEnabledBtn.setValue(this.draft.chatLinks.enabled);
-		}
-		if (this.chatCommandLinksBtn != null) {
-			this.chatCommandLinksBtn.setValue(this.draft.chatLinks.commandLinks);
-		}
-		if (this.chatPlayerLinksBtn != null) {
-			this.chatPlayerLinksBtn.setValue(this.draft.chatLinks.playerLinks);
-		}
-		if (this.chatPlayerUuidBtn != null) {
-			this.chatPlayerUuidBtn.setValue(this.draft.chatLinks.showPlayerUuid);
-		}
-		if (this.chatMailLinksBtn != null) {
-			this.chatMailLinksBtn.setValue(this.draft.chatLinks.mailLinks);
-		}
-		if (this.chatWhisperReplyBtn != null) {
-			this.chatWhisperReplyBtn.setValue(this.draft.chatLinks.whisperReply);
-		}
-		refreshWidgetStates();
+		this.rebuildWidgets();
 		setFeedback(Component.translatable("gui.catrealm-additions.config.feedback.reset")
 				.withStyle(ChatFormatting.YELLOW));
 	}
@@ -550,12 +506,6 @@ public final class CatRealmConfigScreen extends Screen {
 			this.labelFactory = labelFactory;
 			this.onChange = onChange;
 			this.currentValue = Math.clamp(initialValue, min, max);
-			updateMessage();
-		}
-
-		void setIntValue(int value) {
-			this.currentValue = Math.clamp(value, this.min, this.max);
-			this.value = normalize(this.currentValue, this.min, this.max);
 			updateMessage();
 		}
 

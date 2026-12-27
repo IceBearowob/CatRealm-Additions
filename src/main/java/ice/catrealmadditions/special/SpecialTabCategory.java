@@ -112,7 +112,7 @@ public enum SpecialTabCategory {
 			Map.entry("op_blocks", CreativeModeTabs.OP_BLOCKS)
 	);
 
-	private final @Nullable String groupKey;
+	private final String groupKey;
 	private final String tabPath;
 	private final String translationKey;
 	private final List<String> preferredIconKeys;
@@ -120,7 +120,7 @@ public enum SpecialTabCategory {
 	private final ResourceKey<CreativeModeTab> registryKey;
 
 	SpecialTabCategory(
-			@Nullable String groupKey,
+			String groupKey,
 			String tabPath,
 			String translationKey,
 			List<String> preferredIconKeys,
@@ -137,7 +137,7 @@ public enum SpecialTabCategory {
 		);
 	}
 
-	public @Nullable String groupKey() {
+	public String groupKey() {
 		return groupKey;
 	}
 
