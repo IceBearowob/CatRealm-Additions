@@ -112,5 +112,12 @@
   "gui.catrealm-additions.config.mob_hud.refresh_interval": "血量更新間隔: %s ms",
   "gui.catrealm-additions.config.mob_hud.refresh_interval.tooltip": "持續看著同一隻貓域生物時，向 Gateway 重新查詢血量的間隔（500–5000 ms，預設 500 ms）。",
   "config.jade.plugin_catrealm-additions.catrealm_mob": "貓域生物資訊",
-  "config.jade.plugin_catrealm-additions.catrealm_block": "貓域自訂方塊"
+  "config.jade.plugin_catrealm-additions.catrealm_block": "貓域自訂方塊",
+  "jade.catrealm-additions.prop.labyrinth_pad_dormant": "未啟動（鎖定狀態）",
+  "jade.catrealm-additions.prop.labyrinth_pad_climb": "攀爬傳送陣",
+  "jade.catrealm-additions.prop.labyrinth_pad_extract": "撤離陣",
+  "jade.catrealm-additions.prop.labyrinth_pot": "罐子",
+  "jade.catrealm-additions.prop.labyrinth_remains": "遺骸",
+  "jade.catrealm-additions.prop.labyrinth_fountain": "泉水",
+  "jade.catrealm-additions.prop.labyrinth_fountain_dry": "泉水（飲用後）"
 }

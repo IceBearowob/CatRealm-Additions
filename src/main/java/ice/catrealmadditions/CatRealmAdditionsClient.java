@@ -11,6 +11,7 @@ import ice.catrealmadditions.emoji.EmojiImageCache;
 import ice.catrealmadditions.emoji.EmojiSyncManager;
 import ice.catrealmadditions.gateway.CatRealmGatewayBridge;
 import ice.catrealmadditions.mobhud.CatRealmCustomBlockIndex;
+import ice.catrealmadditions.mobhud.CatRealmDisplayItemResolver;
 import ice.catrealmadditions.mobhud.CatRealmMobLookService;
 import ice.catrealmadditions.server.CatRealmServerTracker;
 import ice.catrealmadditions.special.SpecialSyncManager;
@@ -81,6 +82,7 @@ public final class CatRealmAdditionsClient implements ClientModInitializer {
 		}
 
 		CatRealmCustomBlockIndex.init();
+		CatRealmDisplayItemResolver.init();
 		CatRealmGatewayBridge.init(skipSpecialSync, skipEmojiSync);
 		CatRealmMobLookService.init();
 		GatewayPlayerIndex.init();

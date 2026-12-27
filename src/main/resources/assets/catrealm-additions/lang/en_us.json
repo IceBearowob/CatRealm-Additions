@@ -112,5 +112,12 @@
   "gui.catrealm-additions.config.mob_hud.refresh_interval": "Health Refresh: %s ms",
   "gui.catrealm-additions.config.mob_hud.refresh_interval.tooltip": "Interval between Gateway health refresh queries while looking at the same custom mob (500-5000 ms, default 500 ms).",
   "config.jade.plugin_catrealm-additions.catrealm_mob": "CatRealm Mob Info",
-  "config.jade.plugin_catrealm-additions.catrealm_block": "CatRealm Custom Block"
+  "config.jade.plugin_catrealm-additions.catrealm_block": "CatRealm Custom Block",
+  "jade.catrealm-additions.prop.labyrinth_pad_dormant": "Dormant Pad (Locked)",
+  "jade.catrealm-additions.prop.labyrinth_pad_climb": "Climb Pad",
+  "jade.catrealm-additions.prop.labyrinth_pad_extract": "Extraction Pad",
+  "jade.catrealm-additions.prop.labyrinth_pot": "Pot",
+  "jade.catrealm-additions.prop.labyrinth_remains": "Remains",
+  "jade.catrealm-additions.prop.labyrinth_fountain": "Fountain",
+  "jade.catrealm-additions.prop.labyrinth_fountain_dry": "Fountain (Drained)"
 }

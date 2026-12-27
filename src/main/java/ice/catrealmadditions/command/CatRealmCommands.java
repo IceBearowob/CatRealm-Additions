@@ -13,6 +13,7 @@ import ice.catrealmadditions.emoji.EmojiImageCache;
 import ice.catrealmadditions.emoji.EmojiSyncManager;
 import ice.catrealmadditions.gateway.CatRealmGatewayBridge;
 import ice.catrealmadditions.mobhud.CatRealmCustomBlockIndex;
+import ice.catrealmadditions.mobhud.CatRealmDisplayItemResolver;
 import ice.catrealmadditions.mobhud.CatRealmMobLookService;
 import ice.catrealmadditions.mobhud.MobLookCache;
 import ice.catrealmadditions.server.CatRealmServerTracker;
@@ -23,10 +24,15 @@ import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.entity.Display;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.component.CustomModelData;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
 
@@ -215,6 +221,17 @@ public final class CatRealmCommands {
 				source.sendFeedback(prefix().append(Component.literal(
 						"目標非貓域自訂生物 (" + typeId + ", " + entity.getUUID() + ")"
 				).withStyle(ChatFormatting.GRAY)));
+				if (entity instanceof Display.ItemDisplay itemDisplay) {
+					sendItemDisplayDebug(source, itemDisplay);
+				} else if (entity.level() != null) {
+					java.util.List<Display.ItemDisplay> nearby = entity.level().getEntitiesOfClass(
+							Display.ItemDisplay.class,
+							entity.getBoundingBox().inflate(1.0)
+					);
+					for (Display.ItemDisplay display : nearby) {
+						sendItemDisplayDebug(source, display);
+					}
+				}
 				return;
 			}
 			MobLook mob = result.get();
@@ -253,6 +270,23 @@ public final class CatRealmCommands {
 				.append(block.stack().getHoverName())
 				.append(Component.literal(" | key: " + block.key() + " | 狀態: " + state).withStyle(ChatFormatting.GRAY)));
 		return 1;
+	}
+
+	private static void sendItemDisplayDebug(FabricClientCommandSource source, Display.ItemDisplay itemDisplay) {
+		ItemStack stack = itemDisplay.getItemStack();
+		Identifier itemId = BuiltInRegistries.ITEM.getKey(stack.getItem());
+		Identifier model = stack.get(DataComponents.ITEM_MODEL);
+		CustomModelData cmd = stack.get(DataComponents.CUSTOM_MODEL_DATA);
+		boolean explicitName = CatRealmDisplayItemResolver.hasExplicitName(stack);
+		Optional<Component> resolved = CatRealmDisplayItemResolver.resolve(itemDisplay);
+		MutableComponent info = Component.literal(" - ItemDisplay: item=" + itemId
+				+ ", item_model=" + model
+				+ ", cmd=" + cmd
+				+ ", explicitName=" + explicitName).withStyle(ChatFormatting.GRAY);
+		if (resolved.isPresent()) {
+			info.append(Component.literal(" -> ").withStyle(ChatFormatting.DARK_GRAY)).append(resolved.get());
+		}
+		source.sendFeedback(info);
 	}
 
 	private static String formatErrorSuffix(@org.jspecify.annotations.Nullable String error) {

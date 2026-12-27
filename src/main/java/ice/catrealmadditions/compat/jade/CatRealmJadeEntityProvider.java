@@ -2,10 +2,12 @@ package ice.catrealmadditions.compat.jade;
 
 import cat.realm.gateway.api.MobLook;
 import ice.catrealmadditions.CatRealmAdditionsClient;
+import ice.catrealmadditions.mobhud.CatRealmDisplayItemResolver;
 import ice.catrealmadditions.mobhud.CatRealmMobLookService;
 import ice.catrealmadditions.mobhud.MobLookCache;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
+import net.minecraft.world.entity.Display;
 import snownee.jade.api.EntityAccessor;
 import snownee.jade.api.IEntityComponentProvider;
 import snownee.jade.api.ITooltip;
@@ -32,6 +34,14 @@ public enum CatRealmJadeEntityProvider implements IEntityComponentProvider {
 	public void appendTooltip(ITooltip tooltip, EntityAccessor accessor, IPluginConfig config) {
 		Optional<MobLook> looked = CatRealmMobLookService.getOrRequest(accessor.getEntity());
 		if (looked.isEmpty()) {
+			if (accessor.getEntity() instanceof Display.ItemDisplay itemDisplay) {
+				CatRealmDisplayItemResolver.resolve(itemDisplay).ifPresent(name -> {
+					Component title = IThemeHelper.get().title(name);
+					if (!tooltip.replace(JadeIds.CORE_OBJECT_NAME, title)) {
+						tooltip.add(0, title, JadeIds.CORE_OBJECT_NAME);
+					}
+				});
+			}
 			return;
 		}
 		MobLook mob = looked.get();
