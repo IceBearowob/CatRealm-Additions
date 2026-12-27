@@ -87,11 +87,13 @@ public final class CatRealmConfig {
 
 	public static final class MobHudConfig {
 		public boolean enabled = true;
+		public boolean customBlocks = true;
 		public int refreshIntervalMs = 500;
 
 		public MobHudConfig copy() {
 			MobHudConfig copy = new MobHudConfig();
 			copy.enabled = enabled;
+			copy.customBlocks = customBlocks;
 			copy.refreshIntervalMs = refreshIntervalMs;
 			return copy;
 		}
@@ -204,6 +206,11 @@ public final class CatRealmConfig {
 
 		if (previous.mobHud.enabled && !current.mobHud.enabled) {
 			CatRealmMobLookService.clear();
+		}
+		boolean wasBlocksEnabled = previous.mobHud.enabled && previous.mobHud.customBlocks;
+		boolean nowBlocksEnabled = current.mobHud.enabled && current.mobHud.customBlocks;
+		if (!wasBlocksEnabled && nowBlocksEnabled && CatRealmGatewayBridge.isGatewayReady()) {
+			CatRealmGatewayBridge.requestBlocks();
 		}
 	}
 

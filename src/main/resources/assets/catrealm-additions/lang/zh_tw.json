@@ -40,7 +40,7 @@
   "gui.catrealm-additions.config.section.special_sync": "SpecialSync（貓域創造物品欄）",
   "gui.catrealm-additions.config.section.emoji_sync": "EmojiSync（貓域表情與貼圖）",
   "gui.catrealm-additions.config.section.chat_links": "聊天點擊跳轉（指令・玩家・郵件・私訊）",
-  "gui.catrealm-additions.config.section.mob_hud": "Jade 貓域生物顯示",
+  "gui.catrealm-additions.config.section.mob_hud": "Jade 貓域生物與方塊顯示",
   "gui.catrealm-additions.config.section.maintenance": "維護操作",
   "gui.catrealm-additions.config.locked.special_sync": "已偵測官方 special_sync，內建項目已鎖定",
   "gui.catrealm-additions.config.locked.emoji_sync": "已偵測官方 emoji_sync，內建項目已鎖定",
@@ -105,9 +105,12 @@
   "gui.catrealm-additions.chat_links.badge.online": "線上玩家",
   "gui.catrealm-additions.chat_links.note": "備註：%s",
 
-  "gui.catrealm-additions.config.mob_hud.enabled": "啟用 Jade 貓域生物顯示",
-  "gui.catrealm-additions.config.mob_hud.enabled.tooltip": "透過 CatrealmGateway 查詢眼前貓域自訂生物（含互動實體），讓 Jade 正常顯示名稱與血量。",
+  "gui.catrealm-additions.config.mob_hud.enabled": "啟用 Jade 貓域顯示",
+  "gui.catrealm-additions.config.mob_hud.enabled.tooltip": "透過 CatrealmGateway 讓 Jade 正常顯示貓域自訂生物（名稱與血量）及自訂方塊（名稱與圖示）。",
+  "gui.catrealm-additions.config.mob_hud.custom_blocks": "顯示貓域自訂方塊",
+  "gui.catrealm-additions.config.mob_hud.custom_blocks.tooltip": "向 Gateway 同步貓域自訂方塊對應表，讓 Jade 顯示正確的自訂方塊名稱與物品圖示。",
   "gui.catrealm-additions.config.mob_hud.refresh_interval": "血量更新間隔: %s ms",
   "gui.catrealm-additions.config.mob_hud.refresh_interval.tooltip": "持續看著同一隻貓域生物時，向 Gateway 重新查詢血量的間隔（500–5000 ms，預設 500 ms）。",
-  "config.jade.plugin_catrealm-additions.catrealm_mob": "貓域生物資訊"
+  "config.jade.plugin_catrealm-additions.catrealm_mob": "貓域生物資訊",
+  "config.jade.plugin_catrealm-additions.catrealm_block": "貓域自訂方塊"
 }

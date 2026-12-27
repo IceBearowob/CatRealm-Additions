@@ -26,6 +26,7 @@ class CatRealmConfigTest {
 		assertTrue(config.chatLinks.mailLinks);
 		assertTrue(config.chatLinks.whisperReply);
 		assertTrue(config.mobHud.enabled);
+		assertTrue(config.mobHud.customBlocks);
 		assertEquals(500, config.mobHud.refreshIntervalMs);
 	}
 
@@ -45,6 +46,7 @@ class CatRealmConfigTest {
 		assertTrue(config.chatLinks.mailLinks);
 		assertTrue(config.chatLinks.whisperReply);
 		assertTrue(config.mobHud.enabled);
+		assertTrue(config.mobHud.customBlocks);
 		assertEquals(500, config.mobHud.refreshIntervalMs);
 		assertEquals(10000, config.emojiSync.splitSendIntervalMs);
 		assertEquals(0, config.emojiSync.maxRecentEmojis);
@@ -105,6 +107,7 @@ class CatRealmConfigTest {
 		draft.chatLinks.commandLinks = false;
 		draft.chatLinks.whisperReply = false;
 		draft.mobHud.enabled = false;
+		draft.mobHud.customBlocks = false;
 		draft.mobHud.refreshIntervalMs = 1200;
 
 		assertTrue(original.specialSync.enabled);
@@ -112,6 +115,7 @@ class CatRealmConfigTest {
 		assertTrue(original.chatLinks.commandLinks);
 		assertTrue(original.chatLinks.whisperReply);
 		assertTrue(original.mobHud.enabled);
+		assertTrue(original.mobHud.customBlocks);
 		assertEquals(500, original.mobHud.refreshIntervalMs);
 	}
 }

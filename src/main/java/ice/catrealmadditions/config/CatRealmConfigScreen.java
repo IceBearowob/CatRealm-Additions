@@ -55,6 +55,7 @@ public final class CatRealmConfigScreen extends Screen {
 	private @Nullable CycleButton<Boolean> chatMailLinksBtn;
 	private @Nullable CycleButton<Boolean> chatWhisperReplyBtn;
 	private @Nullable CycleButton<Boolean> mobHudEnabledBtn;
+	private @Nullable CycleButton<Boolean> mobHudBlocksBtn;
 	private @Nullable IntSlider mobHudRefreshSlider;
 	private @Nullable Button syncNowBtn;
 	private @Nullable Button clearCacheBtn;
@@ -274,6 +275,12 @@ public final class CatRealmConfigScreen extends Screen {
 					refreshWidgetStates();
 				}
 		);
+		this.mobHudBlocksBtn = toggle(
+				"gui.catrealm-additions.config.mob_hud.custom_blocks",
+				"gui.catrealm-additions.config.mob_hud.custom_blocks.tooltip",
+				this.draft.mobHud.customBlocks,
+				val -> this.draft.mobHud.customBlocks = val
+		);
 		this.mobHudRefreshSlider = new IntSlider(
 				HALF_WIDTH,
 				500,
@@ -286,7 +293,8 @@ public final class CatRealmConfigScreen extends Screen {
 		this.mobHudRefreshSlider.setTooltip(Tooltip.create(
 				Component.translatable("gui.catrealm-additions.config.mob_hud.refresh_interval.tooltip")));
 
-		this.list.addRow(new PairRow(this.mobHudEnabledBtn, this.mobHudRefreshSlider));
+		this.list.addRow(new PairRow(this.mobHudEnabledBtn, this.mobHudBlocksBtn));
+		this.list.addRow(new PairRow(this.mobHudRefreshSlider, null));
 
 		// Section 5: Maintenance
 		this.list.addRow(headerEntry(Component.translatable("gui.catrealm-additions.config.section.maintenance")
@@ -381,12 +389,16 @@ public final class CatRealmConfigScreen extends Screen {
 		if (this.chatWhisperReplyBtn != null) {
 			this.chatWhisperReplyBtn.active = chatLinksActive;
 		}
+		if (this.mobHudBlocksBtn != null) {
+			this.mobHudBlocksBtn.active = this.draft.mobHud.enabled;
+		}
 		if (this.mobHudRefreshSlider != null) {
 			this.mobHudRefreshSlider.active = this.draft.mobHud.enabled;
 		}
 
 		if (this.syncNowBtn != null) {
-			boolean canSync = CatRealmGatewayBridge.isGatewayReady() && (!itemsSkipped || !emojisSkipped);
+			boolean canSync = CatRealmGatewayBridge.isGatewayReady()
+					&& (!itemsSkipped || !emojisSkipped || (this.draft.mobHud.enabled && this.draft.mobHud.customBlocks));
 			this.syncNowBtn.active = canSync;
 		}
 		if (this.clearCacheBtn != null) {

@@ -1,6 +1,7 @@
 package ice.catrealmadditions.gateway;
 
 import cat.realm.gateway.api.CatrealmGateway;
+import cat.realm.gateway.api.CustomBlock;
 import cat.realm.gateway.api.CustomItem;
 import cat.realm.gateway.api.Emoji;
 import ice.catrealmadditions.CatRealmAdditionsClient;
@@ -100,11 +101,14 @@ public final class CatRealmGatewayBridge {
 	private static volatile boolean gatewayReady;
 	private static final SectionSlot ITEMS = new SectionSlot("items");
 	private static final SectionSlot EMOJIS = new SectionSlot("emojis");
+	private static final SectionSlot BLOCKS = new SectionSlot("blocks");
 
 	private static @Nullable Consumer<List<CustomItem>> itemsLoadedHandler;
 	private static @Nullable Runnable itemsClearedHandler;
 	private static @Nullable Consumer<List<Emoji>> emojisLoadedHandler;
 	private static @Nullable Runnable emojisClearedHandler;
+	private static @Nullable Consumer<List<CustomBlock>> blocksLoadedHandler;
+	private static @Nullable Runnable blocksClearedHandler;
 
 	private CatRealmGatewayBridge() {
 	}
@@ -119,6 +123,11 @@ public final class CatRealmGatewayBridge {
 		emojisClearedHandler = onCleared;
 	}
 
+	public static void setBlocksHandlers(Consumer<List<CustomBlock>> onLoaded, Runnable onCleared) {
+		blocksLoadedHandler = onLoaded;
+		blocksClearedHandler = onCleared;
+	}
+
 	public static void init(boolean skipItems, boolean skipEmojis) {
 		if (initialized) {
 			return;
@@ -130,16 +139,15 @@ public final class CatRealmGatewayBridge {
 		CatrealmGateway gateway = CatrealmGateway.get();
 		gateway.onReady(() -> {
 			gatewayReady = true;
-			if (!ITEMS.skipped || !EMOJIS.skipped) {
-				CatRealmAdditionsClient.LOGGER.info("[CRAdd] CatrealmGateway ready; requesting configured sections.");
-				requestConfiguredSections();
-			}
+			CatRealmAdditionsClient.LOGGER.info("[CRAdd] CatrealmGateway ready; requesting configured sections.");
+			requestConfiguredSections();
 		});
 
 		gateway.onClosed(() -> {
 			gatewayReady = false;
 			ITEMS.onClosed(itemsClearedHandler);
 			EMOJIS.onClosed(emojisClearedHandler);
+			BLOCKS.onClosed(blocksClearedHandler);
 			CatRealmMobLookService.clear();
 			CatRealmAdditionsClient.LOGGER.info("[CRAdd] CatrealmGateway closed; cleared synced data.");
 		});
@@ -163,6 +171,14 @@ public final class CatRealmGatewayBridge {
 				}
 			});
 		}
+
+		gateway.blocks().onLoaded(() -> {
+			List<CustomBlock> blocks = gateway.blocks().all();
+			BLOCKS.onLoaded();
+			if (blocksLoadedHandler != null) {
+				blocksLoadedHandler.accept(blocks);
+			}
+		});
 	}
 
 	public static boolean isGatewayReady() {
@@ -185,12 +201,20 @@ public final class CatRealmGatewayBridge {
 		return EMOJIS.state;
 	}
 
+	public static SyncState getBlocksState() {
+		return BLOCKS.state;
+	}
+
 	public static @Nullable String getLastItemsError() {
 		return ITEMS.lastError;
 	}
 
 	public static @Nullable String getLastEmojisError() {
 		return EMOJIS.lastError;
+	}
+
+	public static @Nullable String getLastBlocksError() {
+		return BLOCKS.lastError;
 	}
 
 	public static boolean requestConfiguredSections() {
@@ -204,6 +228,10 @@ public final class CatRealmGatewayBridge {
 			requestEmojis();
 			requested = true;
 		}
+		if (config.mobHud.enabled && config.mobHud.customBlocks) {
+			requestBlocks();
+			requested = true;
+		}
 		return requested;
 	}
 
@@ -213,6 +241,10 @@ public final class CatRealmGatewayBridge {
 
 	public static CompletableFuture<Void> requestEmojis() {
 		return EMOJIS.request(() -> CatrealmGateway.get().emojis().request());
+	}
+
+	public static CompletableFuture<Void> requestBlocks() {
+		return BLOCKS.request(() -> CatrealmGateway.get().blocks().request());
 	}
 
 	private static Throwable unwrap(Throwable error) {
