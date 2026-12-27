@@ -25,6 +25,7 @@ import java.util.List;
  */
 public final class GifDecoder {
 	public static final int MAX_ANIMATION_FRAMES = 60;
+	public static final int MAX_SHEET_DIMENSION = 4096;
 	public static final int MIN_FRAME_DELAY_MS = 20;
 	public static final int DEFAULT_FRAME_DELAY_MS = 100;
 
@@ -107,6 +108,9 @@ public final class GifDecoder {
 			if (numImages <= 0) {
 				return null;
 			}
+			// Keep sprite sheet within 4096x4096 GPU texture limits while preserving crisp 640px frames on typical clips
+			int gridCols = (int) Math.ceil(Math.sqrt(numImages));
+			int effectiveMaxDim = Math.max(1, Math.min(maxFrameDimension, MAX_SHEET_DIMENSION / Math.max(1, gridCols)));
 
 			int canvasWidth = 0;
 			int canvasHeight = 0;
@@ -149,7 +153,7 @@ public final class GifDecoder {
 					}
 
 					masterG.drawImage(frame, meta.left, meta.top, null);
-					frames.add(scaleDownIfNeeded(master, maxFrameDimension));
+					frames.add(scaleDownIfNeeded(master, effectiveMaxDim));
 					delays.add(meta.delayMs);
 
 					if ("restoreToBackgroundColor".equals(meta.disposal)) {

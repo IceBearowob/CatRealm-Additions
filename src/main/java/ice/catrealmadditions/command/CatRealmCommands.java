@@ -19,6 +19,8 @@ import ice.catrealmadditions.mobhud.CatRealmMobLookService;
 import ice.catrealmadditions.mobhud.MobLookCache;
 import ice.catrealmadditions.server.CatRealmServerTracker;
 import ice.catrealmadditions.special.SpecialSyncManager;
+import ice.catrealmadditions.wiki.WikiData;
+import ice.catrealmadditions.wiki.WikiDataManager;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
@@ -170,12 +172,23 @@ public final class CatRealmCommands {
 							+ (mobSnap.unsupported() ? " / 伺服器未提供 lookMob" : "") + "）" + blocksError
 			).withStyle(ChatFormatting.GRAY));
 		}
+		CatRealmConfig.WikiConfig wikiCfg = CatRealmConfig.get().wiki;
+		WikiData.WikiIndex wikiIdx = WikiDataManager.get().getIndex();
+		source.sendFeedback(Component.literal(
+				" - Wiki: " + (wikiCfg.enabled ? "啟用" : "停用")
+						+ "（來源 " + WikiDataManager.get().getIndexSource()
+						+ " / 魔法武器 " + wikiIdx.magicWeapons().size()
+						+ " 把 / 貓域物品 " + wikiIdx.items().size() + " 項）"
+		).withStyle(ChatFormatting.GRAY));
 		return 1;
 	}
 
 	private static int triggerSync(FabricClientCommandSource source) {
+		if (CatRealmConfig.get().wiki.enabled) {
+			WikiDataManager.get().refreshIndexAsync(true);
+		}
 		if (!CatRealmGatewayBridge.isGatewayReady()) {
-			source.sendFeedback(prefix().append(Component.literal("目前未連上貓域 Gateway，無法同步。").withStyle(ChatFormatting.RED)));
+			source.sendFeedback(prefix().append(Component.literal("目前未連上貓域 Gateway（已於背景重新同步 Wiki 索引）。").withStyle(ChatFormatting.YELLOW)));
 			return 0;
 		}
 		if (!CatRealmGatewayBridge.requestConfiguredSections()) {
@@ -187,8 +200,11 @@ public final class CatRealmCommands {
 	}
 
 	private static int clearEmojiCache(FabricClientCommandSource source) {
-		int deleted = EmojiImageCache.get().clearAllCaches();
-		source.sendFeedback(prefix().append(Component.literal("已清除表情與貼圖快取（刪除 " + deleted + " 個快取檔）。").withStyle(ChatFormatting.GREEN)));
+		int deletedEmoji = EmojiImageCache.get().clearAllCaches();
+		int deletedWiki = WikiDataManager.get().clearCaches();
+		source.sendFeedback(prefix().append(Component.literal(
+				"已清除本機快取（表情 " + deletedEmoji + " 個 / Wiki " + deletedWiki + " 個檔案）。"
+		).withStyle(ChatFormatting.GREEN)));
 		return 1;
 	}
 

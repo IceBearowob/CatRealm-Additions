@@ -28,6 +28,9 @@ class CatRealmConfigTest {
 		assertTrue(config.mobHud.enabled);
 		assertTrue(config.mobHud.customBlocks);
 		assertEquals(500, config.mobHud.refreshIntervalMs);
+		assertTrue(config.wiki.enabled);
+		assertTrue(config.wiki.playSkillPreview);
+		assertFalse(config.wiki.skipPonderAnimation);
 	}
 
 	@Test
@@ -36,6 +39,7 @@ class CatRealmConfigTest {
 		config.specialSync = null;
 		config.chatLinks = null;
 		config.mobHud = null;
+		config.wiki = null;
 		config.emojiSync.splitSendIntervalMs = 99999;
 		config.emojiSync.maxRecentEmojis = -5;
 		config.sanitize();
@@ -48,6 +52,9 @@ class CatRealmConfigTest {
 		assertTrue(config.mobHud.enabled);
 		assertTrue(config.mobHud.customBlocks);
 		assertEquals(500, config.mobHud.refreshIntervalMs);
+		assertTrue(config.wiki.enabled);
+		assertTrue(config.wiki.playSkillPreview);
+		assertFalse(config.wiki.skipPonderAnimation);
 		assertEquals(10000, config.emojiSync.splitSendIntervalMs);
 		assertEquals(0, config.emojiSync.maxRecentEmojis);
 
@@ -109,6 +116,9 @@ class CatRealmConfigTest {
 		draft.mobHud.enabled = false;
 		draft.mobHud.customBlocks = false;
 		draft.mobHud.refreshIntervalMs = 1200;
+		draft.wiki.enabled = false;
+		draft.wiki.playSkillPreview = false;
+		draft.wiki.skipPonderAnimation = true;
 
 		assertTrue(original.specialSync.enabled);
 		assertEquals(24, original.emojiSync.maxRecentEmojis);
@@ -117,5 +127,8 @@ class CatRealmConfigTest {
 		assertTrue(original.mobHud.enabled);
 		assertTrue(original.mobHud.customBlocks);
 		assertEquals(500, original.mobHud.refreshIntervalMs);
+		assertTrue(original.wiki.enabled);
+		assertTrue(original.wiki.playSkillPreview);
+		assertFalse(original.wiki.skipPonderAnimation);
 	}
 }

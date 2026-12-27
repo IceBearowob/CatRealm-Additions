@@ -16,6 +16,9 @@ import ice.catrealmadditions.mobhud.CatRealmDisplayItemResolver;
 import ice.catrealmadditions.mobhud.CatRealmMobLookService;
 import ice.catrealmadditions.server.CatRealmServerTracker;
 import ice.catrealmadditions.special.SpecialSyncManager;
+import ice.catrealmadditions.wiki.WikiDataManager;
+import ice.catrealmadditions.wiki.WikiItemResolver;
+import ice.catrealmadditions.wiki.WikiPonderController;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
@@ -102,6 +105,9 @@ public final class CatRealmAdditionsClient implements ClientModInitializer {
 		CatRealmGatewayBridge.init(skipSpecialSync, skipEmojiSync, skipMobHud);
 		GatewayPlayerIndex.init();
 		ChatLinkService.init();
+		WikiDataManager.get().init();
+		WikiItemResolver.init();
+		WikiPonderController.init(keyCategory);
 		CatRealmCommands.init();
 		LOGGER.info("CatRealm Additions client initialized.");
 	}

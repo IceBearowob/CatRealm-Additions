@@ -1,8 +1,10 @@
 package ice.catrealmadditions.config;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import ice.catrealmadditions.compat.ModCompat;
 import ice.catrealmadditions.emoji.EmojiImageCache;
 import ice.catrealmadditions.gateway.CatRealmGatewayBridge;
+import ice.catrealmadditions.wiki.WikiPonderController;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -72,6 +74,12 @@ public final class CatRealmConfigScreen extends Screen {
 	private @Nullable CycleButton<Boolean> mobHudEnabledBtn;
 	private @Nullable CycleButton<Boolean> mobHudBlocksBtn;
 	private @Nullable IntSlider mobHudRefreshSlider;
+	private @Nullable CycleButton<Boolean> wikiEnabledBtn;
+	private @Nullable CycleButton<Boolean> wikiPlayPreviewBtn;
+	private @Nullable CycleButton<Boolean> wikiSkipAnimBtn;
+	private @Nullable Button wikiPonderKeyBtn;
+	private InputConstants.Key draftPonderKey;
+	private boolean capturingPonderKey;
 	private @Nullable Button syncNowBtn;
 	private @Nullable Button clearCacheBtn;
 	private @Nullable StringWidget actionFeedbackLabel;
@@ -80,6 +88,7 @@ public final class CatRealmConfigScreen extends Screen {
 		super(Component.translatable("gui.catrealm-additions.config.title"));
 		this.parent = parent;
 		this.draft = CatRealmConfig.get().copy();
+		this.draftPonderKey = WikiPonderController.getPonderKey();
 	}
 
 	@Override
@@ -163,6 +172,17 @@ public final class CatRealmConfigScreen extends Screen {
 
 	@Override
 	public boolean keyPressed(KeyEvent event) {
+		if (this.capturingPonderKey) {
+			if (!event.isEscape()) {
+				InputConstants.Key pressed = InputConstants.getKey(event);
+				if (pressed.getType() == InputConstants.Type.KEYBOARD) {
+					this.draftPonderKey = pressed;
+				}
+			}
+			this.capturingPonderKey = false;
+			updatePonderKeyButtonLabel();
+			return true;
+		}
 		if (this.tabNavigationBar != null && this.tabNavigationBar.keyPressed(event)) {
 			return true;
 		}
@@ -299,7 +319,45 @@ public final class CatRealmConfigScreen extends Screen {
 		list.addRow(new PairRow(this.keepPrefixBtn, this.closeChatBtn));
 		list.addRow(new PairRow(this.maxRecentSlider, this.splitIntervalSlider));
 
-		// Section 3: Maintenance
+		// Section 3: CatRealm Wiki
+		list.addRow(headerEntry(Component.translatable("gui.catrealm-additions.config.section.wiki")
+				.withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD)));
+
+		this.wikiEnabledBtn = toggle(
+				"gui.catrealm-additions.config.wiki.enabled",
+				"gui.catrealm-additions.config.wiki.enabled.tooltip",
+				this.draft.wiki.enabled,
+				val -> {
+					this.draft.wiki.enabled = val;
+					refreshWidgetStates();
+				}
+		);
+		this.wikiPlayPreviewBtn = toggle(
+				"gui.catrealm-additions.config.wiki.play_preview",
+				"gui.catrealm-additions.config.wiki.play_preview.tooltip",
+				this.draft.wiki.playSkillPreview,
+				val -> this.draft.wiki.playSkillPreview = val
+		);
+		this.wikiSkipAnimBtn = toggle(
+				"gui.catrealm-additions.config.wiki.skip_animation",
+				"gui.catrealm-additions.config.wiki.skip_animation.tooltip",
+				this.draft.wiki.skipPonderAnimation,
+				val -> this.draft.wiki.skipPonderAnimation = val
+		);
+		this.wikiPonderKeyBtn = Button.builder(
+						ponderKeyButtonLabel(),
+						btn -> {
+							this.capturingPonderKey = !this.capturingPonderKey;
+							updatePonderKeyButtonLabel();
+						}
+				)
+				.width(HALF_WIDTH)
+				.tooltip(Tooltip.create(Component.translatable("gui.catrealm-additions.config.wiki.ponder_key.tooltip")))
+				.build();
+		list.addRow(new PairRow(this.wikiEnabledBtn, this.wikiPlayPreviewBtn));
+		list.addRow(new PairRow(this.wikiSkipAnimBtn, this.wikiPonderKeyBtn));
+
+		// Section 4: Maintenance
 		list.addRow(headerEntry(Component.translatable("gui.catrealm-additions.config.section.maintenance")
 				.withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD)));
 
@@ -500,6 +558,19 @@ public final class CatRealmConfigScreen extends Screen {
 		if (this.mobHudRefreshSlider != null) {
 			this.mobHudRefreshSlider.active = mobHudActive;
 		}
+		if (this.wikiPlayPreviewBtn != null) {
+			this.wikiPlayPreviewBtn.active = this.draft.wiki.enabled;
+		}
+		if (this.wikiSkipAnimBtn != null) {
+			this.wikiSkipAnimBtn.active = this.draft.wiki.enabled;
+		}
+		if (this.wikiPonderKeyBtn != null) {
+			this.wikiPonderKeyBtn.active = this.draft.wiki.enabled;
+			if (!this.draft.wiki.enabled && this.capturingPonderKey) {
+				this.capturingPonderKey = false;
+				updatePonderKeyButtonLabel();
+			}
+		}
 
 		if (this.syncNowBtn != null) {
 			boolean canSync = CatRealmGatewayBridge.isGatewayReady()
@@ -543,14 +614,32 @@ public final class CatRealmConfigScreen extends Screen {
 
 	private void resetToDefaults() {
 		this.draft = new CatRealmConfig();
+		this.draftPonderKey = WikiPonderController.getDefaultPonderKey();
+		this.capturingPonderKey = false;
 		this.feedbackMessage = Component.translatable("gui.catrealm-additions.config.feedback.reset")
 				.withStyle(ChatFormatting.YELLOW);
 		this.rebuildWidgets();
 	}
 
 	private void saveAndClose() {
+		this.capturingPonderKey = false;
+		WikiPonderController.setPonderKey(this.draftPonderKey);
 		CatRealmConfig.applyAndSave(this.draft);
 		onClose();
+	}
+
+	private Component ponderKeyButtonLabel() {
+		if (this.capturingPonderKey) {
+			return Component.translatable("gui.catrealm-additions.config.wiki.ponder_key.listening")
+					.withStyle(ChatFormatting.YELLOW);
+		}
+		return Component.translatable("gui.catrealm-additions.config.wiki.ponder_key", this.draftPonderKey.getDisplayName());
+	}
+
+	private void updatePonderKeyButtonLabel() {
+		if (this.wikiPonderKeyBtn != null) {
+			this.wikiPonderKeyBtn.setMessage(ponderKeyButtonLabel());
+		}
 	}
 
 	private static final class ConfigListTab implements Tab {

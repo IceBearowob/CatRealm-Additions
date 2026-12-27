@@ -9,6 +9,7 @@ import ice.catrealmadditions.emoji.EmojiSyncManager;
 import ice.catrealmadditions.gateway.CatRealmGatewayBridge;
 import ice.catrealmadditions.mobhud.CatRealmMobLookService;
 import ice.catrealmadditions.special.SpecialSyncManager;
+import ice.catrealmadditions.wiki.WikiDataManager;
 import net.fabricmc.loader.api.FabricLoader;
 
 import java.io.IOException;
@@ -31,6 +32,7 @@ public final class CatRealmConfig {
 	public EmojiSyncConfig emojiSync = new EmojiSyncConfig();
 	public ChatLinksConfig chatLinks = new ChatLinksConfig();
 	public MobHudConfig mobHud = new MobHudConfig();
+	public WikiConfig wiki = new WikiConfig();
 
 	public static final class SpecialSyncConfig {
 		public boolean enabled = true;
@@ -100,6 +102,20 @@ public final class CatRealmConfig {
 		}
 	}
 
+	public static final class WikiConfig {
+		public boolean enabled = true;
+		public boolean playSkillPreview = true;
+		public boolean skipPonderAnimation = false;
+
+		public WikiConfig copy() {
+			WikiConfig copy = new WikiConfig();
+			copy.enabled = enabled;
+			copy.playSkillPreview = playSkillPreview;
+			copy.skipPonderAnimation = skipPonderAnimation;
+			return copy;
+		}
+	}
+
 	public static CatRealmConfig get() {
 		return instance;
 	}
@@ -114,6 +130,7 @@ public final class CatRealmConfig {
 		copy.emojiSync = emojiSync != null ? emojiSync.copy() : new EmojiSyncConfig();
 		copy.chatLinks = chatLinks != null ? chatLinks.copy() : new ChatLinksConfig();
 		copy.mobHud = mobHud != null ? mobHud.copy() : new MobHudConfig();
+		copy.wiki = wiki != null ? wiki.copy() : new WikiConfig();
 		copy.sanitize();
 		return copy;
 	}
@@ -218,6 +235,10 @@ public final class CatRealmConfig {
 				CatRealmGatewayBridge.requestBlocks();
 			}
 		}
+
+		if (!previous.wiki.enabled && current.wiki.enabled) {
+			WikiDataManager.get().refreshIndexAsync(false);
+		}
 	}
 
 	public void sanitize() {
@@ -232,6 +253,9 @@ public final class CatRealmConfig {
 		}
 		if (mobHud == null) {
 			mobHud = new MobHudConfig();
+		}
+		if (wiki == null) {
+			wiki = new WikiConfig();
 		}
 		emojiSync.splitSendIntervalMs = Math.clamp(emojiSync.splitSendIntervalMs, 0, 10000);
 		emojiSync.maxRecentEmojis = Math.clamp(emojiSync.maxRecentEmojis, 0, 128);
