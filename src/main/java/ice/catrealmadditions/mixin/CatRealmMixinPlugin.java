@@ -1,6 +1,6 @@
 package ice.catrealmadditions.mixin;
 
-import net.fabricmc.loader.api.FabricLoader;
+import ice.catrealmadditions.compat.ModCompat;
 import org.jspecify.annotations.Nullable;
 import org.objectweb.asm.tree.ClassNode;
 import org.spongepowered.asm.mixin.extensibility.IMixinConfigPlugin;
@@ -27,7 +27,7 @@ public final class CatRealmMixinPlugin implements IMixinConfigPlugin {
 	@Override
 	public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
 		if (mixinClassName.startsWith(JADE_MIXIN_PREFIX)) {
-			return FabricLoader.getInstance().isModLoaded("jade");
+			return ModCompat.isModLoaded(ModCompat.JADE_MOD_ID) && !ModCompat.shouldSkipMobHud();
 		}
 		return true;
 	}

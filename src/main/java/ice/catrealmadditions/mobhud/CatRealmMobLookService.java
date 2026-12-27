@@ -2,6 +2,7 @@ package ice.catrealmadditions.mobhud;
 
 import cat.realm.gateway.api.CatrealmGateway;
 import cat.realm.gateway.api.MobLook;
+import ice.catrealmadditions.compat.ModCompat;
 import ice.catrealmadditions.config.CatRealmConfig;
 import ice.catrealmadditions.gateway.CatRealmGatewayBridge;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
@@ -56,7 +57,7 @@ public final class CatRealmMobLookService {
 	}
 
 	public static boolean isActive() {
-		return CatRealmConfig.get().mobHud.enabled && CatRealmGatewayBridge.isGatewayReady();
+		return !ModCompat.shouldSkipMobHud() && CatRealmConfig.get().mobHud.enabled && CatRealmGatewayBridge.isGatewayReady();
 	}
 
 	public static boolean isConfirmedCustomMob(@Nullable Entity entity) {

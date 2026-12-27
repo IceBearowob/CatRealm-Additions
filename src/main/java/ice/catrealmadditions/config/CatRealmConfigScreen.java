@@ -1,5 +1,6 @@
 package ice.catrealmadditions.config;
 
+import ice.catrealmadditions.compat.ModCompat;
 import ice.catrealmadditions.emoji.EmojiImageCache;
 import ice.catrealmadditions.gateway.CatRealmGatewayBridge;
 import net.minecraft.ChatFormatting;
@@ -198,7 +199,10 @@ public final class CatRealmConfigScreen extends Screen {
 		list.addRow(headerEntry(Component.translatable("gui.catrealm-additions.config.section.special_sync")
 				.withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD)));
 		if (itemsSkipped) {
-			list.addRow(headerEntry(Component.translatable("gui.catrealm-additions.config.locked.special_sync")
+			String lockKey = ModCompat.MYCOMPASS_MOD_ID.equals(ModCompat.getSpecialSyncConflictModId())
+					? "gui.catrealm-additions.config.locked.special_sync_mycompass"
+					: "gui.catrealm-additions.config.locked.special_sync";
+			list.addRow(headerEntry(Component.translatable(lockKey)
 					.withStyle(ChatFormatting.YELLOW)));
 		}
 
@@ -231,7 +235,10 @@ public final class CatRealmConfigScreen extends Screen {
 		list.addRow(headerEntry(Component.translatable("gui.catrealm-additions.config.section.emoji_sync")
 				.withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD)));
 		if (emojisSkipped) {
-			list.addRow(headerEntry(Component.translatable("gui.catrealm-additions.config.locked.emoji_sync")
+			String lockKey = ModCompat.MYCOMPASS_MOD_ID.equals(ModCompat.getEmojiSyncConflictModId())
+					? "gui.catrealm-additions.config.locked.emoji_sync_mycompass"
+					: "gui.catrealm-additions.config.locked.emoji_sync";
+			list.addRow(headerEntry(Component.translatable(lockKey)
 					.withStyle(ChatFormatting.YELLOW)));
 		}
 
@@ -318,6 +325,10 @@ public final class CatRealmConfigScreen extends Screen {
 	private void populateChatTab(ConfigList list) {
 		list.addRow(headerEntry(Component.translatable("gui.catrealm-additions.config.section.chat_links")
 				.withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD)));
+		if (ModCompat.shouldSkipWhisperReply()) {
+			list.addRow(headerEntry(Component.translatable("gui.catrealm-additions.config.locked.whisper_reply_mycompass")
+					.withStyle(ChatFormatting.YELLOW)));
+		}
 
 		this.chatLinksEnabledBtn = toggle(
 				"gui.catrealm-additions.config.chat_links.enabled",
@@ -370,6 +381,13 @@ public final class CatRealmConfigScreen extends Screen {
 	private void populateJadeTab(ConfigList list) {
 		list.addRow(headerEntry(Component.translatable("gui.catrealm-additions.config.section.mob_hud")
 				.withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD)));
+		if (ModCompat.shouldSkipMobHud()) {
+			String lockKey = ModCompat.MYCOMPASS_MOD_ID.equals(ModCompat.getMobHudConflictModId())
+					? "gui.catrealm-additions.config.locked.mob_hud_mycompass"
+					: "gui.catrealm-additions.config.locked.mob_hud_special_sync";
+			list.addRow(headerEntry(Component.translatable(lockKey)
+					.withStyle(ChatFormatting.YELLOW)));
+		}
 
 		this.mobHudEnabledBtn = toggle(
 				"gui.catrealm-additions.config.mob_hud.enabled",
@@ -421,9 +439,13 @@ public final class CatRealmConfigScreen extends Screen {
 	private void refreshWidgetStates() {
 		boolean itemsSkipped = CatRealmGatewayBridge.isItemsSkipped();
 		boolean emojisSkipped = CatRealmGatewayBridge.isEmojisSkipped();
+		boolean whisperSkipped = ModCompat.shouldSkipWhisperReply();
+		boolean mobHudSkipped = ModCompat.shouldSkipMobHud();
+		boolean blocksSkipped = CatRealmGatewayBridge.isBlocksSkipped() || mobHudSkipped;
 		boolean specialActive = !itemsSkipped && this.draft.specialSync.enabled;
 		boolean emojiActive = !emojisSkipped && this.draft.emojiSync.enabled;
 		boolean chatLinksActive = this.draft.chatLinks.enabled;
+		boolean mobHudActive = !mobHudSkipped && this.draft.mobHud.enabled;
 
 		if (this.specialEnabledBtn != null) {
 			this.specialEnabledBtn.active = !itemsSkipped;
@@ -467,18 +489,22 @@ public final class CatRealmConfigScreen extends Screen {
 			this.chatMailLinksBtn.active = chatLinksActive;
 		}
 		if (this.chatWhisperReplyBtn != null) {
-			this.chatWhisperReplyBtn.active = chatLinksActive;
+			this.chatWhisperReplyBtn.active = chatLinksActive && !whisperSkipped;
+		}
+		if (this.mobHudEnabledBtn != null) {
+			this.mobHudEnabledBtn.active = !mobHudSkipped;
 		}
 		if (this.mobHudBlocksBtn != null) {
-			this.mobHudBlocksBtn.active = this.draft.mobHud.enabled;
+			this.mobHudBlocksBtn.active = mobHudActive;
 		}
 		if (this.mobHudRefreshSlider != null) {
-			this.mobHudRefreshSlider.active = this.draft.mobHud.enabled;
+			this.mobHudRefreshSlider.active = mobHudActive;
 		}
 
 		if (this.syncNowBtn != null) {
 			boolean canSync = CatRealmGatewayBridge.isGatewayReady()
-					&& (!itemsSkipped || !emojisSkipped || (this.draft.mobHud.enabled && this.draft.mobHud.customBlocks));
+					&& (!itemsSkipped || !emojisSkipped
+					|| (!blocksSkipped && this.draft.mobHud.enabled && this.draft.mobHud.customBlocks));
 			this.syncNowBtn.active = canSync;
 		}
 		if (this.clearCacheBtn != null) {

@@ -8,6 +8,7 @@ import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import ice.catrealmadditions.CatRealmAdditionsClient;
 import ice.catrealmadditions.chat.ChatLinkService;
 import ice.catrealmadditions.chat.GatewayPlayerIndex;
+import ice.catrealmadditions.compat.ModCompat;
 import ice.catrealmadditions.config.CatRealmConfig;
 import ice.catrealmadditions.emoji.EmojiImageCache;
 import ice.catrealmadditions.emoji.EmojiSyncManager;
@@ -113,7 +114,8 @@ public final class CatRealmCommands {
 		source.sendFeedback(Component.literal(" - 伺服器: " + (onCatRealm ? "貓域" : "非貓域伺服器") + " (" + addressDisplay + ")").withStyle(ChatFormatting.GRAY));
 		source.sendFeedback(Component.literal(" - Gateway: " + (CatRealmGatewayBridge.isGatewayReady() ? "已就緒" : "未連線")).withStyle(ChatFormatting.GRAY));
 		if (CatRealmGatewayBridge.isItemsSkipped()) {
-			source.sendFeedback(Component.literal(" - SpecialSync: 已略過（偵測到官方模組 special_sync）").withStyle(ChatFormatting.GRAY));
+			String reason = formatSkipReason(ModCompat.getSpecialSyncConflictModId(), ModCompat.OFFICIAL_SPECIAL_SYNC_MOD_ID);
+			source.sendFeedback(Component.literal(" - SpecialSync: 已略過（" + reason + "）").withStyle(ChatFormatting.GRAY));
 		} else {
 			SpecialSyncManager.Snapshot itemSnap = SpecialSyncManager.getSnapshot();
 			String itemsError = formatErrorSuffix(CatRealmGatewayBridge.getLastItemsError());
@@ -124,7 +126,8 @@ public final class CatRealmCommands {
 			).withStyle(ChatFormatting.GRAY));
 		}
 		if (CatRealmGatewayBridge.isEmojisSkipped()) {
-			source.sendFeedback(Component.literal(" - EmojiSync: 已略過（偵測到官方模組 emoji_sync）").withStyle(ChatFormatting.GRAY));
+			String reason = formatSkipReason(ModCompat.getEmojiSyncConflictModId(), ModCompat.OFFICIAL_EMOJI_SYNC_MOD_ID);
+			source.sendFeedback(Component.literal(" - EmojiSync: 已略過（" + reason + "）").withStyle(ChatFormatting.GRAY));
 		} else {
 			EmojiSyncManager.Snapshot emojiSnap = EmojiSyncManager.getSnapshot();
 			EmojiImageCache cache = EmojiImageCache.get();
@@ -138,27 +141,35 @@ public final class CatRealmCommands {
 		}
 		CatRealmConfig.ChatLinksConfig chatCfg = CatRealmConfig.get().chatLinks;
 		GatewayPlayerIndex.Snapshot playerSnap = GatewayPlayerIndex.getSnapshot();
+		String whisperStatus = ModCompat.shouldSkipWhisperReply()
+				? "已略過（MyCompass）"
+				: (chatCfg.whisperReply ? "開" : "關");
 		source.sendFeedback(Component.literal(
 				" - ChatLinks: " + (chatCfg.enabled ? "啟用" : "停用")
 						+ "（指令 " + (chatCfg.commandLinks ? "開" : "關")
 						+ " / 玩家 " + (chatCfg.playerLinks ? "開" : "關")
 						+ " / 郵件 " + (chatCfg.mailLinks ? "開" : "關")
-						+ " / 私訊 " + (chatCfg.whisperReply ? "開" : "關")
+						+ " / 私訊 " + whisperStatus
 						+ " / Gateway 玩家索引 " + playerSnap.playerCount() + " 人）"
 		).withStyle(ChatFormatting.GRAY));
-		CatRealmConfig.MobHudConfig mobCfg = CatRealmConfig.get().mobHud;
-		MobLookCache.Snapshot mobSnap = CatRealmMobLookService.getSnapshot();
-		boolean jadeLoaded = FabricLoader.getInstance().isModLoaded("jade");
-		String blocksError = formatErrorSuffix(CatRealmGatewayBridge.getLastBlocksError());
-		source.sendFeedback(Component.literal(
-				" - MobHud: " + (mobCfg.enabled ? "啟用" : "停用")
-						+ "（Jade " + (jadeLoaded ? "已載入" : "未安裝")
-						+ " / 更新間隔 " + mobCfg.refreshIntervalMs + " ms"
-						+ " / 已快取生物 " + mobSnap.customMobCount() + " 隻"
-						+ " / 自訂方塊 " + (mobCfg.customBlocks ? CatRealmGatewayBridge.getBlocksState().displayName() : "停用")
-						+ " " + CatRealmCustomBlockIndex.getBlockCount() + " 種"
-						+ (mobSnap.unsupported() ? " / 伺服器未提供 lookMob" : "") + "）" + blocksError
-		).withStyle(ChatFormatting.GRAY));
+		if (ModCompat.shouldSkipMobHud()) {
+			String reason = formatSkipReason(ModCompat.getMobHudConflictModId(), ModCompat.OFFICIAL_SPECIAL_SYNC_MOD_ID);
+			source.sendFeedback(Component.literal(" - MobHud: 已略過（" + reason + "）").withStyle(ChatFormatting.GRAY));
+		} else {
+			CatRealmConfig.MobHudConfig mobCfg = CatRealmConfig.get().mobHud;
+			MobLookCache.Snapshot mobSnap = CatRealmMobLookService.getSnapshot();
+			boolean jadeLoaded = FabricLoader.getInstance().isModLoaded("jade");
+			String blocksError = formatErrorSuffix(CatRealmGatewayBridge.getLastBlocksError());
+			source.sendFeedback(Component.literal(
+					" - MobHud: " + (mobCfg.enabled ? "啟用" : "停用")
+							+ "（Jade " + (jadeLoaded ? "已載入" : "未安裝")
+							+ " / 更新間隔 " + mobCfg.refreshIntervalMs + " ms"
+							+ " / 已快取生物 " + mobSnap.customMobCount() + " 隻"
+							+ " / 自訂方塊 " + (mobCfg.customBlocks ? CatRealmGatewayBridge.getBlocksState().displayName() : "停用")
+							+ " " + CatRealmCustomBlockIndex.getBlockCount() + " 種"
+							+ (mobSnap.unsupported() ? " / 伺服器未提供 lookMob" : "") + "）" + blocksError
+			).withStyle(ChatFormatting.GRAY));
+		}
 		return 1;
 	}
 
@@ -247,6 +258,11 @@ public final class CatRealmCommands {
 	}
 
 	private static int inspectAimedBlock(FabricClientCommandSource source) {
+		if (ModCompat.shouldSkipMobHud() || CatRealmGatewayBridge.isBlocksSkipped()) {
+			String reason = formatSkipReason(ModCompat.getMobHudConflictModId(), ModCompat.OFFICIAL_SPECIAL_SYNC_MOD_ID);
+			source.sendFeedback(prefix().append(Component.literal("已略過本模組的自訂方塊索引（" + reason + "）。").withStyle(ChatFormatting.YELLOW)));
+			return 0;
+		}
 		if (!CatRealmGatewayBridge.isGatewayReady()) {
 			source.sendFeedback(prefix().append(Component.literal("目前未連上貓域 Gateway，無法查詢自訂方塊。").withStyle(ChatFormatting.RED)));
 			return 0;
@@ -287,6 +303,13 @@ public final class CatRealmCommands {
 			info.append(Component.literal(" -> ").withStyle(ChatFormatting.DARK_GRAY)).append(resolved.get());
 		}
 		source.sendFeedback(info);
+	}
+
+	private static String formatSkipReason(@org.jspecify.annotations.Nullable String conflictModId, String officialModId) {
+		if (ModCompat.MYCOMPASS_MOD_ID.equals(conflictModId)) {
+			return "偵測到 MyCompass";
+		}
+		return "偵測到官方模組 " + (conflictModId != null ? conflictModId : officialModId);
 	}
 
 	private static String formatErrorSuffix(@org.jspecify.annotations.Nullable String error) {

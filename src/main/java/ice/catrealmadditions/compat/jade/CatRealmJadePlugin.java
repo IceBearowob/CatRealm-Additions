@@ -1,6 +1,7 @@
 package ice.catrealmadditions.compat.jade;
 
 import cat.realm.gateway.api.CustomBlock;
+import ice.catrealmadditions.compat.ModCompat;
 import ice.catrealmadditions.mobhud.CatRealmCustomBlockIndex;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.item.ItemStack;
@@ -19,6 +20,9 @@ import java.util.Optional;
 public final class CatRealmJadePlugin implements IWailaPlugin {
 	@Override
 	public void registerClient(IWailaClientRegistration registration) {
+		if (ModCompat.shouldSkipMobHud()) {
+			return;
+		}
 		registration.registerEntityComponent(CatRealmJadeEntityProvider.INSTANCE, Entity.class);
 		registration.markAsClientFeature(CatRealmJadeEntityProvider.UID);
 

@@ -4,6 +4,7 @@ import com.mojang.blaze3d.platform.InputConstants;
 import ice.catrealmadditions.chat.ChatLinkService;
 import ice.catrealmadditions.chat.GatewayPlayerIndex;
 import ice.catrealmadditions.command.CatRealmCommands;
+import ice.catrealmadditions.compat.ModCompat;
 import ice.catrealmadditions.config.CatRealmConfig;
 import ice.catrealmadditions.config.CatRealmConfigScreen;
 import ice.catrealmadditions.emoji.EmojiChatDispatcher;
@@ -18,7 +19,6 @@ import ice.catrealmadditions.special.SpecialSyncManager;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
-import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.resources.Identifier;
 import org.slf4j.Logger;
@@ -29,8 +29,9 @@ import org.slf4j.LoggerFactory;
  */
 public final class CatRealmAdditionsClient implements ClientModInitializer {
 	public static final String MOD_ID = "catrealm-additions";
-	public static final String OFFICIAL_SPECIAL_SYNC_MOD_ID = "special_sync";
-	public static final String OFFICIAL_EMOJI_SYNC_MOD_ID = "emoji_sync";
+	public static final String OFFICIAL_SPECIAL_SYNC_MOD_ID = ModCompat.OFFICIAL_SPECIAL_SYNC_MOD_ID;
+	public static final String OFFICIAL_EMOJI_SYNC_MOD_ID = ModCompat.OFFICIAL_EMOJI_SYNC_MOD_ID;
+	public static final String MYCOMPASS_MOD_ID = ModCompat.MYCOMPASS_MOD_ID;
 	public static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
 
 	private static boolean pendingOpenConfigScreen;
@@ -63,28 +64,42 @@ public final class CatRealmAdditionsClient implements ClientModInitializer {
 			}
 		});
 
-		FabricLoader loader = FabricLoader.getInstance();
-		boolean skipSpecialSync = loader.isModLoaded(OFFICIAL_SPECIAL_SYNC_MOD_ID);
-		boolean skipEmojiSync = loader.isModLoaded(OFFICIAL_EMOJI_SYNC_MOD_ID);
+		String specialConflict = ModCompat.getSpecialSyncConflictModId();
+		String emojiConflict = ModCompat.getEmojiSyncConflictModId();
+		String mobHudConflict = ModCompat.getMobHudConflictModId();
+		String whisperConflict = ModCompat.getWhisperReplyConflictModId();
+
+		boolean skipSpecialSync = specialConflict != null;
+		boolean skipEmojiSync = emojiConflict != null;
+		boolean skipMobHud = mobHudConflict != null;
 
 		if (skipSpecialSync) {
-			LOGGER.info("[CRAdd] Detected official mod '{}'; skipping built-in SpecialSync.", OFFICIAL_SPECIAL_SYNC_MOD_ID);
+			LOGGER.info("[CRAdd] Detected mod '{}'; skipping built-in SpecialSync.", specialConflict);
 		} else {
 			SpecialSyncManager.init();
 		}
 
 		if (skipEmojiSync) {
-			LOGGER.info("[CRAdd] Detected official mod '{}'; skipping built-in EmojiSync.", OFFICIAL_EMOJI_SYNC_MOD_ID);
+			LOGGER.info("[CRAdd] Detected mod '{}'; skipping built-in EmojiSync.", emojiConflict);
 		} else {
 			EmojiImageCache.get().init();
 			EmojiChatDispatcher.init();
 			EmojiSyncManager.init();
 		}
 
-		CatRealmCustomBlockIndex.init();
-		CatRealmDisplayItemResolver.init();
-		CatRealmGatewayBridge.init(skipSpecialSync, skipEmojiSync);
-		CatRealmMobLookService.init();
+		if (skipMobHud) {
+			LOGGER.info("[CRAdd] Detected mod '{}'; skipping built-in Jade MobHud & custom block display.", mobHudConflict);
+		} else {
+			CatRealmCustomBlockIndex.init();
+			CatRealmDisplayItemResolver.init();
+			CatRealmMobLookService.init();
+		}
+
+		if (whisperConflict != null) {
+			LOGGER.info("[CRAdd] Detected mod '{}'; disabling whisper quick-reply button while keeping compatible chat links.", whisperConflict);
+		}
+
+		CatRealmGatewayBridge.init(skipSpecialSync, skipEmojiSync, skipMobHud);
 		GatewayPlayerIndex.init();
 		ChatLinkService.init();
 		CatRealmCommands.init();

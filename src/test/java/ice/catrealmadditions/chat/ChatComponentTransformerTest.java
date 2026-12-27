@@ -1,5 +1,6 @@
 package ice.catrealmadditions.chat;
 
+import ice.catrealmadditions.compat.ModCompat;
 import ice.catrealmadditions.config.CatRealmConfig;
 import net.minecraft.ChatFormatting;
 import net.minecraft.nbt.StringTag;
@@ -33,6 +34,7 @@ class ChatComponentTransformerTest {
 	@AfterEach
 	void clearWhisperTracker() {
 		WhisperTargetTracker.clear();
+		ModCompat.resetModLoadedCheckerForTest();
 	}
 
 	private static GatewayPlayerIndex.Snapshot samplePlayers() {
@@ -417,6 +419,58 @@ class ChatComponentTransformerTest {
 		LeafSpan replyLeaf = findGlyphLeaf(inOut, ChatLinkIcons.REPLY_GLYPH);
 		assertEquals(0x1970B6, replyLeaf.style().getColor().getValue());
 		assertEquals("/msg MohDragon ", assertInstanceOf(ClickEvent.SuggestCommand.class, replyLeaf.style().getClickEvent()).command());
+	}
+
+	@Test
+	void myCompassClickToWhisperWrapperCoexistsWithCommandAndPlayerLinksAndSkipsWhisperReply() {
+		ModCompat.setModLoadedCheckerForTest(modId -> ModCompat.MYCOMPASS_MOD_ID.equals(modId));
+		CatRealmConfig.ChatLinksConfig cfg = new CatRealmConfig.ChatLinksConfig();
+
+		// 1. Player chat line wrapped by MyCompass ChatClicks.clickable(...)
+		Component myCompassHover = Component.translatable("myfriends.chat.whisper", "/msg MohDragon ")
+				.withStyle(ChatFormatting.GRAY);
+		Component wrappedChat = Component.empty()
+				.append(Component.literal("<MohDragon> 請輸入 /to by nekofumi_yuyu 找我"))
+				.withStyle(style -> style
+						.withClickEvent(new ClickEvent.SuggestCommand("/msg MohDragon "))
+						.withHoverEvent(new HoverEvent.ShowText(myCompassHover)));
+
+		Component out = TRANSFORMER.transform(wrappedChat, ChatLinkContext.create(cfg, wrappedChat.getString(), samplePlayers()));
+		List<LeafSpan> leaves = collectLeaves(out, Style.EMPTY);
+
+		// Player name and command inside the wrapped line still get CatRealm Additions click events
+		assertRunCommand(leaves, "MohDragon", "/player show MohDragon");
+		LeafSpan cmdSpan = leaves.stream()
+				.filter(s -> s.text().equals(" /to by nekofumi_yuyu"))
+				.findFirst()
+				.orElseThrow();
+		ClickEvent.Custom cmdClick = assertInstanceOf(ClickEvent.Custom.class, cmdSpan.style().getClickEvent());
+		assertEquals("/to by nekofumi_yuyu", assertInstanceOf(StringTag.class, cmdClick.payload().orElseThrow()).value());
+
+		// Unmatched prose keeps MyCompass's click-to-whisper fallback
+		LeafSpan tailSpan = leaves.stream()
+				.filter(s -> s.text().equals(" 找我"))
+				.findFirst()
+				.orElseThrow();
+		ClickEvent.SuggestCommand fallbackWhisper = assertInstanceOf(ClickEvent.SuggestCommand.class, tailSpan.style().getClickEvent());
+		assertEquals("/msg MohDragon ", fallbackWhisper.command());
+
+		// 2. Whisper reply button is suppressed when MyCompass is installed
+		Component whisper = Component.literal("[M] <MohDragon> → <我> 哈囉");
+		Component whisperOut = TRANSFORMER.transform(whisper, ChatLinkContext.create(cfg, whisper.getString(), samplePlayers()));
+		assertFalse(whisperOut.getString().contains(ChatLinkIcons.REPLY_GLYPH));
+		assertFalse(whisperOut.getString().contains(ChatLinkIcons.RESEND_GLYPH));
+
+		// 3. MyCompass RoomInvite mail wrapper (RunCommand) is preserved untouched
+		ClickEvent inviteClick = new ClickEvent.RunCommand("/mycompass room invite 1");
+		Component inviteMail = Component.empty()
+				.append(Component.literal("收到了由 'MohDragon' 發送來的新郵件 [邀請你加入他的房間]"))
+				.withStyle(style -> style
+						.withClickEvent(inviteClick)
+						.withHoverEvent(new HoverEvent.ShowText(Component.translatable("mycompass.invite.hover", "MohDragon"))));
+		Component inviteOut = TRANSFORMER.transform(inviteMail, ChatLinkContext.create(cfg, inviteMail.getString(), samplePlayers()));
+		assertTrue(collectLeaves(inviteOut, Style.EMPTY).stream()
+				.allMatch(s -> inviteClick.equals(s.style().getClickEvent())));
 	}
 
 	private static LeafSpan findGlyphLeaf(Component component, String glyph) {

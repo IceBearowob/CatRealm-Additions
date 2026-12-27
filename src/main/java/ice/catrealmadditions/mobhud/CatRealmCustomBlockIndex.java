@@ -2,6 +2,7 @@ package ice.catrealmadditions.mobhud;
 
 import cat.realm.gateway.api.CustomBlock;
 import ice.catrealmadditions.CatRealmAdditionsClient;
+import ice.catrealmadditions.compat.ModCompat;
 import ice.catrealmadditions.config.CatRealmConfig;
 import ice.catrealmadditions.gateway.CatRealmGatewayBridge;
 import net.minecraft.world.level.block.state.BlockState;
@@ -31,7 +32,8 @@ public final class CatRealmCustomBlockIndex {
 
 	public static Optional<CustomBlock> find(BlockState state) {
 		CatRealmConfig.MobHudConfig cfg = CatRealmConfig.get().mobHud;
-		if (!cfg.enabled || !cfg.customBlocks || !CatRealmGatewayBridge.isGatewayReady()) {
+		if (ModCompat.shouldSkipMobHud() || CatRealmGatewayBridge.isBlocksSkipped()
+				|| !cfg.enabled || !cfg.customBlocks || !CatRealmGatewayBridge.isGatewayReady()) {
 			return Optional.empty();
 		}
 		return Optional.ofNullable(byState.get(state));

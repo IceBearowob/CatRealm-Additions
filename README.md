@@ -1,6 +1,9 @@
 # CatRealm Additions
 
-貓域伺服器非官方專屬輔助模組（Minecraft 26.4.1 Fabric 客戶端限定），已內嵌 `CatrealmGateway`（Jar-in-Jar）。若偵測到官方 `special_sync` 或 `emoji_sync` 模組，會自動略過對應內建功能以避免重複。
+貓域伺服器非官方專屬輔助模組（Minecraft 26.4.1 Fabric 客戶端限定），已內嵌 `CatrealmGateway`（Jar-in-Jar）。若偵測到官方 `special_sync`、`emoji_sync` 或 `MyCompass` 同時安裝，會自動略過對應的衝突功能以避免重複：
+- 偵測到 `special_sync`：略過內建 SpecialSync（創造物品欄）與 Jade 貓域生物與方塊顯示。
+- 偵測到 `emoji_sync`：略過內建 EmojiSync（表情與貼圖）。
+- 偵測到 `mycompass`：略過內建 SpecialSync、EmojiSync、Jade 貓域生物與方塊顯示以及私訊快捷回覆按鈕，並相容保留聊天指令／玩家／郵件點擊。
 
 ## 整合功能
 

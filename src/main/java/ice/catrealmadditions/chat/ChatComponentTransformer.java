@@ -1,6 +1,8 @@
 package ice.catrealmadditions.chat;
 
+import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.chat.Style;
 import net.minecraft.network.chat.TextColor;
@@ -49,7 +51,8 @@ public final class ChatComponentTransformer {
 			boolean inheritedCodeSpan
 	) {
 		Style style = node.getStyle();
-		boolean hasClickEvent = inheritedClickEvent || style.getClickEvent() != null;
+		boolean isMyCompassWrapper = isMyCompassChatClickWrapper(node);
+		boolean hasClickEvent = inheritedClickEvent || (!isMyCompassWrapper && style.getClickEvent() != null);
 		TextColor nodeColor = style.getColor();
 		TextColor effectiveColor = nodeColor != null ? nodeColor : inheritedColor;
 		boolean isCodeSpan = nodeColor != null
@@ -347,5 +350,27 @@ public final class ChatComponentTransformer {
 
 	public static @Nullable String firstPlainText(Component component) {
 		return component.getContents() instanceof PlainTextContents plain ? plain.text() : null;
+	}
+
+	/**
+	 * Detects MyCompass's outer click-to-whisper wrapper ({@code Component.empty()} carrying
+	 * {@code SuggestCommand("/msg ...")} and {@code myfriends.chat.whisper} hover text) so
+	 * CatRealm Additions can still enhance inner command/player/mail spans while preserving
+	 * MyCompass's click-to-whisper fallback on unmatched text.
+	 */
+	private static boolean isMyCompassChatClickWrapper(Component node) {
+		if (!(node.getContents() instanceof PlainTextContents plain) || !plain.text().isEmpty()) {
+			return false;
+		}
+		Style style = node.getStyle();
+		if (!(style.getClickEvent() instanceof ClickEvent.SuggestCommand suggest)
+				|| !suggest.command().startsWith("/msg ")) {
+			return false;
+		}
+		if (!(style.getHoverEvent() instanceof HoverEvent.ShowText showText)) {
+			return false;
+		}
+		return showText.value().getContents() instanceof TranslatableContents translatable
+				&& "myfriends.chat.whisper".equals(translatable.getKey());
 	}
 }

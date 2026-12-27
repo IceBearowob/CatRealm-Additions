@@ -1,6 +1,7 @@
 package ice.catrealmadditions.mixin;
 
 import ice.catrealmadditions.chat.WhisperTargetTracker;
+import ice.catrealmadditions.compat.ModCompat;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -14,6 +15,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 public abstract class ClientPacketListenerMixin {
 	@Inject(method = "sendCommand", at = @At("HEAD"))
 	private void catrealmadditions$onSendCommand(String command, CallbackInfo ci) {
-		WhisperTargetTracker.recordOutgoingCommand(command);
+		if (!ModCompat.shouldSkipWhisperReply()) {
+			WhisperTargetTracker.recordOutgoingCommand(command);
+		}
 	}
 }

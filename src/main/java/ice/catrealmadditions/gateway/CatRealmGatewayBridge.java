@@ -23,7 +23,7 @@ public final class CatRealmGatewayBridge {
 		LOADING("同步中"),
 		LOADED("已同步"),
 		UNSUPPORTED("伺服器未提供"),
-		SKIPPED("已略過（偵測到官方模組）"),
+		SKIPPED("已略過（由其他模組接管）"),
 		FAILED("同步失敗");
 
 		private final String displayName;
@@ -129,12 +129,17 @@ public final class CatRealmGatewayBridge {
 	}
 
 	public static void init(boolean skipItems, boolean skipEmojis) {
+		init(skipItems, skipEmojis, false);
+	}
+
+	public static void init(boolean skipItems, boolean skipEmojis, boolean skipBlocks) {
 		if (initialized) {
 			return;
 		}
 		initialized = true;
 		ITEMS.configureSkipped(skipItems);
 		EMOJIS.configureSkipped(skipEmojis);
+		BLOCKS.configureSkipped(skipBlocks);
 
 		CatrealmGateway gateway = CatrealmGateway.get();
 		gateway.onReady(() -> {
@@ -172,13 +177,15 @@ public final class CatRealmGatewayBridge {
 			});
 		}
 
-		gateway.blocks().onLoaded(() -> {
-			List<CustomBlock> blocks = gateway.blocks().all();
-			BLOCKS.onLoaded();
-			if (blocksLoadedHandler != null) {
-				blocksLoadedHandler.accept(blocks);
-			}
-		});
+		if (!BLOCKS.skipped) {
+			gateway.blocks().onLoaded(() -> {
+				List<CustomBlock> blocks = gateway.blocks().all();
+				BLOCKS.onLoaded();
+				if (blocksLoadedHandler != null) {
+					blocksLoadedHandler.accept(blocks);
+				}
+			});
+		}
 	}
 
 	public static boolean isGatewayReady() {
@@ -191,6 +198,10 @@ public final class CatRealmGatewayBridge {
 
 	public static boolean isEmojisSkipped() {
 		return EMOJIS.skipped;
+	}
+
+	public static boolean isBlocksSkipped() {
+		return BLOCKS.skipped;
 	}
 
 	public static SyncState getItemsState() {
@@ -228,7 +239,7 @@ public final class CatRealmGatewayBridge {
 			requestEmojis();
 			requested = true;
 		}
-		if (config.mobHud.enabled && config.mobHud.customBlocks) {
+		if (!BLOCKS.skipped && config.mobHud.enabled && config.mobHud.customBlocks) {
 			requestBlocks();
 			requested = true;
 		}

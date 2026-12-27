@@ -1,5 +1,6 @@
 package ice.catrealmadditions.chat;
 
+import ice.catrealmadditions.compat.ModCompat;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
@@ -63,7 +64,7 @@ public final class WhisperReplyEnhancer {
 	}
 
 	public static Component enhance(Component original, Component transformed, ChatLinkContext context) {
-		if (!context.config().enabled || !context.config().whisperReply) {
+		if (!context.config().enabled || !context.config().whisperReply || ModCompat.shouldSkipWhisperReply()) {
 			return transformed;
 		}
 		if (alreadyHasWhisperReplyButton(original) || alreadyHasWhisperReplyButton(transformed)) {

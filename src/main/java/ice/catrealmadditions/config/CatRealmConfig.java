@@ -4,6 +4,7 @@ import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonParseException;
 import ice.catrealmadditions.CatRealmAdditionsClient;
+import ice.catrealmadditions.compat.ModCompat;
 import ice.catrealmadditions.emoji.EmojiSyncManager;
 import ice.catrealmadditions.gateway.CatRealmGatewayBridge;
 import ice.catrealmadditions.mobhud.CatRealmMobLookService;
@@ -204,13 +205,18 @@ public final class CatRealmConfig {
 			}
 		}
 
-		if (previous.mobHud.enabled && !current.mobHud.enabled) {
-			CatRealmMobLookService.clear();
-		}
-		boolean wasBlocksEnabled = previous.mobHud.enabled && previous.mobHud.customBlocks;
-		boolean nowBlocksEnabled = current.mobHud.enabled && current.mobHud.customBlocks;
-		if (!wasBlocksEnabled && nowBlocksEnabled && CatRealmGatewayBridge.isGatewayReady()) {
-			CatRealmGatewayBridge.requestBlocks();
+		if (!ModCompat.shouldSkipMobHud()) {
+			if (previous.mobHud.enabled && !current.mobHud.enabled) {
+				CatRealmMobLookService.clear();
+			}
+			boolean wasBlocksEnabled = previous.mobHud.enabled && previous.mobHud.customBlocks;
+			boolean nowBlocksEnabled = current.mobHud.enabled && current.mobHud.customBlocks;
+			if (!CatRealmGatewayBridge.isBlocksSkipped()
+					&& !wasBlocksEnabled
+					&& nowBlocksEnabled
+					&& CatRealmGatewayBridge.isGatewayReady()) {
+				CatRealmGatewayBridge.requestBlocks();
+			}
 		}
 	}
 
