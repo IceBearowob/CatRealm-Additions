@@ -35,6 +35,9 @@
   "key.catrealm-additions.open_config": "開啟設定畫面",
 
   "gui.catrealm-additions.config.title": "CatRealm Additions 設定",
+  "gui.catrealm-additions.config.tab.sync": "同步",
+  "gui.catrealm-additions.config.tab.chat": "聊天",
+  "gui.catrealm-additions.config.tab.jade": "Jade 顯示",
   "gui.catrealm-additions.config.reset": "還原預設",
   "gui.catrealm-additions.config.save": "儲存並套用",
   "gui.catrealm-additions.config.section.special_sync": "SpecialSync（貓域創造物品欄）",

@@ -35,6 +35,9 @@
   "key.catrealm-additions.open_config": "Open Settings",
 
   "gui.catrealm-additions.config.title": "CatRealm Additions Settings",
+  "gui.catrealm-additions.config.tab.sync": "Sync",
+  "gui.catrealm-additions.config.tab.chat": "Chat",
+  "gui.catrealm-additions.config.tab.jade": "Jade",
   "gui.catrealm-additions.config.reset": "Reset Defaults",
   "gui.catrealm-additions.config.save": "Save & Apply",
   "gui.catrealm-additions.config.section.special_sync": "SpecialSync (Creative Tabs)",

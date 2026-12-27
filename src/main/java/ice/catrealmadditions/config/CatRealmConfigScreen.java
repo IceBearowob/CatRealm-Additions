@@ -5,6 +5,7 @@ import ice.catrealmadditions.gateway.CatRealmGatewayBridge;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.GuiPipeline;
 import net.minecraft.client.gui.components.AbstractSliderButton;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Button;
@@ -13,15 +14,24 @@ import net.minecraft.client.gui.components.CycleButton;
 import net.minecraft.client.gui.components.StringWidget;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.components.events.GuiEventListener;
+import net.minecraft.client.gui.components.tabs.MenuTabBar;
+import net.minecraft.client.gui.components.tabs.Tab;
+import net.minecraft.client.gui.components.tabs.TabManager;
+import net.minecraft.client.gui.layouts.FrameLayout;
 import net.minecraft.client.gui.layouts.HeaderAndFooterLayout;
+import net.minecraft.client.gui.layouts.Layout;
 import net.minecraft.client.gui.layouts.LinearLayout;
 import net.minecraft.client.gui.narration.NarratableEntry;
+import net.minecraft.client.gui.navigation.ScreenRectangle;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.gui.screens.worldselection.CreateWorldScreen;
+import net.minecraft.client.input.KeyEvent;
 import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
 import org.jspecify.annotations.Nullable;
 
 import java.util.List;
+import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 import java.util.function.IntFunction;
 
@@ -33,12 +43,16 @@ public final class CatRealmConfigScreen extends Screen {
 	private static final int COLUMN_GAP = 10;
 	private static final int HALF_WIDTH = (ROW_WIDTH - COLUMN_GAP) / 2;
 	private static final int ROW_HEIGHT = 25;
+	private static final int FOOTER_HEIGHT = 46;
 
 	private final @Nullable Screen parent;
-	private HeaderAndFooterLayout layout = new HeaderAndFooterLayout(this, 33, 36);
+	private HeaderAndFooterLayout layout = new HeaderAndFooterLayout(this, 24, FOOTER_HEIGHT);
 	private CatRealmConfig draft;
+	private int selectedTabIndex = 0;
+	private Component feedbackMessage = Component.empty();
 
-	private @Nullable ConfigList list;
+	private @Nullable TabManager tabManager;
+	private @Nullable MenuTabBar tabNavigationBar;
 	private @Nullable CycleButton<Boolean> specialEnabledBtn;
 	private @Nullable CycleButton<Boolean> addCatRealmTabsBtn;
 	private @Nullable CycleButton<Boolean> addToVanillaTabsBtn;
@@ -69,36 +83,106 @@ public final class CatRealmConfigScreen extends Screen {
 
 	@Override
 	protected void init() {
-		this.layout = new HeaderAndFooterLayout(this, 33, 36);
-		this.layout.addTitleHeader(this.title, this.font);
-		this.list = this.layout.addToContents(new ConfigList(this.minecraft, this.width, this.layout));
-		populateEntries();
+		this.layout = new HeaderAndFooterLayout(this, 24, FOOTER_HEIGHT);
 
-		LinearLayout footer = this.layout.addToFooter(LinearLayout.horizontal().spacing(8));
-		footer.addChild(Button.builder(
+		ConfigListTab syncTab = new ConfigListTab(new ConfigList(this.minecraft, this.width, this.layout));
+		ConfigListTab chatTab = new ConfigListTab(new ConfigList(this.minecraft, this.width, this.layout));
+		ConfigListTab jadeTab = new ConfigListTab(new ConfigList(this.minecraft, this.width, this.layout));
+		List<Tab> tabs = List.of(syncTab, chatTab, jadeTab);
+
+		populateSyncTab(syncTab.list());
+		populateChatTab(chatTab.list());
+		populateJadeTab(jadeTab.list());
+
+		this.tabManager = new TabManager(
+				this::addRenderableWidget,
+				this::removeWidget,
+				tab -> {
+					int index = tabs.indexOf(tab);
+					if (index >= 0) {
+						this.selectedTabIndex = index;
+					}
+				},
+				ignored -> {}
+		);
+
+		this.tabNavigationBar = MenuTabBar.builder(this.tabManager, this.width)
+				.addTab(Component.translatable("gui.catrealm-additions.config.tab.sync"), syncTab)
+				.addTab(Component.translatable("gui.catrealm-additions.config.tab.chat"), chatTab)
+				.addTab(Component.translatable("gui.catrealm-additions.config.tab.jade"), jadeTab)
+				.build();
+		this.addRenderableWidget(this.tabNavigationBar);
+
+		LinearLayout footer = this.layout.addToFooter(LinearLayout.vertical().spacing(4));
+		footer.defaultCellSetting().alignHorizontallyCenter();
+		this.actionFeedbackLabel = new StringWidget(this.feedbackMessage, this.font)
+				.setMaxWidth(Math.max(ROW_WIDTH, this.width - 20));
+		footer.addChild(this.actionFeedbackLabel);
+
+		LinearLayout buttons = footer.addChild(LinearLayout.horizontal().spacing(8));
+		buttons.addChild(Button.builder(
 				Component.translatable("gui.catrealm-additions.config.reset"),
 				btn -> resetToDefaults()
 		).width(96).build());
-		footer.addChild(Button.builder(
+		buttons.addChild(Button.builder(
 				CommonComponents.GUI_CANCEL,
 				btn -> onClose()
 		).width(96).build());
-		footer.addChild(Button.builder(
+		buttons.addChild(Button.builder(
 				Component.translatable("gui.catrealm-additions.config.save"),
 				btn -> saveAndClose()
 		).width(102).build());
 
 		this.layout.visitWidgets(this::addRenderableWidget);
+		this.tabNavigationBar.selectTab(Math.clamp(this.selectedTabIndex, 0, tabs.size() - 1), false);
 		repositionElements();
 		refreshWidgetStates();
 	}
 
 	@Override
 	protected void repositionElements() {
-		this.layout.arrangeElements();
-		if (this.list != null) {
-			this.list.updateSize(this.width, this.layout);
+		if (this.tabNavigationBar == null || this.tabManager == null) {
+			return;
 		}
+		this.tabNavigationBar.arrangeElements(this.width);
+		int tabBottom = this.tabNavigationBar.getRectangle().bottom();
+		ScreenRectangle tabArea = new ScreenRectangle(
+				0,
+				tabBottom,
+				this.width,
+				Math.max(0, this.height - this.layout.getFooterHeight() - tabBottom)
+		);
+		this.tabManager.setTabArea(tabArea);
+		if (this.actionFeedbackLabel != null) {
+			this.actionFeedbackLabel.setMaxWidth(Math.max(ROW_WIDTH, this.width - 20));
+		}
+		this.layout.setHeaderHeight(tabBottom);
+		this.layout.arrangeElements();
+	}
+
+	@Override
+	public boolean keyPressed(KeyEvent event) {
+		if (this.tabNavigationBar != null && this.tabNavigationBar.keyPressed(event)) {
+			return true;
+		}
+		return super.keyPressed(event);
+	}
+
+	@Override
+	protected void extractMenuBackground(GuiGraphicsExtractor guiGraphics) {
+		guiGraphics.blit(
+				GuiPipeline.TEXTURED,
+				CreateWorldScreen.TAB_HEADER_BACKGROUND,
+				0,
+				0,
+				0.0F,
+				0.0F,
+				this.width,
+				this.layout.getHeaderHeight(),
+				16,
+				16
+		);
+		this.extractMenuBackground(guiGraphics, 0, this.layout.getHeaderHeight(), this.width, this.height);
 	}
 
 	@Override
@@ -106,18 +190,15 @@ public final class CatRealmConfigScreen extends Screen {
 		this.minecraft.gui.setScreen(this.parent);
 	}
 
-	private void populateEntries() {
-		if (this.list == null) {
-			return;
-		}
+	private void populateSyncTab(ConfigList list) {
 		boolean itemsSkipped = CatRealmGatewayBridge.isItemsSkipped();
 		boolean emojisSkipped = CatRealmGatewayBridge.isEmojisSkipped();
 
 		// Section 1: SpecialSync
-		this.list.addRow(headerEntry(Component.translatable("gui.catrealm-additions.config.section.special_sync")
+		list.addRow(headerEntry(Component.translatable("gui.catrealm-additions.config.section.special_sync")
 				.withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD)));
 		if (itemsSkipped) {
-			this.list.addRow(headerEntry(Component.translatable("gui.catrealm-additions.config.locked.special_sync")
+			list.addRow(headerEntry(Component.translatable("gui.catrealm-additions.config.locked.special_sync")
 					.withStyle(ChatFormatting.YELLOW)));
 		}
 
@@ -143,14 +224,14 @@ public final class CatRealmConfigScreen extends Screen {
 				val -> this.draft.specialSync.addToVanillaTabs = val
 		);
 
-		this.list.addRow(new PairRow(this.specialEnabledBtn, this.addCatRealmTabsBtn));
-		this.list.addRow(new PairRow(this.addToVanillaTabsBtn, null));
+		list.addRow(new PairRow(this.specialEnabledBtn, this.addCatRealmTabsBtn));
+		list.addRow(new PairRow(this.addToVanillaTabsBtn, null));
 
 		// Section 2: EmojiSync
-		this.list.addRow(headerEntry(Component.translatable("gui.catrealm-additions.config.section.emoji_sync")
+		list.addRow(headerEntry(Component.translatable("gui.catrealm-additions.config.section.emoji_sync")
 				.withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD)));
 		if (emojisSkipped) {
-			this.list.addRow(headerEntry(Component.translatable("gui.catrealm-additions.config.locked.emoji_sync")
+			list.addRow(headerEntry(Component.translatable("gui.catrealm-additions.config.locked.emoji_sync")
 					.withStyle(ChatFormatting.YELLOW)));
 		}
 
@@ -207,12 +288,35 @@ public final class CatRealmConfigScreen extends Screen {
 		this.splitIntervalSlider.setTooltip(Tooltip.create(
 				Component.translatable("gui.catrealm-additions.config.emoji.split_interval.tooltip")));
 
-		this.list.addRow(new PairRow(this.emojiEnabledBtn, this.animateGifBtn));
-		this.list.addRow(new PairRow(this.keepPrefixBtn, this.closeChatBtn));
-		this.list.addRow(new PairRow(this.maxRecentSlider, this.splitIntervalSlider));
+		list.addRow(new PairRow(this.emojiEnabledBtn, this.animateGifBtn));
+		list.addRow(new PairRow(this.keepPrefixBtn, this.closeChatBtn));
+		list.addRow(new PairRow(this.maxRecentSlider, this.splitIntervalSlider));
 
-		// Section 3: Chat Links
-		this.list.addRow(headerEntry(Component.translatable("gui.catrealm-additions.config.section.chat_links")
+		// Section 3: Maintenance
+		list.addRow(headerEntry(Component.translatable("gui.catrealm-additions.config.section.maintenance")
+				.withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD)));
+
+		this.syncNowBtn = Button.builder(
+						Component.translatable("gui.catrealm-additions.config.action.sync"),
+						btn -> handleSyncNow()
+				)
+				.width(HALF_WIDTH)
+				.tooltip(Tooltip.create(Component.translatable("gui.catrealm-additions.config.action.sync.tooltip")))
+				.build();
+
+		this.clearCacheBtn = Button.builder(
+						Component.translatable("gui.catrealm-additions.config.action.clear_cache"),
+						btn -> handleClearCache()
+				)
+				.width(HALF_WIDTH)
+				.tooltip(Tooltip.create(Component.translatable("gui.catrealm-additions.config.action.clear_cache.tooltip")))
+				.build();
+
+		list.addRow(new PairRow(this.syncNowBtn, this.clearCacheBtn));
+	}
+
+	private void populateChatTab(ConfigList list) {
+		list.addRow(headerEntry(Component.translatable("gui.catrealm-additions.config.section.chat_links")
 				.withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD)));
 
 		this.chatLinksEnabledBtn = toggle(
@@ -258,12 +362,13 @@ public final class CatRealmConfigScreen extends Screen {
 				val -> this.draft.chatLinks.whisperReply = val
 		);
 
-		this.list.addRow(new PairRow(this.chatLinksEnabledBtn, this.chatCommandLinksBtn));
-		this.list.addRow(new PairRow(this.chatPlayerLinksBtn, this.chatPlayerUuidBtn));
-		this.list.addRow(new PairRow(this.chatMailLinksBtn, this.chatWhisperReplyBtn));
+		list.addRow(new PairRow(this.chatLinksEnabledBtn, this.chatCommandLinksBtn));
+		list.addRow(new PairRow(this.chatPlayerLinksBtn, this.chatPlayerUuidBtn));
+		list.addRow(new PairRow(this.chatMailLinksBtn, this.chatWhisperReplyBtn));
+	}
 
-		// Section 4: Jade CatRealm Mob Display
-		this.list.addRow(headerEntry(Component.translatable("gui.catrealm-additions.config.section.mob_hud")
+	private void populateJadeTab(ConfigList list) {
+		list.addRow(headerEntry(Component.translatable("gui.catrealm-additions.config.section.mob_hud")
 				.withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD)));
 
 		this.mobHudEnabledBtn = toggle(
@@ -293,40 +398,15 @@ public final class CatRealmConfigScreen extends Screen {
 		this.mobHudRefreshSlider.setTooltip(Tooltip.create(
 				Component.translatable("gui.catrealm-additions.config.mob_hud.refresh_interval.tooltip")));
 
-		this.list.addRow(new PairRow(this.mobHudEnabledBtn, this.mobHudBlocksBtn));
-		this.list.addRow(new PairRow(this.mobHudRefreshSlider, null));
-
-		// Section 5: Maintenance
-		this.list.addRow(headerEntry(Component.translatable("gui.catrealm-additions.config.section.maintenance")
-				.withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD)));
-
-		this.syncNowBtn = Button.builder(
-						Component.translatable("gui.catrealm-additions.config.action.sync"),
-						btn -> handleSyncNow()
-				)
-				.width(HALF_WIDTH)
-				.tooltip(Tooltip.create(Component.translatable("gui.catrealm-additions.config.action.sync.tooltip")))
-				.build();
-
-		this.clearCacheBtn = Button.builder(
-						Component.translatable("gui.catrealm-additions.config.action.clear_cache"),
-						btn -> handleClearCache()
-				)
-				.width(HALF_WIDTH)
-				.tooltip(Tooltip.create(Component.translatable("gui.catrealm-additions.config.action.clear_cache.tooltip")))
-				.build();
-
-		this.list.addRow(new PairRow(this.syncNowBtn, this.clearCacheBtn));
-
-		this.actionFeedbackLabel = new StringWidget(ROW_WIDTH, 20, Component.empty(), this.font);
-		this.list.addRow(new FullWidthRow(this.actionFeedbackLabel));
+		list.addRow(new PairRow(this.mobHudEnabledBtn, this.mobHudBlocksBtn));
+		list.addRow(new PairRow(this.mobHudRefreshSlider, null));
 	}
 
 	private CycleButton<Boolean> toggle(
 			String labelKey,
 			String tooltipKey,
 			boolean initialValue,
-			java.util.function.Consumer<Boolean> onChange
+			Consumer<Boolean> onChange
 	) {
 		Tooltip tooltip = Tooltip.create(Component.translatable(tooltipKey));
 		return CycleButton.onOffBuilder(initialValue)
@@ -428,21 +508,56 @@ public final class CatRealmConfigScreen extends Screen {
 	}
 
 	private void setFeedback(Component message) {
+		this.feedbackMessage = message;
 		if (this.actionFeedbackLabel != null) {
 			this.actionFeedbackLabel.setMessage(message);
+			this.layout.arrangeElements();
 		}
 	}
 
 	private void resetToDefaults() {
 		this.draft = new CatRealmConfig();
+		this.feedbackMessage = Component.translatable("gui.catrealm-additions.config.feedback.reset")
+				.withStyle(ChatFormatting.YELLOW);
 		this.rebuildWidgets();
-		setFeedback(Component.translatable("gui.catrealm-additions.config.feedback.reset")
-				.withStyle(ChatFormatting.YELLOW));
 	}
 
 	private void saveAndClose() {
 		CatRealmConfig.applyAndSave(this.draft);
 		onClose();
+	}
+
+	private static final class ConfigListTab implements Tab {
+		private final ConfigList list;
+		private final FrameLayout layout = new FrameLayout();
+
+		ConfigListTab(ConfigList list) {
+			this.list = list;
+			this.layout.addChild(list);
+		}
+
+		ConfigList list() {
+			return this.list;
+		}
+
+		@Override
+		public void visitChildren(Consumer<AbstractWidget> consumer) {
+			consumer.accept(this.list);
+		}
+
+		@Override
+		public void doLayout(ScreenRectangle rectangle) {
+			this.list.updateSizeAndPosition(rectangle.width(), rectangle.height(), rectangle.top());
+			this.list.setX(rectangle.left());
+			this.layout.setPosition(rectangle.left(), rectangle.top());
+			this.layout.setMinDimensions(rectangle.width(), rectangle.height());
+			this.layout.arrangeElements();
+		}
+
+		@Override
+		public Layout getLayout() {
+			return this.layout;
+		}
 	}
 
 	private static final class ConfigList extends ContainerObjectSelectionList<ConfigRow> {
@@ -457,6 +572,22 @@ public final class CatRealmConfigScreen extends Screen {
 		@Override
 		public int getRowWidth() {
 			return ROW_WIDTH;
+		}
+
+		@Override
+		protected void extractListSeparators(GuiGraphicsExtractor guiGraphics) {
+			guiGraphics.blit(
+					GuiPipeline.TEXTURED,
+					Screen.FOOTER_SEPARATOR,
+					getX(),
+					getBottom(),
+					0.0F,
+					0.0F,
+					getWidth(),
+					2,
+					32,
+					2
+			);
 		}
 	}
 
