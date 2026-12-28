@@ -3,6 +3,7 @@ plugins {
 }
 
 repositories {
+	mavenCentral()
 	// Local flatDir repository for bundled CatrealmGateway mod JAR
 	flatDir {
 		dirs projectDir, 'libs'
@@ -43,6 +44,10 @@ dependencies {
 	// CatrealmGateway mod jar (bundled via Fabric Jar-in-Jar)
 	implementation "cat.realm:CatrealmGateway:${project.catrealm_gateway_version}"
 	include "cat.realm:CatrealmGateway:${project.catrealm_gateway_version}"
+
+	// Pure-Java H.264 Baseline MP4 decoder (bundled via Fabric Jar-in-Jar)
+	implementation "org.jcodec:jcodec:${project.jcodec_version}"
+	include "org.jcodec:jcodec:${project.jcodec_version}"
 
 	// Optional Mod Menu integration (compile-only soft dependency)
 	compileOnly "com.terraformersmc:modmenu:${project.modmenu_version}"

@@ -20,12 +20,15 @@ import java.util.Map;
 public final class WikiData {
 	public static final String DEFAULT_BASE_URL = "https://icebearowob.github.io/CatRealm-Wiki";
 	public static final String ALLOWED_HOST = "icebearowob.github.io";
-	public static final int MIN_SCHEMA_VERSION = 5;
+	public static final int MIN_SCHEMA_VERSION = 7;
 
 	private WikiData() {
 	}
 
 	public record ElementMeta(String key, String name, String enName, int colorRgb) {
+	}
+
+	public record PreviewMeta(int width, int height, double fps, int bytes) {
 	}
 
 	public record MagicSkill(
@@ -35,9 +38,13 @@ public final class WikiData {
 			Map<String, Integer> costs,
 			double cooldown,
 			String description,
-			@Nullable String previewGif,
-			@Nullable String previewMp4
+			@Nullable String previewMp4,
+			@Nullable String mp4Codec,
+			@Nullable PreviewMeta previewMeta
 	) {
+		public boolean hasBaselineMp4() {
+			return previewMp4 != null && "h264-baseline".equals(mp4Codec);
+		}
 	}
 
 	public record MagicWeapon(
@@ -118,7 +125,8 @@ public final class WikiData {
 			String normalized = rawKey.trim().toLowerCase(Locale.ROOT);
 			MagicWeapon weapon = magicWeapons.get(normalized);
 			if (weapon != null) {
-				return ResolvedEntry.forWeapon(weapon, baseUrl);
+				PageDoc page = pages.get(weapon.pagePath());
+				return ResolvedEntry.forWeapon(weapon, page, baseUrl);
 			}
 			ItemDoc item = items.get(normalized);
 			if (item != null) {
@@ -135,8 +143,8 @@ public final class WikiData {
 			@Nullable PageDoc page,
 			String baseUrl
 	) {
-		public static ResolvedEntry forWeapon(MagicWeapon weapon, String baseUrl) {
-			return new ResolvedEntry(weapon, null, null, baseUrl);
+		public static ResolvedEntry forWeapon(MagicWeapon weapon, @Nullable PageDoc page, String baseUrl) {
+			return new ResolvedEntry(weapon, null, page, baseUrl);
 		}
 
 		public static ResolvedEntry forItem(ItemDoc item, @Nullable PageDoc page, String baseUrl) {
@@ -234,6 +242,10 @@ public final class WikiData {
 
 		public boolean hasTables() {
 			return itemObtainTable() != null || itemUsageTable() != null;
+		}
+
+		public boolean hasItemOverview() {
+			return !itemWhat().isBlank() || !itemObtainLines().isEmpty() || !itemUsageLines().isEmpty();
 		}
 	}
 
@@ -364,8 +376,13 @@ public final class WikiData {
 			int stage = getInt(sk, "stage", 1);
 			double cooldown = getDouble(sk, "cooldown", 0.0);
 			String desc = getString(sk, "description", "");
-			String previewGif = getNullableString(sk, "previewGif");
 			String previewMp4 = getNullableString(sk, "previewMp4");
+			String mp4Codec = getNullableString(sk, "mp4Codec");
+			PreviewMeta previewMeta = parsePreviewMeta(
+					sk.has("previewMeta") && sk.get("previewMeta").isJsonObject()
+							? sk.getAsJsonObject("previewMeta")
+							: null
+			);
 
 			Map<String, Integer> costs = new LinkedHashMap<>();
 			JsonObject costsObj = sk.has("costs") && sk.get("costs").isJsonObject()
@@ -386,11 +403,29 @@ public final class WikiData {
 					Collections.unmodifiableMap(costs),
 					cooldown,
 					desc,
-					previewGif,
-					previewMp4
+					previewMp4,
+					mp4Codec,
+					previewMeta
 			));
 		}
 		return list;
+	}
+
+	private static @Nullable PreviewMeta parsePreviewMeta(@Nullable JsonObject obj) {
+		if (obj == null) {
+			return null;
+		}
+		int width = getInt(obj, "width", 0);
+		int height = getInt(obj, "height", 0);
+		if (width <= 0 || height <= 0) {
+			return null;
+		}
+		double fps = getDouble(obj, "fps", 24.0);
+		if (!Double.isFinite(fps) || fps <= 0.0) {
+			fps = 24.0;
+		}
+		int bytes = Math.max(0, getInt(obj, "bytes", 0));
+		return new PreviewMeta(width, height, fps, bytes);
 	}
 
 	private static Map<String, PageDoc> parsePages(@Nullable JsonObject obj) {

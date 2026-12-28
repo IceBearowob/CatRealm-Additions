@@ -8,6 +8,7 @@ import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.ConfirmLinkScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.KeyEvent;
+import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.FormattedCharSequence;
@@ -15,14 +16,16 @@ import net.minecraft.world.item.ItemStack;
 import org.jspecify.annotations.Nullable;
 
 import java.net.URI;
+import java.nio.file.Path;
 import java.text.DecimalFormat;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.function.ToIntFunction;
 
 /**
- * In-game CatRealm Wiki viewer for magic weapons (stats + animated GIF skill previews)
+ * In-game CatRealm Wiki viewer for magic weapons (stats + H.264 Baseline MP4 skill previews)
  * and CatRealm custom items, with a direct link to open the full Wiki page in the browser.
  */
 public final class CatRealmWikiScreen extends Screen {
@@ -40,11 +43,16 @@ public final class CatRealmWikiScreen extends Screen {
 
 	private static final int HEADER_HEIGHT = 38;
 	private static final int PADDING = 12;
+	static final long OPEN_ANIM_DURATION_MS = 220L;
 	private static final DecimalFormat CD_FORMAT = new DecimalFormat("0.##");
+
+	private static final int CONTROL_BTN_BG = 0xFF232A38;
+	private static final int SEEK_TRACK_COLOR = 0x44FFFFFF;
 
 	private final @Nullable Screen parent;
 	private final WikiData.ResolvedEntry entry;
 	private final ItemStack displayStack;
+	private final long openedAtMs = System.currentTimeMillis();
 
 	private int panelX;
 	private int panelY;
@@ -52,8 +60,36 @@ public final class CatRealmWikiScreen extends Screen {
 	private int panelH;
 
 	private int selectedSkillIndex;
-	private long skillSelectedAtMs = System.currentTimeMillis();
+	private boolean showWeaponOverview;
+	private @Nullable Button previewModeButton;
+	private @Nullable Button overviewModeButton;
 	private final List<Button> skillButtons = new ArrayList<>();
+
+	private @Nullable Mp4SkillPlayer mp4Player;
+	private boolean preservedSlowMotion;
+	private boolean mp4ControlsActive;
+	private boolean draggingSeekBar;
+	private boolean playingBeforeSeekDrag;
+	private int videoBoxX;
+	private int videoBoxY;
+	private int videoBoxW;
+	private int videoBoxH;
+	private int seekBarX;
+	private int seekBarY;
+	private int seekBarW;
+	private int seekBarH;
+	private int playBtnX;
+	private int playBtnY;
+	private int playBtnW;
+	private int playBtnH;
+	private int replayBtnX;
+	private int replayBtnY;
+	private int replayBtnW;
+	private int replayBtnH;
+	private int speedBtnX;
+	private int speedBtnY;
+	private int speedBtnW;
+	private int speedBtnH;
 
 	private int scrollOffset;
 	private int maxScroll;
@@ -105,9 +141,35 @@ public final class CatRealmWikiScreen extends Screen {
 		}
 
 		this.skillButtons.clear();
+		this.previewModeButton = null;
+		this.overviewModeButton = null;
 		if (entry.isMagicWeapon() && entry.weapon() != null) {
+			if (entry.hasItemOverview()) {
+				int modeW = 54;
+				int modeGap = 4;
+				int modeY = panelY + HEADER_HEIGHT + 5;
+				int overviewX = panelX + panelW - PADDING - modeW;
+				int previewX = overviewX - modeGap - modeW;
+				this.previewModeButton = Button.builder(
+								Component.translatable("gui.catrealm-additions.wiki.tab.skills"),
+								btn -> setWeaponOverview(false)
+						)
+						.bounds(previewX, modeY, modeW, 16)
+						.build();
+				this.overviewModeButton = Button.builder(
+								Component.translatable("gui.catrealm-additions.wiki.tab.overview"),
+								btn -> setWeaponOverview(true)
+						)
+						.bounds(overviewX, modeY, modeW, 16)
+						.build();
+				this.previewModeButton.active = showWeaponOverview;
+				this.overviewModeButton.active = !showWeaponOverview;
+				this.addRenderableWidget(this.previewModeButton);
+				this.addRenderableWidget(this.overviewModeButton);
+			}
+
 			List<WikiData.MagicSkill> skills = entry.weapon().skills();
-			if (!skills.isEmpty()) {
+			if (!showWeaponOverview && !skills.isEmpty()) {
 				selectedSkillIndex = Math.clamp(selectedSkillIndex, 0, skills.size() - 1);
 				int tabAreaW = panelW - PADDING * 2;
 				int gap = 6;
@@ -135,6 +197,19 @@ public final class CatRealmWikiScreen extends Screen {
 		}
 	}
 
+	private void setWeaponOverview(boolean overview) {
+		if (!entry.hasItemOverview() || this.showWeaponOverview == overview) {
+			return;
+		}
+		this.showWeaponOverview = overview;
+		this.scrollOffset = 0;
+		this.draggingSeekBar = false;
+		if (overview && this.mp4Player != null) {
+			this.mp4Player.setPlaying(false);
+		}
+		this.rebuildWidgets();
+	}
+
 	private void selectSkill(int index) {
 		if (entry.weapon() == null || entry.weapon().skills().isEmpty()) {
 			return;
@@ -144,33 +219,71 @@ public final class CatRealmWikiScreen extends Screen {
 			return;
 		}
 		selectedSkillIndex = clamped;
-		skillSelectedAtMs = System.currentTimeMillis();
+		draggingSeekBar = false;
 		for (int i = 0; i < skillButtons.size(); i++) {
 			skillButtons.get(i).active = (i != selectedSkillIndex);
 		}
 	}
 
+	private Mp4SkillPlayer getOrCreateMp4Player() {
+		if (this.mp4Player == null) {
+			Mp4SkillPlayer created = new Mp4SkillPlayer();
+			created.setSlowMotion(this.preservedSlowMotion);
+			this.mp4Player = created;
+		}
+		return this.mp4Player;
+	}
+
+	private void closeMp4Player() {
+		this.draggingSeekBar = false;
+		this.mp4ControlsActive = false;
+		if (this.mp4Player != null) {
+			this.preservedSlowMotion = this.mp4Player.isSlowMotion();
+			this.mp4Player.close();
+			this.mp4Player = null;
+		}
+	}
+
 	@Override
 	public void extractRenderState(GuiGraphicsExtractor guiGraphics) {
-		if (entry.isMagicWeapon()) {
-			WikiDataManager.get().processPendingUploads();
+		double openProgress = computeOpenAnimProgress(System.currentTimeMillis() - openedAtMs, OPEN_ANIM_DURATION_MS);
+		double eased = easeOutCubic(openProgress);
+		boolean animating = openProgress < 1.0;
+
+		guiGraphics.fill(0, 0, this.width, this.height, animating ? scaleAlpha(BACKDROP_COLOR, eased) : BACKDROP_COLOR);
+
+		if (animating) {
+			float scale = (float) (0.88 + 0.12 * eased);
+			float offsetY = (float) (12.0 * (1.0 - eased));
+			float cx = panelX + panelW * 0.5f;
+			float cy = panelY + panelH * 0.5f;
+			var pose = guiGraphics.pose();
+			pose.pushMatrix();
+			pose.translate(cx, cy + offsetY);
+			pose.scale(scale, scale);
+			pose.translate(-cx, -cy);
 		}
+		try {
+			int borderColor = animating ? lerpColor(ACCENT_GOLD, BORDER_COLOR, eased) : BORDER_COLOR;
+			guiGraphics.fill(panelX, panelY, panelX + panelW, panelY + panelH, PANEL_BG_COLOR);
+			guiGraphics.fill(panelX + 1, panelY + 1, panelX + panelW - 1, panelY + HEADER_HEIGHT, HEADER_BG_COLOR);
+			guiGraphics.fill(panelX + 1, panelY + HEADER_HEIGHT, panelX + panelW - 1, panelY + HEADER_HEIGHT + 1, BORDER_COLOR);
+			drawBorder(guiGraphics, panelX, panelY, panelW, panelH, borderColor);
 
-		guiGraphics.fill(0, 0, this.width, this.height, BACKDROP_COLOR);
-		guiGraphics.fill(panelX, panelY, panelX + panelW, panelY + panelH, PANEL_BG_COLOR);
-		guiGraphics.fill(panelX + 1, panelY + 1, panelX + panelW - 1, panelY + HEADER_HEIGHT, HEADER_BG_COLOR);
-		guiGraphics.fill(panelX + 1, panelY + HEADER_HEIGHT, panelX + panelW - 1, panelY + HEADER_HEIGHT + 1, BORDER_COLOR);
-		drawBorder(guiGraphics, panelX, panelY, panelW, panelH, BORDER_COLOR);
+			renderHeader(guiGraphics);
 
-		renderHeader(guiGraphics);
+			if (entry.isMagicWeapon() && entry.weapon() != null) {
+				renderMagicWeaponBody(guiGraphics, entry.weapon());
+			} else {
+				renderItemDocBody(guiGraphics);
+			}
 
-		if (entry.isMagicWeapon() && entry.weapon() != null) {
-			renderMagicWeaponBody(guiGraphics, entry.weapon());
-		} else {
-			renderItemDocBody(guiGraphics);
+			super.extractRenderState(guiGraphics);
+		} finally {
+			if (animating) {
+				guiGraphics.pose().popMatrix();
+			}
 		}
-
-		super.extractRenderState(guiGraphics);
 	}
 
 	private void renderHeader(GuiGraphicsExtractor guiGraphics) {
@@ -217,18 +330,27 @@ public final class CatRealmWikiScreen extends Screen {
 			curX += pillW + 5;
 		}
 
-		// Right-aligned skill count hint
-		Component countText = Component.translatable("gui.catrealm-additions.wiki.skill_count", weapon.skills().size());
-		guiGraphics.text(
-				this.font,
-				countText,
-				panelX + panelW - PADDING - this.font.width(countText),
-				metaY,
-				TEXT_MUTED
-		);
+		// Right-aligned skill count hint (only when mode switcher buttons are absent)
+		if (!entry.hasItemOverview()) {
+			Component countText = Component.translatable("gui.catrealm-additions.wiki.skill_count", weapon.skills().size());
+			guiGraphics.text(
+					this.font,
+					countText,
+					panelX + panelW - PADDING - this.font.width(countText),
+					metaY,
+					TEXT_MUTED
+			);
+		}
+
+		if (showWeaponOverview && entry.hasItemOverview()) {
+			mp4ControlsActive = false;
+			renderItemDocBody(guiGraphics, panelY + HEADER_HEIGHT + 26, panelH - HEADER_HEIGHT - 46);
+			return;
+		}
 
 		List<WikiData.MagicSkill> skills = weapon.skills();
 		if (skills.isEmpty()) {
+			mp4ControlsActive = false;
 			return;
 		}
 		WikiData.MagicSkill skill = skills.get(Math.clamp(selectedSkillIndex, 0, skills.size() - 1));
@@ -238,18 +360,27 @@ public final class CatRealmWikiScreen extends Screen {
 		int contentH = Math.max(80, contentBottom - contentTop);
 		int contentW = panelW - PADDING * 2;
 
-		// Split layout: left large 16:9 GIF preview, right skill details
-		int previewW = Math.min(284, Math.max(176, (int) (contentW * 0.58)));
-		int previewH = Math.min(contentH, Math.round(previewW * 9f / 16f));
-		previewW = Math.min(previewW, Math.round(previewH * 16f / 9f));
+		boolean hasMp4 = CatRealmConfig.get().wiki.playSkillPreview
+				&& skill.hasBaselineMp4()
+				&& !WikiDataManager.get().isSkillMp4Failed(skill.key())
+				&& (mp4Player == null || !mp4Player.isFailedFor(skill.key()));
+		boolean showDirectionHint = hasMp4 && contentH >= 145;
+		int reservedControlsH = hasMp4 ? (showDirectionHint ? 33 : 23) : 0;
+
+		// Split layout: left large 16:9 MP4 preview (+ controls), right skill details
+		int maxPreviewW = Math.min(284, Math.max(176, (int) (contentW * 0.58)));
+		int maxVideoH = Math.max(54, contentH - reservedControlsH);
+		int previewH = Math.min(maxVideoH, Math.round(maxPreviewW * 9f / 16f));
+		int previewW = Math.min(maxPreviewW, Math.round(previewH * 16f / 9f));
 		int previewX = panelX + PADDING;
 		int previewY = contentTop;
 
-		renderSkillPreviewBox(guiGraphics, skill, previewX, previewY, previewW, previewH);
+		renderSkillPreviewBox(guiGraphics, skill, previewX, previewY, previewW, previewH, showDirectionHint);
 
 		int infoX = previewX + previewW + 10;
 		int infoW = Math.max(96, panelX + panelW - PADDING - infoX);
-		renderSkillDetails(guiGraphics, skill, index, infoX, contentTop, infoW, previewH);
+		int infoH = Math.min(contentH, previewH + (mp4ControlsActive ? reservedControlsH : 0));
+		renderSkillDetails(guiGraphics, skill, index, infoX, contentTop, infoW, infoH);
 
 		// Bottom tip
 		Component tip = Component.translatable("gui.catrealm-additions.wiki.magic_footer_tip");
@@ -262,8 +393,15 @@ public final class CatRealmWikiScreen extends Screen {
 			int x,
 			int y,
 			int w,
-			int h
+			int h,
+			boolean showDirectionHint
 	) {
+		mp4ControlsActive = false;
+		videoBoxX = x;
+		videoBoxY = y;
+		videoBoxW = w;
+		videoBoxH = h;
+
 		guiGraphics.fill(x, y, x + w, y + h, SUBPANEL_BG_COLOR);
 		drawBorder(guiGraphics, x, y, w, h, BORDER_COLOR);
 
@@ -279,48 +417,190 @@ public final class CatRealmWikiScreen extends Screen {
 		}
 
 		WikiDataManager manager = WikiDataManager.get();
-		WikiDataManager.AnimatedPreview anim = manager.getOrRequestSkillPreview(skill, entry.baseUrl());
-		if (anim != null) {
-			long elapsed = System.currentTimeMillis() - skillSelectedAtMs;
-			int frameIdx = anim.frameIndexAt(elapsed);
-			int fCol = frameIdx % anim.cols();
-			int fRow = frameIdx / anim.cols();
-			float u0 = fCol / (float) anim.cols();
-			float u1 = (fCol + 1) / (float) anim.cols();
-			float v0 = fRow / (float) anim.rows();
-			float v1 = (fRow + 1) / (float) anim.rows();
-
-			int pad = 2;
-			int boxW = w - pad * 2;
-			int boxH = h - pad * 2;
-			double scale = Math.min((double) boxW / Math.max(1, anim.frameWidth()), (double) boxH / Math.max(1, anim.frameHeight()));
-			int drawW = Math.max(1, (int) Math.round(anim.frameWidth() * scale));
-			int drawH = Math.max(1, (int) Math.round(anim.frameHeight() * scale));
-			int drawX = x + (w - drawW) / 2;
-			int drawY = y + (h - drawH) / 2;
-			guiGraphics.blit(
-					anim.resources().textureView(),
-					anim.resources().sampler(),
-					drawX,
-					drawY,
-					drawX + drawW,
-					drawY + drawH,
-					u0,
-					u1,
-					v0,
-					v1
-			);
+		if (!skill.hasBaselineMp4() || manager.isSkillMp4Failed(skill.key())) {
+			renderCenteredPreviewStatus(guiGraphics, Component.translatable("gui.catrealm-additions.wiki.preview_unavailable"), x, y, w, h);
 			return;
 		}
 
-		Component status = (skill.previewGif() == null || manager.isSkillPreviewFailed(skill.key()))
-				? Component.translatable("gui.catrealm-additions.wiki.preview_unavailable")
-				: Component.translatable("gui.catrealm-additions.wiki.preview_loading");
+		Path cachedMp4 = manager.getOrRequestSkillMp4(skill, entry.baseUrl());
+		if (cachedMp4 == null) {
+			Component status = manager.isSkillMp4Failed(skill.key())
+					? Component.translatable("gui.catrealm-additions.wiki.preview_unavailable")
+					: loadingMessageForSkill(skill);
+			renderCenteredPreviewStatus(guiGraphics, status, x, y, w, h);
+			return;
+		}
+
+		Mp4SkillPlayer player = getOrCreateMp4Player();
+		player.bind(skill, cachedMp4);
+		player.renderUpdate();
+
+		if (player.isFailedFor(skill.key())) {
+			renderCenteredPreviewStatus(guiGraphics, Component.translatable("gui.catrealm-additions.wiki.preview_unavailable"), x, y, w, h);
+			return;
+		}
+
+		if (player.isReady() && player.textureResources() != null) {
+			blitFittedTexture(guiGraphics, player.textureResources(), player.videoWidth(), player.videoHeight(), x, y, w, h);
+			if (!player.isPlaying()) {
+				drawPausedBadge(guiGraphics, x, y, w, h);
+			}
+			renderMp4Controls(guiGraphics, player, x, y + h + 2, w, showDirectionHint);
+			return;
+		}
+		renderCenteredPreviewStatus(guiGraphics, loadingMessageForSkill(skill), x, y, w, h);
+	}
+
+	private void blitFittedTexture(
+			GuiGraphicsExtractor guiGraphics,
+			net.minecraft.client.renderer.texture.TextureResources resources,
+			int srcW,
+			int srcH,
+			int x,
+			int y,
+			int w,
+			int h
+	) {
+		int pad = 2;
+		int boxW = w - pad * 2;
+		int boxH = h - pad * 2;
+		double scale = Math.min((double) boxW / Math.max(1, srcW), (double) boxH / Math.max(1, srcH));
+		int drawW = Math.max(1, (int) Math.round(srcW * scale));
+		int drawH = Math.max(1, (int) Math.round(srcH * scale));
+		int drawX = x + (w - drawW) / 2;
+		int drawY = y + (h - drawH) / 2;
+		guiGraphics.blit(
+				resources.textureView(),
+				resources.sampler(),
+				drawX,
+				drawY,
+				drawX + drawW,
+				drawY + drawH,
+				0f,
+				1f,
+				0f,
+				1f
+		);
+	}
+
+	private void drawPausedBadge(GuiGraphicsExtractor guiGraphics, int x, int y, int w, int h) {
+		int badgeW = 24;
+		int badgeH = 18;
+		int bx = x + (w - badgeW) / 2;
+		int by = y + (h - badgeH) / 2;
+		guiGraphics.fill(bx, by, bx + badgeW, by + badgeH, 0xAA0D1016);
+		drawBorder(guiGraphics, bx, by, badgeW, badgeH, BORDER_COLOR);
+		guiGraphics.centeredText(this.font, "▶", bx + badgeW / 2 + 1, by + 5, TEXT_PRIMARY);
+	}
+
+	private void renderMp4Controls(
+			GuiGraphicsExtractor guiGraphics,
+			Mp4SkillPlayer player,
+			int x,
+			int topY,
+			int w,
+			boolean showDirectionHint
+	) {
+		mp4ControlsActive = true;
+
+		// Seek / progress bar (7px clickable hitbox, 3px visible track)
+		seekBarX = x;
+		seekBarY = topY;
+		seekBarW = w;
+		seekBarH = 7;
+
+		int trackY = topY + 2;
+		int trackH = 3;
+		guiGraphics.fill(seekBarX, trackY, seekBarX + seekBarW, trackY + trackH, SEEK_TRACK_COLOR);
+		int filledW = Math.clamp(Math.round(seekBarW * player.progress()), 0, seekBarW);
+		if (filledW > 0) {
+			guiGraphics.fill(seekBarX, trackY, seekBarX + filledW, trackY + trackH, ACCENT_GOLD);
+		}
+		int knobX = Math.clamp(seekBarX + filledW - 2, seekBarX, seekBarX + seekBarW - 4);
+		guiGraphics.fill(knobX, trackY - 1, knobX + 4, trackY + trackH + 1, draggingSeekBar ? 0xFFFFFFFF : TEXT_PRIMARY);
+
+		// Compact control row (13px tall)
+		int rowY = topY + 8;
+		int btnH = 13;
+		int curX = x;
+
+		playBtnX = curX;
+		playBtnY = rowY;
+		playBtnW = 16;
+		playBtnH = btnH;
+		drawCompactControlButton(guiGraphics, playBtnX, playBtnY, playBtnW, playBtnH, player.isPlaying() ? "⏸" : "▶", false);
+		curX += playBtnW + 3;
+
+		replayBtnX = curX;
+		replayBtnY = rowY;
+		replayBtnW = 16;
+		replayBtnH = btnH;
+		drawCompactControlButton(guiGraphics, replayBtnX, replayBtnY, replayBtnW, replayBtnH, "↺", false);
+		curX += replayBtnW + 3;
+
+		boolean slow = player.isSlowMotion();
+		String speedText = slow ? "0.35x" : "1.0x";
+		speedBtnX = curX;
+		speedBtnY = rowY;
+		speedBtnW = Math.max(30, this.font.width(speedText) + 8);
+		speedBtnH = btnH;
+		drawCompactControlButton(guiGraphics, speedBtnX, speedBtnY, speedBtnW, speedBtnH, speedText, slow);
+
+		// Right-aligned playback timer (e.g. 0.8s / 2.4s)
+		String timeLabel = formatPlaybackTime(player.currentTimeSec(), player.durationSec());
+		int timeW = this.font.width(timeLabel);
+		int timeX = x + w - timeW;
+		if (timeX > speedBtnX + speedBtnW + 4) {
+			guiGraphics.text(this.font, timeLabel, timeX, rowY + 3, TEXT_MUTED);
+		}
+
+		if (showDirectionHint) {
+			Component hint = Component.translatable("gui.catrealm-additions.wiki.preview_direction_hint");
+			guiGraphics.text(this.font, trimToWidth(hint.getString(), w), x, rowY + btnH + 2, TEXT_MUTED);
+		}
+	}
+
+	private void drawCompactControlButton(
+			GuiGraphicsExtractor guiGraphics,
+			int bx,
+			int by,
+			int bw,
+			int bh,
+			String label,
+			boolean highlighted
+	) {
+		guiGraphics.fill(bx, by, bx + bw, by + bh, highlighted ? 0x44F5B041 : CONTROL_BTN_BG);
+		drawBorder(guiGraphics, bx, by, bw, bh, highlighted ? ACCENT_GOLD : BORDER_COLOR);
+		guiGraphics.centeredText(this.font, label, bx + bw / 2, by + 2, highlighted ? ACCENT_GOLD : TEXT_PRIMARY);
+	}
+
+	private void renderCenteredPreviewStatus(
+			GuiGraphicsExtractor guiGraphics,
+			Component status,
+			int x,
+			int y,
+			int w,
+			int h
+	) {
 		List<FormattedCharSequence> wrapped = this.font.split(status, Math.max(60, w - 16));
 		int startY = y + Math.max(6, (h - wrapped.size() * 11) / 2);
 		for (int i = 0; i < wrapped.size(); i++) {
 			guiGraphics.centeredText(this.font, wrapped.get(i), x + w / 2, startY + i * 11, TEXT_MUTED);
 		}
+	}
+
+	private static Component loadingMessageForSkill(WikiData.MagicSkill skill) {
+		if (skill.previewMeta() != null && skill.previewMeta().bytes() > 0) {
+			int kb = Math.max(1, (int) Math.round(skill.previewMeta().bytes() / 1024.0));
+			return Component.translatable("gui.catrealm-additions.wiki.preview_loading_size", kb);
+		}
+		return Component.translatable("gui.catrealm-additions.wiki.preview_loading");
+	}
+
+	static String formatPlaybackTime(double currentSec, double durationSec) {
+		double clampedDur = Math.max(0.0, durationSec);
+		double clampedCur = Math.clamp(currentSec, 0.0, clampedDur);
+		return String.format(Locale.ROOT, "%.1fs / %.1fs", clampedCur, clampedDur);
 	}
 
 	private void renderSkillDetails(
@@ -390,10 +670,12 @@ public final class CatRealmWikiScreen extends Screen {
 	}
 
 	private void renderItemDocBody(GuiGraphicsExtractor guiGraphics) {
+		renderItemDocBody(guiGraphics, panelY + HEADER_HEIGHT + 8, panelH - HEADER_HEIGHT - 50);
+	}
+
+	private void renderItemDocBody(GuiGraphicsExtractor guiGraphics, int viewY, int viewH) {
 		int viewX = panelX + PADDING;
-		int viewY = panelY + HEADER_HEIGHT + 8;
 		int viewW = panelW - PADDING * 2;
-		int viewH = panelH - HEADER_HEIGHT - 50;
 		int innerW = viewW - 18;
 
 		guiGraphics.fill(viewX, viewY, viewX + viewW, viewY + viewH, SUBPANEL_BG_COLOR);
@@ -788,8 +1070,72 @@ public final class CatRealmWikiScreen extends Screen {
 	}
 
 	@Override
+	public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+		if (event.isLeftMouse() && mp4ControlsActive && mp4Player != null && !showWeaponOverview) {
+			double mx = event.x();
+			double my = event.y();
+
+			if (isInside(mx, my, seekBarX, seekBarY - 1, seekBarW, seekBarH + 2)) {
+				draggingSeekBar = true;
+				playingBeforeSeekDrag = mp4Player.isPlaying();
+				mp4Player.setPlaying(false);
+				seekMp4FromMouseX(mx);
+				return true;
+			}
+			if (isInside(mx, my, playBtnX, playBtnY, playBtnW, playBtnH)
+					|| isInside(mx, my, videoBoxX, videoBoxY, videoBoxW, videoBoxH)) {
+				mp4Player.togglePause();
+				return true;
+			}
+			if (isInside(mx, my, replayBtnX, replayBtnY, replayBtnW, replayBtnH)) {
+				mp4Player.restart();
+				return true;
+			}
+			if (isInside(mx, my, speedBtnX, speedBtnY, speedBtnW, speedBtnH)) {
+				mp4Player.toggleSlowMotion();
+				preservedSlowMotion = mp4Player.isSlowMotion();
+				return true;
+			}
+		}
+		return super.mouseClicked(event, doubleClick);
+	}
+
+	@Override
+	public boolean mouseDragged(MouseButtonEvent event, double dragX, double dragY) {
+		if (draggingSeekBar && mp4Player != null && seekBarW > 0) {
+			seekMp4FromMouseX(event.x());
+			return true;
+		}
+		return super.mouseDragged(event, dragX, dragY);
+	}
+
+	@Override
+	public boolean mouseReleased(MouseButtonEvent event) {
+		if (draggingSeekBar) {
+			draggingSeekBar = false;
+			if (mp4Player != null && playingBeforeSeekDrag) {
+				mp4Player.setPlaying(true);
+			}
+			return true;
+		}
+		return super.mouseReleased(event);
+	}
+
+	private void seekMp4FromMouseX(double mouseX) {
+		if (mp4Player == null || seekBarW <= 0) {
+			return;
+		}
+		double fraction = (mouseX - seekBarX) / (double) seekBarW;
+		mp4Player.seekNormalized(fraction);
+	}
+
+	private static boolean isInside(double mx, double my, int x, int y, int w, int h) {
+		return mx >= x && mx < x + w && my >= y && my < y + h;
+	}
+
+	@Override
 	public boolean mouseScrolled(double mouseX, double mouseY, double horizontalAmount, double verticalAmount) {
-		if (!entry.isMagicWeapon() && maxScroll > 0) {
+		if ((!entry.isMagicWeapon() || showWeaponOverview) && maxScroll > 0) {
 			this.scrollOffset = Math.clamp(this.scrollOffset - (int) Math.round(verticalAmount * 22), 0, maxScroll);
 			return true;
 		}
@@ -802,26 +1148,43 @@ public final class CatRealmWikiScreen extends Screen {
 			onClose();
 			return true;
 		}
-		if (entry.isMagicWeapon() && entry.weapon() != null && !entry.weapon().skills().isEmpty()) {
+		if (entry.isMagicWeapon() && entry.weapon() != null) {
 			int key = event.key();
-			if (key == InputConstants.KEY_LEFT) {
-				selectSkill(selectedSkillIndex - 1);
+			if (key == InputConstants.KEY_TAB && entry.hasItemOverview()) {
+				setWeaponOverview(!showWeaponOverview);
 				return true;
 			}
-			if (key == InputConstants.KEY_RIGHT) {
-				selectSkill(selectedSkillIndex + 1);
-				return true;
-			}
-			if (key >= InputConstants.KEY_1 && key <= InputConstants.KEY_3) {
-				selectSkill(key - InputConstants.KEY_1);
-				return true;
+			if (!showWeaponOverview && !entry.weapon().skills().isEmpty()) {
+				if (key == InputConstants.KEY_SPACE && mp4ControlsActive && mp4Player != null) {
+					mp4Player.togglePause();
+					return true;
+				}
+				if (key == InputConstants.KEY_LEFT) {
+					selectSkill(selectedSkillIndex - 1);
+					return true;
+				}
+				if (key == InputConstants.KEY_RIGHT) {
+					selectSkill(selectedSkillIndex + 1);
+					return true;
+				}
+				if (key >= InputConstants.KEY_1 && key <= InputConstants.KEY_3) {
+					selectSkill(key - InputConstants.KEY_1);
+					return true;
+				}
 			}
 		}
 		return super.keyPressed(event);
 	}
 
 	@Override
+	public void removed() {
+		closeMp4Player();
+		super.removed();
+	}
+
+	@Override
 	public void onClose() {
+		closeMp4Player();
 		WikiPonderController.notifyWikiScreenClosed();
 		this.minecraft.gui.setScreen(this.parent);
 	}
@@ -863,6 +1226,33 @@ public final class CatRealmWikiScreen extends Screen {
 			case "mythic" -> 0xFFC084FC;
 			default -> 0xFFB8C2D4;
 		};
+	}
+
+	static double computeOpenAnimProgress(long elapsedMs, long durationMs) {
+		if (durationMs <= 0L) {
+			return 1.0;
+		}
+		return Math.clamp(elapsedMs / (double) durationMs, 0.0, 1.0);
+	}
+
+	static double easeOutCubic(double t) {
+		double inv = 1.0 - Math.clamp(t, 0.0, 1.0);
+		return 1.0 - inv * inv * inv;
+	}
+
+	static int scaleAlpha(int argb, double factor) {
+		int alpha = (argb >>> 24) & 0xFF;
+		int scaled = Math.clamp((int) Math.round(alpha * Math.clamp(factor, 0.0, 1.0)), 0, 255);
+		return (scaled << 24) | (argb & 0x00FFFFFF);
+	}
+
+	static int lerpColor(int fromArgb, int toArgb, double t) {
+		double clamped = Math.clamp(t, 0.0, 1.0);
+		int a = (int) Math.round(((fromArgb >>> 24) & 0xFF) + (((toArgb >>> 24) & 0xFF) - ((fromArgb >>> 24) & 0xFF)) * clamped);
+		int r = (int) Math.round(((fromArgb >>> 16) & 0xFF) + (((toArgb >>> 16) & 0xFF) - ((fromArgb >>> 16) & 0xFF)) * clamped);
+		int g = (int) Math.round(((fromArgb >>> 8) & 0xFF) + (((toArgb >>> 8) & 0xFF) - ((fromArgb >>> 8) & 0xFF)) * clamped);
+		int b = (int) Math.round((fromArgb & 0xFF) + ((toArgb & 0xFF) - (fromArgb & 0xFF)) * clamped);
+		return (a << 24) | (r << 16) | (g << 8) | b;
 	}
 
 	private static void drawBorder(GuiGraphicsExtractor guiGraphics, int x, int y, int w, int h, int color) {

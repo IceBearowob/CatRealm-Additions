@@ -22,6 +22,18 @@ class WikiIntegrationTest {
 			assertFalse(index.isEmpty());
 			assertEquals(45, index.magicWeapons().size());
 			assertTrue(index.items().size() >= 800);
+			int baselineMp4Skills = 0;
+			for (WikiData.MagicWeapon w : index.magicWeapons().values()) {
+				for (WikiData.MagicSkill sk : w.skills()) {
+					assertTrue(sk.hasBaselineMp4(), "Bundled skill should advertise h264-baseline MP4: " + sk.key());
+					assertNotNull(sk.previewMeta(), "Bundled skill should have previewMeta: " + sk.key());
+					assertEquals(960, sk.previewMeta().width());
+					assertEquals(540, sk.previewMeta().height());
+					assertTrue(sk.previewMeta().bytes() > 0);
+					baselineMp4Skills++;
+				}
+			}
+			assertEquals(100, baselineMp4Skills);
 			// No mid-sentence ellipsis truncation in generated Wiki summaries
 			for (WikiData.PageDoc page : index.pages().values()) {
 				assertFalse(page.what().contains("…") || page.what().contains("..."), "Unexpected ellipsis in page what: " + page.title());
@@ -41,11 +53,19 @@ class WikiIntegrationTest {
 			assertNotNull(compass.weapon());
 			assertEquals(2, compass.weapon().skills().size());
 			assertEquals("星屑", compass.weapon().skills().get(0).name());
-			assertEquals("/media/magic/gif/stardust.gif", compass.weapon().skills().get(0).previewGif());
+			assertEquals("/media/magic/stardust.mp4", compass.weapon().skills().get(0).previewMp4());
+			assertTrue(compass.weapon().skills().get(0).hasBaselineMp4());
 			assertEquals(
 					URI.create("https://icebearowob.github.io/CatRealm-Wiki/items/magic-weapons.html"),
 					compass.buildPageUri()
 			);
+			assertTrue(compass.hasItemOverview());
+			assertFalse(compass.itemWhat().isBlank());
+			assertFalse(compass.itemInfobox().isEmpty());
+			assertTrue(compass.itemObtainLines().stream().anyMatch(l -> l.contains("0.5%")));
+			assertNotNull(compass.itemObtainTable());
+			assertFalse(compass.itemUsageLines().isEmpty());
+			assertNotNull(compass.itemUsageTable());
 
 			// CatRealm item check: Command Proxy (指令代理器)
 			WikiData.ResolvedEntry proxy = index.resolveByKey("command_proxy");
@@ -85,23 +105,64 @@ class WikiIntegrationTest {
 			assertEquals(1, powerAlarm.itemUsageTable().rows().size());
 			assertEquals("電源恢復警報器", powerAlarm.itemUsageTable().rows().getFirst().getFirst());
 
-			// Enchant Stone (超頻附魔石): per-enchant effect, infobox, and full details from special-enchants.md
+			// Enchant Stone (超頻附魔石 / 礦石熔煉附魔石): effect, infobox, full details, and drop odds
 			WikiData.ResolvedEntry overclockStone = index.resolveByKey("enchant_breakthrough.stone.overclocking");
 			assertNotNull(overclockStone);
 			assertTrue(overclockStone.itemWhat().contains("超頻"));
 			assertTrue(overclockStone.itemInfobox().stream().anyMatch(kv -> kv.key().equals("可突破物品")));
+			assertTrue(overclockStone.itemObtainLines().getFirst().contains("0.20%"));
 			assertTrue(overclockStone.itemUsageLines().stream().anyMatch(l -> l.contains("20%／40%")));
 
-			// Refining Plate (道具精煉板): usage explicitly lists target tools
+			WikiData.ResolvedEntry oreRefiningStone = index.resolveByKey("enchant_breakthrough.stone.ore_refining");
+			assertNotNull(oreRefiningStone);
+			assertTrue(oreRefiningStone.itemObtainLines().getFirst().contains("1.36%"));
+
+			// Refining Plates (道具精煉板 / 劍精煉板): drop odds + target tools
 			WikiData.ResolvedEntry toolPlate = index.resolveByKey("enchant_breakthrough.plate.tool");
 			assertNotNull(toolPlate);
+			assertTrue(toolPlate.itemObtainLines().getFirst().contains("13.60%"));
 			assertTrue(toolPlate.itemUsageLines().getFirst().contains("魔法武器"));
 
-			// Mimicry Card (烈焰使者能力卡): obtain vs usage not swapped
+			WikiData.ResolvedEntry swordPlate = index.resolveByKey("enchant_breakthrough.plate.sword");
+			assertNotNull(swordPlate);
+			assertTrue(swordPlate.itemObtainLines().getFirst().contains("3.40%"));
+
+			// Mimicry Cards (凋零怪能力卡 / 烈焰使者能力卡 / 能力卡包): drop % included and obtain vs usage not swapped
+			WikiData.ResolvedEntry witherCard = index.resolveByKey("mimicry_card.wither");
+			assertNotNull(witherCard);
+			assertTrue(witherCard.itemObtainLines().getFirst().contains("1%"));
+			assertTrue(witherCard.itemObtainLines().getFirst().contains("0.33%"));
+
 			WikiData.ResolvedEntry blazeCard = index.resolveByKey("mimicry_card.blaze");
 			assertNotNull(blazeCard);
 			assertTrue(blazeCard.itemObtainLines().getFirst().contains("能力卡包"));
+			assertTrue(blazeCard.itemObtainLines().getFirst().contains("10.6%"));
 			assertTrue(blazeCard.itemUsageLines().getFirst().contains("火球"));
+
+			WikiData.ResolvedEntry cardPack = index.resolveByKey("mimicry_card_draw");
+			assertNotNull(cardPack);
+			assertTrue(cardPack.itemUsageLines().stream().anyMatch(l -> l.contains("95%") && l.contains("0.33%")));
+
+			// Labyrinth Relics / Mana Orbs / Incubator / Boss Trial Chest / Surprise Box: preserve % odds
+			WikiData.ResolvedEntry relic = index.resolveByKey("infinite_labyrinth.relic.library.inkwell");
+			assertNotNull(relic);
+			assertTrue(relic.itemObtainLines().getFirst().contains("15%") && relic.itemObtainLines().getFirst().contains("100%"));
+
+			WikiData.ResolvedEntry earthOrb = index.resolveByKey("magic_system.orb.earth");
+			assertNotNull(earthOrb);
+			assertTrue(earthOrb.itemObtainLines().stream().anyMatch(l -> l.contains("0.5%") && l.contains("2%")));
+
+			WikiData.ResolvedEntry incubator = index.resolveByKey("nekodragon_incubator");
+			assertNotNull(incubator);
+			assertTrue(incubator.itemUsageLines().stream().anyMatch(l -> l.contains("95%") && l.contains("5%")));
+
+			WikiData.ResolvedEntry bossChest = index.resolveByKey("boss_trial.chest");
+			assertNotNull(bossChest);
+			assertNotNull(bossChest.itemUsageTable());
+
+			WikiData.ResolvedEntry surpriseBox = index.resolveByKey("surprise_box");
+			assertNotNull(surpriseBox);
+			assertNotNull(surpriseBox.itemUsageTable());
 
 			// Nekodragon Feed (貓龍成長餐): obtain preserved even when page mentions simulator
 			WikiData.ResolvedEntry feed = index.resolveByKey("nekodragon_feed");
@@ -192,5 +253,84 @@ class WikiIntegrationTest {
 		for (String line : skillLines) {
 			assertFalse(line.startsWith("，") || line.startsWith("。"), "Line must not start with closing punctuation: " + line);
 		}
+	}
+
+	@Test
+	void wikiOpenAnimationMathClampsAndEasesSmoothly() {
+		assertEquals(0.0, CatRealmWikiScreen.computeOpenAnimProgress(-10, 220), 1e-6);
+		assertEquals(0.5, CatRealmWikiScreen.computeOpenAnimProgress(110, 220), 1e-6);
+		assertEquals(1.0, CatRealmWikiScreen.computeOpenAnimProgress(400, 220), 1e-6);
+		assertEquals(1.0, CatRealmWikiScreen.computeOpenAnimProgress(0, 0), 1e-6);
+
+		assertEquals(0.0, CatRealmWikiScreen.easeOutCubic(0.0), 1e-6);
+		assertEquals(0.875, CatRealmWikiScreen.easeOutCubic(0.5), 1e-6);
+		assertEquals(1.0, CatRealmWikiScreen.easeOutCubic(1.0), 1e-6);
+
+		assertEquals(0x000A0C10, CatRealmWikiScreen.scaleAlpha(0xA80A0C10, 0.0));
+		assertEquals(0xA80A0C10, CatRealmWikiScreen.scaleAlpha(0xA80A0C10, 1.0));
+		assertEquals(0xFFF5B041, CatRealmWikiScreen.lerpColor(0xFFF5B041, 0xFF3A4354, 0.0));
+		assertEquals(0xFF3A4354, CatRealmWikiScreen.lerpColor(0xFFF5B041, 0xFF3A4354, 1.0));
+		assertEquals("0.8s / 2.4s", CatRealmWikiScreen.formatPlaybackTime(0.8, 2.4));
+		assertEquals("2.4s / 2.4s", CatRealmWikiScreen.formatPlaybackTime(5.0, 2.4));
+	}
+
+	@Test
+	void parsesBaselineMp4MetadataAndToleratesLegacySchema() {
+		String json = """
+				{
+				  "schemaVersion": 7,
+				  "dataVersion": "26.12.61",
+				  "baseUrl": "https://icebearowob.github.io/CatRealm-Wiki",
+				  "magicWeapons": {
+				    "magic_system.weapon.ember_wand": {
+				      "key": "ember_wand",
+				      "itemKey": "magic_system.weapon.ember_wand",
+				      "name": "餘燼短杖",
+				      "skills": [
+				        {
+				          "key": "ember_bolt",
+				          "name": "餘燼彈",
+				          "stage": 1,
+				          "cooldown": 0.8,
+				          "description": "火球",
+				          "previewGif": "/media/magic/gif/ember_bolt.gif",
+				          "previewMp4": "/media/magic/ember_bolt.mp4",
+				          "mp4Codec": "h264-baseline",
+				          "previewMeta": { "width": 960, "height": 540, "fps": 24, "bytes": 257297 }
+				        },
+				        {
+				          "key": "legacy_skill",
+				          "name": "舊版招式",
+				          "stage": 2,
+				          "cooldown": 2.0,
+				          "description": "無 mp4Codec 欄位",
+				          "previewGif": "/media/magic/gif/legacy.gif",
+				          "previewMp4": "/media/magic/legacy.mp4"
+				        }
+				      ]
+				    }
+				  }
+				}
+				""";
+
+		WikiData.WikiIndex index = WikiData.parse(json);
+		WikiData.ResolvedEntry entry = index.resolveByKey("magic_system.weapon.ember_wand");
+		assertNotNull(entry);
+		assertNotNull(entry.weapon());
+		assertEquals(2, entry.weapon().skills().size());
+
+		WikiData.MagicSkill modern = entry.weapon().skills().get(0);
+		assertTrue(modern.hasBaselineMp4());
+		assertEquals("h264-baseline", modern.mp4Codec());
+		assertNotNull(modern.previewMeta());
+		assertEquals(960, modern.previewMeta().width());
+		assertEquals(540, modern.previewMeta().height());
+		assertEquals(24.0, modern.previewMeta().fps(), 1e-6);
+		assertEquals(257297, modern.previewMeta().bytes());
+
+		WikiData.MagicSkill legacy = entry.weapon().skills().get(1);
+		assertFalse(legacy.hasBaselineMp4());
+		assertNull(legacy.mp4Codec());
+		assertNull(legacy.previewMeta());
 	}
 }

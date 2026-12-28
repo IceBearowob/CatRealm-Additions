@@ -1,17 +1,9 @@
 package ice.catrealmadditions.wiki;
 
-import com.mojang.blaze3d.platform.NativeImage;
-import com.mojang.blaze3d.systems.RenderSystem;
-import com.mojang.renderpearl.api.textures.AddressMode;
-import com.mojang.renderpearl.api.textures.FilterMode;
-import com.mojang.renderpearl.api.textures.GpuSampler;
 import ice.catrealmadditions.CatRealmAdditionsClient;
 import ice.catrealmadditions.config.CatRealmConfig;
-import ice.catrealmadditions.emoji.GifDecoder;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.loader.api.FabricLoader;
-import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.texture.TextureResources;
 import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
@@ -24,14 +16,15 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.FileTime;
 import java.time.Duration;
-import java.util.Iterator;
-import java.util.LinkedHashMap;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -39,50 +32,33 @@ import java.util.stream.Stream;
 
 /**
  * Manages CatRealm Wiki index syncing (remote JSON + disk cache + bundled fallback)
- * and lazy-loaded animated GIF skill previews backed by {@link GifDecoder}.
+ * and disk-cached H.264 Baseline MP4 skill preview downloads.
  */
 public final class WikiDataManager {
 	private static final String BUNDLED_INDEX_RESOURCE = "/assets/catrealm-additions/wiki-items.json";
 	private static final URI REMOTE_INDEX_URI = URI.create(WikiData.DEFAULT_BASE_URL + "/api/wiki-items.json");
-	private static final int MAX_PREVIEW_DIM_PX = 640;
-	private static final int MAX_PREVIEW_GPU_ENTRIES = 8;
 	private static final int MAX_INDEX_BYTES = 2 * 1024 * 1024;
-	private static final int MAX_GIF_BYTES = 4 * 1024 * 1024;
+	static final int MAX_MP4_BYTES = 4 * 1024 * 1024;
+	static final long MAX_MP4_CACHE_TOTAL_BYTES = 64L * 1024 * 1024;
+	private static final Duration INDEX_HTTP_TIMEOUT = Duration.ofSeconds(10);
+	private static final Duration MP4_HTTP_TIMEOUT = Duration.ofSeconds(15);
 	private static final long FAILURE_RETRY_COOLDOWN_MS = 60_000L;
 	private static final long MIN_REMOTE_REFRESH_INTERVAL_MS = 60_000L;
 
-	private static final String USER_AGENT = "CatRealmAdditions/" + FabricLoader.getInstance()
-			.getModContainer(CatRealmAdditionsClient.MOD_ID)
-			.map(container -> container.getMetadata().getVersion().getFriendlyString())
-			.orElse("unknown");
-
-	private static final WikiDataManager INSTANCE = new WikiDataManager();
-
-	public record AnimatedPreview(
-			TextureResources resources,
-			int frameWidth,
-			int frameHeight,
-			int cols,
-			int rows,
-			int frameCount,
-			int[] frameDelaysMs,
-			int totalDurationMs
-	) {
-		public int frameIndexAt(long elapsedMs) {
-			return GifDecoder.frameIndexAt(frameCount, frameDelaysMs, totalDurationMs, elapsedMs);
-		}
-
-		void close() {
-			resources.close();
-		}
+	private static final class Holder {
+		private static final String USER_AGENT = "CatRealmAdditions/" + FabricLoader.getInstance()
+				.getModContainer(CatRealmAdditionsClient.MOD_ID)
+				.map(container -> container.getMetadata().getVersion().getFriendlyString())
+				.orElse("unknown");
+		private static final WikiDataManager INSTANCE = new WikiDataManager();
 	}
 
-	private record PendingPreviewUpload(String skillKey, GifDecoder.DecodedSpriteSheet decoded) {
+	private record ReadyMp4(Path path, int acceptedExpectedBytes) {
 	}
 
 	private final Path cacheDir;
 	private final Path indexCacheFile;
-	private final Path gifCacheDir;
+	private final Path mp4CacheDir;
 	private final HttpClient httpClient;
 	private final ExecutorService workerPool;
 
@@ -92,10 +68,9 @@ public final class WikiDataManager {
 	private final AtomicBoolean refreshInFlight = new AtomicBoolean(false);
 	private volatile boolean initialized;
 
-	private final LinkedHashMap<String, AnimatedPreview> previewGpuCache = new LinkedHashMap<>(12, 0.75f, true);
-	private final Set<String> inFlightPreviews = ConcurrentHashMap.newKeySet();
-	private final Map<String, Long> failedPreviewUntil = new ConcurrentHashMap<>();
-	private final ConcurrentLinkedQueue<PendingPreviewUpload> pendingUploads = new ConcurrentLinkedQueue<>();
+	private final Map<String, ReadyMp4> readyMp4Paths = new ConcurrentHashMap<>();
+	private final Set<String> inFlightMp4s = ConcurrentHashMap.newKeySet();
+	private final Map<String, Long> failedMp4Until = new ConcurrentHashMap<>();
 
 	private WikiDataManager() {
 		this.cacheDir = FabricLoader.getInstance()
@@ -104,7 +79,7 @@ public final class WikiDataManager {
 				.resolve("catrealm-additions")
 				.resolve("wiki");
 		this.indexCacheFile = cacheDir.resolve("wiki-items.json");
-		this.gifCacheDir = cacheDir.resolve("gif_v2");
+		this.mp4CacheDir = cacheDir.resolve("magic_mp4");
 		this.workerPool = Executors.newFixedThreadPool(2, runnable -> {
 			Thread t = new Thread(runnable, "catrealm-wiki-loader");
 			t.setDaemon(true);
@@ -117,7 +92,7 @@ public final class WikiDataManager {
 	}
 
 	public static WikiDataManager get() {
-		return INSTANCE;
+		return Holder.INSTANCE;
 	}
 
 	public void init() {
@@ -125,7 +100,7 @@ public final class WikiDataManager {
 			return;
 		}
 		initialized = true;
-		ClientLifecycleEvents.CLIENT_STOPPING.register(client -> shutdown());
+		ClientLifecycleEvents.CLIENT_STOPPING.register(client -> workerPool.shutdownNow());
 		loadLocalIndex();
 		if (CatRealmConfig.get().wiki.enabled) {
 			refreshIndexAsync(false);
@@ -151,7 +126,7 @@ public final class WikiDataManager {
 		lastRefreshAttemptMs = now;
 		workerPool.submit(() -> {
 			try {
-				byte[] bytes = downloadBytes(REMOTE_INDEX_URI, MAX_INDEX_BYTES);
+				byte[] bytes = downloadBytes(REMOTE_INDEX_URI, MAX_INDEX_BYTES, INDEX_HTTP_TIMEOUT);
 				if (bytes == null) {
 					return;
 				}
@@ -177,70 +152,67 @@ public final class WikiDataManager {
 		});
 	}
 
-	/**
-	 * Must be called on the render thread once per frame while the Wiki screen is open.
-	 */
-	public void processPendingUploads() {
-		PendingPreviewUpload pending = pendingUploads.poll();
-		if (pending == null) {
-			return;
-		}
-		if (previewGpuCache.containsKey(pending.skillKey())) {
-			return;
-		}
-		GifDecoder.DecodedSpriteSheet sheet = pending.decoded();
-		TextureResources resources = uploadArgbToGpu(
-				"catrealm_wiki_skill_" + pending.skillKey(),
-				sheet.sheetWidth(),
-				sheet.sheetHeight(),
-				sheet.argbPixels()
-		);
-		previewGpuCache.put(pending.skillKey(), new AnimatedPreview(
-				resources,
-				sheet.frameWidth(),
-				sheet.frameHeight(),
-				sheet.cols(),
-				sheet.rows(),
-				sheet.frameCount(),
-				sheet.frameDelaysMs(),
-				sheet.totalDurationMs()
-		));
-		trimPreviewGpuCache();
-	}
-
-	public @Nullable AnimatedPreview getOrRequestSkillPreview(WikiData.MagicSkill skill, String baseUrl) {
+	public @Nullable Path getOrRequestSkillMp4(WikiData.MagicSkill skill, String baseUrl) {
 		String key = skill.key();
-		if (key.isBlank() || skill.previewGif() == null) {
+		if (key.isBlank() || !skill.hasBaselineMp4()) {
 			return null;
 		}
-		AnimatedPreview cached = previewGpuCache.get(key);
+		int expectedBytes = skill.previewMeta() != null ? skill.previewMeta().bytes() : 0;
+		ReadyMp4 cached = readyMp4Paths.get(key);
 		if (cached != null) {
-			return cached;
+			if (cached.acceptedExpectedBytes() == expectedBytes && Files.isRegularFile(cached.path())) {
+				return cached.path();
+			}
+			readyMp4Paths.remove(key, cached);
 		}
-		Long retryAt = failedPreviewUntil.get(key);
-		if (retryAt != null && System.currentTimeMillis() < retryAt) {
+
+		Path diskFile = mp4CacheDir.resolve(sanitizeFileKey(key) + ".mp4");
+		if (isValidCachedMp4(diskFile, expectedBytes)) {
+			touchQuietly(diskFile);
+			readyMp4Paths.put(key, new ReadyMp4(diskFile, expectedBytes));
+			failedMp4Until.remove(key);
+			return diskFile;
+		}
+
+		if (isSkillMp4Failed(key)) {
 			return null;
 		}
-		URI uri = WikiData.resolveWikiUri(baseUrl, skill.previewGif());
+
+		URI uri = WikiData.resolveWikiUri(baseUrl, skill.previewMp4());
 		if (uri == null) {
 			return null;
 		}
-		if (inFlightPreviews.add(key)) {
-			workerPool.submit(() -> loadSkillPreviewAsync(key, uri));
+
+		if (inFlightMp4s.add(key)) {
+			workerPool.submit(() -> downloadSkillMp4Sync(key, uri, diskFile, expectedBytes));
 		}
 		return null;
 	}
 
-	public boolean isSkillPreviewFailed(String skillKey) {
-		Long retryAt = failedPreviewUntil.get(skillKey);
+	public boolean isSkillMp4Failed(String skillKey) {
+		Long retryAt = failedMp4Until.get(skillKey);
 		return retryAt != null && System.currentTimeMillis() < retryAt;
 	}
 
+	public void markSkillMp4Failed(String skillKey, boolean deleteCachedFile) {
+		if (skillKey == null || skillKey.isBlank()) {
+			return;
+		}
+		failedMp4Until.put(skillKey, System.currentTimeMillis() + FAILURE_RETRY_COOLDOWN_MS);
+		readyMp4Paths.remove(skillKey);
+		if (deleteCachedFile) {
+			try {
+				Files.deleteIfExists(mp4CacheDir.resolve(sanitizeFileKey(skillKey) + ".mp4"));
+			} catch (IOException ignored) {
+			}
+		}
+	}
+
 	public int clearCaches() {
-		Minecraft.getInstance().execute(this::clearGpuCacheOnRenderThread);
-		failedPreviewUntil.clear();
-		int deleted = 0;
-		deleted += deleteFilesInDir(gifCacheDir);
+		failedMp4Until.clear();
+		readyMp4Paths.clear();
+		inFlightMp4s.clear();
+		int deleted = deleteFilesInDir(mp4CacheDir);
 		try {
 			if (Files.deleteIfExists(indexCacheFile)) {
 				deleted++;
@@ -287,45 +259,42 @@ public final class WikiDataManager {
 		}
 	}
 
-	private void loadSkillPreviewAsync(String skillKey, URI uri) {
+	private void downloadSkillMp4Sync(String skillKey, URI uri, Path diskFile, int expectedBytes) {
 		try {
-			Path diskFile = gifCacheDir.resolve(sanitizeFileKey(skillKey) + ".gif");
-			byte[] bytes = readDiskCache(diskFile, MAX_GIF_BYTES);
+			byte[] bytes = downloadBytes(uri, MAX_MP4_BYTES, MP4_HTTP_TIMEOUT);
 			if (bytes == null) {
-				bytes = downloadBytes(uri, MAX_GIF_BYTES);
-				if (bytes != null) {
-					writeDiskAtomic(diskFile, bytes);
-				}
-			}
-			if (bytes == null) {
-				failedPreviewUntil.put(skillKey, System.currentTimeMillis() + FAILURE_RETRY_COOLDOWN_MS);
+				failedMp4Until.put(skillKey, System.currentTimeMillis() + FAILURE_RETRY_COOLDOWN_MS);
 				return;
 			}
-			GifDecoder.DecodedSpriteSheet decoded = GifDecoder.decodeAnimatedGif(bytes, MAX_PREVIEW_DIM_PX);
-			if (decoded == null) {
-				Files.deleteIfExists(diskFile);
-				failedPreviewUntil.put(skillKey, System.currentTimeMillis() + FAILURE_RETRY_COOLDOWN_MS);
-				return;
+			if (expectedBytes > 0 && bytes.length != expectedBytes) {
+				CatRealmAdditionsClient.LOGGER.debug(
+						"[CRAdd] MP4 size mismatch for {} (expected {}, got {}), keeping downloaded payload.",
+						skillKey,
+						expectedBytes,
+						bytes.length
+				);
 			}
-			failedPreviewUntil.remove(skillKey);
-			pendingUploads.offer(new PendingPreviewUpload(skillKey, decoded));
+			writeDiskAtomic(diskFile, bytes);
+			trimMp4DiskCache(mp4CacheDir, MAX_MP4_CACHE_TOTAL_BYTES, diskFile);
+			readyMp4Paths.put(skillKey, new ReadyMp4(diskFile, expectedBytes));
+			failedMp4Until.remove(skillKey);
 		} catch (Exception e) {
-			failedPreviewUntil.put(skillKey, System.currentTimeMillis() + FAILURE_RETRY_COOLDOWN_MS);
-			CatRealmAdditionsClient.LOGGER.debug("[CRAdd] Failed to load wiki skill preview {}: {}", skillKey, e.getMessage());
+			failedMp4Until.put(skillKey, System.currentTimeMillis() + FAILURE_RETRY_COOLDOWN_MS);
+			CatRealmAdditionsClient.LOGGER.debug("[CRAdd] Failed to download wiki MP4 {}: {}", skillKey, e.getMessage());
 		} finally {
-			inFlightPreviews.remove(skillKey);
+			inFlightMp4s.remove(skillKey);
 		}
 	}
 
-	private byte @Nullable [] downloadBytes(URI uri, int maxBytes) {
+	private byte @Nullable [] downloadBytes(URI uri, int maxBytes, Duration timeout) {
 		if (!WikiData.isAllowedWikiUri(uri)) {
 			return null;
 		}
 		try {
 			HttpRequest request = HttpRequest.newBuilder(uri)
 					.GET()
-					.timeout(Duration.ofSeconds(10))
-					.header("User-Agent", USER_AGENT)
+					.timeout(timeout)
+					.header("User-Agent", Holder.USER_AGENT)
 					.build();
 			HttpResponse<byte[]> response = httpClient.send(request, HttpResponse.BodyHandlers.ofByteArray());
 			if (!WikiData.isAllowedWikiUri(response.uri())) {
@@ -343,63 +312,6 @@ public final class WikiDataManager {
 			Thread.currentThread().interrupt();
 			return null;
 		} catch (Exception e) {
-			return null;
-		}
-	}
-
-	private void shutdown() {
-		clearGpuCacheOnRenderThread();
-		workerPool.shutdownNow();
-	}
-
-	private void clearGpuCacheOnRenderThread() {
-		pendingUploads.clear();
-		for (AnimatedPreview preview : previewGpuCache.values()) {
-			preview.close();
-		}
-		previewGpuCache.clear();
-	}
-
-	private void trimPreviewGpuCache() {
-		Iterator<Map.Entry<String, AnimatedPreview>> it = previewGpuCache.entrySet().iterator();
-		while (previewGpuCache.size() > MAX_PREVIEW_GPU_ENTRIES && it.hasNext()) {
-			Map.Entry<String, AnimatedPreview> eldest = it.next();
-			eldest.getValue().close();
-			it.remove();
-		}
-	}
-
-	private static TextureResources uploadArgbToGpu(String label, int width, int height, int[] argbPixels) {
-		GpuSampler sampler = RenderSystem.getSamplerCache().getSampler(
-				AddressMode.CLAMP_TO_EDGE,
-				AddressMode.CLAMP_TO_EDGE,
-				FilterMode.LINEAR,
-				FilterMode.LINEAR,
-				false
-		);
-		try (NativeImage nativeImage = new NativeImage(width, height, false)) {
-			for (int y = 0; y < height; y++) {
-				int rowOffset = y * width;
-				for (int x = 0; x < width; x++) {
-					nativeImage.setPixel(x, y, argbPixels[rowOffset + x]);
-				}
-			}
-			return TextureResources.from2dImage(() -> label, nativeImage, sampler);
-		}
-	}
-
-	private static byte @Nullable [] readDiskCache(Path file, int maxBytes) {
-		if (!Files.isRegularFile(file)) {
-			return null;
-		}
-		try {
-			long size = Files.size(file);
-			if (size <= 0 || size > maxBytes) {
-				Files.deleteIfExists(file);
-				return null;
-			}
-			return Files.readAllBytes(file);
-		} catch (IOException e) {
 			return null;
 		}
 	}
@@ -429,6 +341,75 @@ public final class WikiDataManager {
 		} catch (IOException ignored) {
 		}
 		return deleted;
+	}
+
+	static boolean isValidCachedMp4(Path file, int expectedBytes) {
+		if (!Files.isRegularFile(file)) {
+			return false;
+		}
+		try {
+			long size = Files.size(file);
+			if (size <= 0 || size > MAX_MP4_BYTES) {
+				return false;
+			}
+			return expectedBytes <= 0 || size == expectedBytes;
+		} catch (IOException e) {
+			return false;
+		}
+	}
+
+	static int trimMp4DiskCache(Path dir, long maxTotalBytes, @Nullable Path keepFile) {
+		if (!Files.isDirectory(dir) || maxTotalBytes <= 0) {
+			return 0;
+		}
+		record CachedFile(Path path, long size, long lastModifiedMs) {
+		}
+		List<CachedFile> files = new ArrayList<>();
+		long total = 0L;
+		try (Stream<Path> stream = Files.list(dir)) {
+			for (Path path : stream.filter(Files::isRegularFile).toList()) {
+				if (!path.getFileName().toString().endsWith(".mp4")) {
+					continue;
+				}
+				try {
+					long size = Files.size(path);
+					long mtime = Files.getLastModifiedTime(path).toMillis();
+					files.add(new CachedFile(path, size, mtime));
+					total += size;
+				} catch (IOException ignored) {
+				}
+			}
+		} catch (IOException ignored) {
+			return 0;
+		}
+		if (total <= maxTotalBytes) {
+			return 0;
+		}
+		files.sort(Comparator.comparingLong(CachedFile::lastModifiedMs));
+		int removed = 0;
+		for (CachedFile file : files) {
+			if (total <= maxTotalBytes) {
+				break;
+			}
+			if (keepFile != null && file.path().equals(keepFile)) {
+				continue;
+			}
+			try {
+				if (Files.deleteIfExists(file.path())) {
+					total -= file.size();
+					removed++;
+				}
+			} catch (IOException ignored) {
+			}
+		}
+		return removed;
+	}
+
+	private static void touchQuietly(Path file) {
+		try {
+			Files.setLastModifiedTime(file, FileTime.from(Instant.now()));
+		} catch (IOException ignored) {
+		}
 	}
 
 	private static String sanitizeFileKey(String key) {

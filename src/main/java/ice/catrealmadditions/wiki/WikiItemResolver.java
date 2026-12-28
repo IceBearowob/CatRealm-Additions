@@ -98,7 +98,11 @@ public final class WikiItemResolver {
 				// Also check magic weapon names directly (works even before Gateway items finish syncing)
 				for (WikiData.MagicWeapon weapon : index.magicWeapons().values()) {
 					if (normalizedName.equals(normalizeDisplayName(weapon.name()))) {
-						return Optional.of(WikiData.ResolvedEntry.forWeapon(weapon, index.baseUrl()));
+						return Optional.of(WikiData.ResolvedEntry.forWeapon(
+								weapon,
+								index.pages().get(weapon.pagePath()),
+								index.baseUrl()
+						));
 					}
 				}
 			}
