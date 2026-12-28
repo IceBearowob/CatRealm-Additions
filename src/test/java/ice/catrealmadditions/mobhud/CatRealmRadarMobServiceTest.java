@@ -78,6 +78,15 @@ class CatRealmRadarMobServiceTest {
 		assertTrue(CatRealmRadarMobService.isDeadMobLook(new MobLook(id, Component.literal("書蟲"), 0.0F, 40.0F)));
 		assertFalse(CatRealmRadarMobService.isDeadMobLook(new MobLook(id, Component.literal("書蟲"), 1.0F, 40.0F)));
 		assertFalse(CatRealmRadarMobService.isDeadMobLook(new MobLook(id, Component.literal("NPC"), 0.0F, 0.0F)));
+
+		assertEquals(Component.literal("貓龍"), CatRealmRadarMobService.resolveRadarMobName(
+				new MobLook(id, Component.literal("貓龍"), 40.0F, 40.0F), null));
+		assertEquals(Component.literal("自訂名"), CatRealmRadarMobService.resolveRadarMobName(
+				new MobLook(id, null, 40.0F, 40.0F), Component.literal("自訂名")));
+		assertEquals(null, CatRealmRadarMobService.resolveRadarMobName(
+				new MobLook(id, null, 40.0F, 40.0F), null));
+		assertEquals(null, CatRealmRadarMobService.resolveRadarMobName(
+				new MobLook(id, Component.literal("   "), 40.0F, 40.0F), Component.literal("")));
 	}
 
 	@Test

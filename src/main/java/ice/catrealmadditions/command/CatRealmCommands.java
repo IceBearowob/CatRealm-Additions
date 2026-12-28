@@ -16,6 +16,7 @@ import ice.catrealmadditions.gateway.CatRealmGatewayBridge;
 import ice.catrealmadditions.mobhud.CatRealmCustomBlockIndex;
 import ice.catrealmadditions.mobhud.CatRealmDisplayItemResolver;
 import ice.catrealmadditions.mobhud.CatRealmMobLookService;
+import ice.catrealmadditions.mobhud.CatRealmRadarMobService;
 import ice.catrealmadditions.mobhud.MobLookCache;
 import ice.catrealmadditions.server.CatRealmServerTracker;
 import ice.catrealmadditions.special.SpecialSyncManager;
@@ -34,6 +35,7 @@ import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.Display;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.CustomModelData;
 import net.minecraft.world.level.block.state.BlockState;
@@ -41,6 +43,7 @@ import net.minecraft.world.phys.BlockHitResult;
 
 import java.text.DecimalFormat;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -82,7 +85,9 @@ public final class CatRealmCommands {
 						.then(ClientCommands.literal("debug")
 								.executes(ctx -> toggleChatDebug(ctx.getSource()))))
 				.then(ClientCommands.literal("mob")
-						.executes(ctx -> inspectAimedMob(ctx.getSource())))
+						.executes(ctx -> inspectAimedMob(ctx.getSource()))
+						.then(ClientCommands.literal("near")
+								.executes(ctx -> inspectNearbyRadarEntities(ctx.getSource()))))
 				.then(ClientCommands.literal("block")
 						.executes(ctx -> inspectAimedBlock(ctx.getSource())));
 
@@ -97,7 +102,7 @@ public final class CatRealmCommands {
 		source.sendFeedback(Component.literal(" - /cradd cache clear : 清除本機表情與貼圖快取").withStyle(ChatFormatting.GRAY));
 		source.sendFeedback(Component.literal(" - /cradd chat test : 在本地聊天欄輸出聊天點擊測試訊息").withStyle(ChatFormatting.GRAY));
 		source.sendFeedback(Component.literal(" - /cradd chat debug : 切換聊天元件結構除錯紀錄（輸出至 latest.log）").withStyle(ChatFormatting.GRAY));
-		source.sendFeedback(Component.literal(" - /cradd mob : 查詢目前準心對準實體的 CatrealmGateway lookMob 結果").withStyle(ChatFormatting.GRAY));
+		source.sendFeedback(Component.literal(" - /cradd mob : 查詢目前準心對準實體的 CatrealmGateway lookMob 結果（/cradd mob near 列出附近小地圖可見實體）").withStyle(ChatFormatting.GRAY));
 		source.sendFeedback(Component.literal(" - /cradd block : 查詢目前準心對準方塊的貓域自訂方塊對應").withStyle(ChatFormatting.GRAY));
 		return 1;
 	}
@@ -224,6 +229,70 @@ public final class CatRealmCommands {
 		source.sendFeedback(prefix().append(Component.literal(
 				enabled ? "已開啟聊天元件結構除錯紀錄（輸出至 latest.log）。" : "已關閉聊天元件結構除錯紀錄。"
 		).withStyle(enabled ? ChatFormatting.YELLOW : ChatFormatting.GRAY)));
+		return 1;
+	}
+
+	private static int inspectNearbyRadarEntities(FabricClientCommandSource source) {
+		Minecraft client = Minecraft.getInstance();
+		if (client.level == null || client.player == null) {
+			return 0;
+		}
+		Player player = client.player;
+		List<Entity> visible = client.level.getEntities(
+				player,
+				player.getBoundingBox().inflate(12.0, 24.0, 12.0),
+				entity -> !(entity instanceof Player)
+						&& !entity.isRemoved()
+						&& !CatRealmRadarMobService.shouldHideOnRadar(entity)
+		);
+		if (visible.isEmpty()) {
+			source.sendFeedback(prefix().append(Component.literal("附近 12 格（上下 24 格）內沒有小地圖可見的非玩家實體。").withStyle(ChatFormatting.YELLOW)));
+			return 1;
+		}
+		visible.sort(Comparator.comparingDouble(e -> {
+			double dx = e.getX() - player.getX();
+			double dz = e.getZ() - player.getZ();
+			return dx * dx + dz * dz;
+		}));
+
+		DecimalFormat df = new DecimalFormat("+0.0;-0.0");
+		int shown = Math.min(visible.size(), 15);
+		source.sendFeedback(prefix().append(Component.literal(
+				"附近小地圖可見實體（共 " + visible.size() + " 個，顯示水平最近 " + shown + " 個）："
+		).withStyle(ChatFormatting.WHITE)));
+		for (int i = 0; i < shown; i++) {
+			Entity entity = visible.get(i);
+			String typeId = BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).toString();
+			StringBuilder sb = new StringBuilder(" - ")
+					.append(typeId)
+					.append(" (dx=").append(df.format(entity.getX() - player.getX()))
+					.append(", dy=").append(df.format(entity.getY() - player.getY()))
+					.append(", dz=").append(df.format(entity.getZ() - player.getZ())).append(")");
+			if (entity.isInvisible()) {
+				sb.append(" [invisible]");
+			}
+			Component radarName = CatRealmRadarMobService.getRadarDisplayName(entity);
+			if (radarName != null) {
+				sb.append(" radar=\"").append(radarName.getString()).append("\"");
+			} else if (entity.getCustomName() != null) {
+				sb.append(" name=\"").append(entity.getCustomName().getString()).append("\"");
+			}
+			if (entity instanceof Display.ItemDisplay display) {
+				ItemStack stack = display.getItemStack();
+				Identifier model = stack.get(DataComponents.ITEM_MODEL);
+				if (model != null) {
+					sb.append(" model=").append(model);
+				}
+				String cmd = formatCustomModelData(stack.get(DataComponents.CUSTOM_MODEL_DATA));
+				if (!cmd.isEmpty()) {
+					sb.append(" cmd=").append(cmd);
+				}
+			}
+			if (!entity.getPassengers().isEmpty()) {
+				sb.append(" passengers=").append(entity.getPassengers().size());
+			}
+			source.sendFeedback(Component.literal(sb.toString()).withStyle(ChatFormatting.GRAY));
+		}
 		return 1;
 	}
 

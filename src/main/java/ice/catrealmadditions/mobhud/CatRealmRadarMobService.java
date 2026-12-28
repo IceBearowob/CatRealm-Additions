@@ -275,6 +275,17 @@ public final class CatRealmRadarMobService {
 		return mob.maxHealth() > 0.0F && mob.health() <= 0.0F;
 	}
 
+	static @Nullable Component resolveRadarMobName(MobLook mob, @Nullable Component entityCustomName) {
+		Component mobName = mob.name();
+		if (mobName != null && !mobName.getString().isBlank()) {
+			return mobName;
+		}
+		if (entityCustomName != null && !entityCustomName.getString().isBlank()) {
+			return entityCustomName;
+		}
+		return null;
+	}
+
 	public static boolean isPartOfEntitySkeleton(Display.ItemDisplay display) {
 		if (isEntitySkeletonStack(display.getItemStack())) {
 			return true;
@@ -566,9 +577,12 @@ public final class CatRealmRadarMobService {
 			if (isDeadMobLook(mob)) {
 				continue;
 			}
+			Component resolvedName = resolveRadarMobName(mob, interaction.getCustomName());
+			if (resolvedName == null) {
+				continue;
+			}
 			Entity vehicle = interaction.getVehicle();
 			UUID canonicalUuid = mob.uuid() != null ? mob.uuid() : interaction.getUUID();
-			Component resolvedName = MobLookCache.resolveName(mob, interaction.getName());
 			confirmed.add(new ConfirmedCandidate(
 					interaction.getId(),
 					canonicalUuid,
