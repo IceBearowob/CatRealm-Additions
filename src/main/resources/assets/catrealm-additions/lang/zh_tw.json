@@ -127,6 +127,8 @@
   "gui.catrealm-additions.config.xaero.enabled.tooltip": "在貓域伺服器中隱藏多餘的物品／文字展示實體，並將貓域生物改為顯示正確名稱。",
   "gui.catrealm-additions.config.xaero.show_furniture": "小地圖顯示貓域家具",
   "gui.catrealm-additions.config.xaero.show_furniture.tooltip": "開啟後會在小地圖 Other 類別顯示已辨識的貓域家具名稱；關閉則隱藏所有家具展示實體。",
+  "gui.catrealm-additions.config.xaero.show_mana_balls": "小地圖顯示魔力球",
+  "gui.catrealm-additions.config.xaero.show_mana_balls.tooltip": "開啟後會在小地圖 Other 類別顯示魔力球；關閉則隱藏魔力球展示實體。",
   "config.jade.plugin_catrealm-additions.catrealm_mob": "貓域生物資訊",
   "config.jade.plugin_catrealm-additions.catrealm_block": "貓域自訂方塊",
   "jade.catrealm-additions.prop.labyrinth_pad_dormant": "未啟動（鎖定狀態）",
@@ -136,6 +138,7 @@
   "jade.catrealm-additions.prop.labyrinth_remains": "遺骸",
   "jade.catrealm-additions.prop.labyrinth_fountain": "泉水",
   "jade.catrealm-additions.prop.labyrinth_fountain_dry": "泉水（飲用後）",
+  "jade.catrealm-additions.prop.mana_ball": "魔力球",
 
   "gui.catrealm-additions.config.wiki.enabled": "啟用 Wiki 思索連動",
   "gui.catrealm-additions.config.wiki.enabled.tooltip": "在魔法武器與貓域物品提示框底下顯示「按住[W]開始思索」提示，開啟遊戲內 Wiki 資訊。",

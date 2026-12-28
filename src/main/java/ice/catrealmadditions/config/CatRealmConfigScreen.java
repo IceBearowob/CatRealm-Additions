@@ -76,6 +76,7 @@ public final class CatRealmConfigScreen extends Screen {
 	private @Nullable IntSlider mobHudRefreshSlider;
 	private @Nullable CycleButton<Boolean> xaeroEnabledBtn;
 	private @Nullable CycleButton<Boolean> xaeroShowFurnitureBtn;
+	private @Nullable CycleButton<Boolean> xaeroShowManaBallsBtn;
 	private @Nullable CycleButton<Boolean> wikiEnabledBtn;
 	private @Nullable CycleButton<Boolean> wikiPlayPreviewBtn;
 	private @Nullable CycleButton<Boolean> wikiSkipAnimBtn;
@@ -501,8 +502,15 @@ public final class CatRealmConfigScreen extends Screen {
 				this.draft.xaeroRadar.showFurniture,
 				val -> this.draft.xaeroRadar.showFurniture = val
 		);
+		this.xaeroShowManaBallsBtn = toggle(
+				"gui.catrealm-additions.config.xaero.show_mana_balls",
+				"gui.catrealm-additions.config.xaero.show_mana_balls.tooltip",
+				this.draft.xaeroRadar.showManaBalls,
+				val -> this.draft.xaeroRadar.showManaBalls = val
+		);
 
 		list.addRow(new PairRow(this.xaeroEnabledBtn, this.xaeroShowFurnitureBtn));
+		list.addRow(new PairRow(this.xaeroShowManaBallsBtn, null));
 	}
 
 	private CycleButton<Boolean> toggle(
@@ -591,6 +599,9 @@ public final class CatRealmConfigScreen extends Screen {
 		}
 		if (this.xaeroShowFurnitureBtn != null) {
 			this.xaeroShowFurnitureBtn.active = xaeroLoaded && this.draft.xaeroRadar.enabled;
+		}
+		if (this.xaeroShowManaBallsBtn != null) {
+			this.xaeroShowManaBallsBtn.active = xaeroLoaded && this.draft.xaeroRadar.enabled;
 		}
 		if (this.wikiPlayPreviewBtn != null) {
 			this.wikiPlayPreviewBtn.active = this.draft.wiki.enabled;

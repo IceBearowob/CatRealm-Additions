@@ -127,6 +127,8 @@
   "gui.catrealm-additions.config.xaero.enabled.tooltip": "Hide cluttering display entities on CatRealm and show real names for confirmed CatRealm mobs on Xaero's Minimap.",
   "gui.catrealm-additions.config.xaero.show_furniture": "Show CatRealm Furniture",
   "gui.catrealm-additions.config.xaero.show_furniture.tooltip": "Show recognized CatRealm furniture with resolved names under Xaero's Other category; disable to hide all furniture display entities.",
+  "gui.catrealm-additions.config.xaero.show_mana_balls": "Show Mana Orbs",
+  "gui.catrealm-additions.config.xaero.show_mana_balls.tooltip": "Show CatRealm mana orbs under Xaero's Other category; disable to hide mana orb display entities.",
   "config.jade.plugin_catrealm-additions.catrealm_mob": "CatRealm Mob Info",
   "config.jade.plugin_catrealm-additions.catrealm_block": "CatRealm Custom Block",
   "jade.catrealm-additions.prop.labyrinth_pad_dormant": "Dormant Pad (Locked)",
@@ -136,6 +138,7 @@
   "jade.catrealm-additions.prop.labyrinth_remains": "Remains",
   "jade.catrealm-additions.prop.labyrinth_fountain": "Fountain",
   "jade.catrealm-additions.prop.labyrinth_fountain_dry": "Fountain (Drained)",
+  "jade.catrealm-additions.prop.mana_ball": "Mana Orb",
 
   "gui.catrealm-additions.config.wiki.enabled": "Enable Wiki Ponder",
   "gui.catrealm-additions.config.wiki.enabled.tooltip": "Show a Create-style Hold [W] to Ponder prompt beneath magic weapon and CatRealm item tooltips.",

@@ -30,6 +30,7 @@ class CatRealmConfigTest {
 		assertEquals(500, config.mobHud.refreshIntervalMs);
 		assertTrue(config.xaeroRadar.enabled);
 		assertTrue(config.xaeroRadar.showFurniture);
+		assertTrue(config.xaeroRadar.showManaBalls);
 		assertTrue(config.wiki.enabled);
 		assertTrue(config.wiki.playSkillPreview);
 		assertFalse(config.wiki.skipPonderAnimation);
@@ -57,6 +58,7 @@ class CatRealmConfigTest {
 		assertEquals(500, config.mobHud.refreshIntervalMs);
 		assertTrue(config.xaeroRadar.enabled);
 		assertTrue(config.xaeroRadar.showFurniture);
+		assertTrue(config.xaeroRadar.showManaBalls);
 		assertTrue(config.wiki.enabled);
 		assertTrue(config.wiki.playSkillPreview);
 		assertFalse(config.wiki.skipPonderAnimation);
@@ -123,6 +125,7 @@ class CatRealmConfigTest {
 		draft.mobHud.refreshIntervalMs = 1200;
 		draft.xaeroRadar.enabled = false;
 		draft.xaeroRadar.showFurniture = false;
+		draft.xaeroRadar.showManaBalls = false;
 		draft.wiki.enabled = false;
 		draft.wiki.playSkillPreview = false;
 		draft.wiki.skipPonderAnimation = true;
@@ -136,6 +139,7 @@ class CatRealmConfigTest {
 		assertEquals(500, original.mobHud.refreshIntervalMs);
 		assertTrue(original.xaeroRadar.enabled);
 		assertTrue(original.xaeroRadar.showFurniture);
+		assertTrue(original.xaeroRadar.showManaBalls);
 		assertTrue(original.wiki.enabled);
 		assertTrue(original.wiki.playSkillPreview);
 		assertFalse(original.wiki.skipPonderAnimation);

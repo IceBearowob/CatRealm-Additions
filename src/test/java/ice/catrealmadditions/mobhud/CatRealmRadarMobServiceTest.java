@@ -62,6 +62,25 @@ class CatRealmRadarMobServiceTest {
 	}
 
 	@Test
+	void detectsDeathStateTokensAndZeroHealthMobLooks() {
+		assertTrue(CatRealmRadarMobService.isDeathStateToken("death"));
+		assertTrue(CatRealmRadarMobService.isDeathStateToken("DEATH"));
+		assertTrue(CatRealmRadarMobService.isDeathStateToken("dead"));
+		assertTrue(CatRealmRadarMobService.isDeathStateToken("death_loop"));
+		assertTrue(CatRealmRadarMobService.isDeathStateToken("boss_death"));
+		assertFalse(CatRealmRadarMobService.isDeathStateToken("default"));
+		assertFalse(CatRealmRadarMobService.isDeathStateToken("labyrinth_bookmite"));
+		assertFalse(CatRealmRadarMobService.isDeathStateToken("idle"));
+		assertFalse(CatRealmRadarMobService.isDeathStateToken(""));
+		assertFalse(CatRealmRadarMobService.isDeathStateToken(null));
+
+		UUID id = UUID.randomUUID();
+		assertTrue(CatRealmRadarMobService.isDeadMobLook(new MobLook(id, Component.literal("書蟲"), 0.0F, 40.0F)));
+		assertFalse(CatRealmRadarMobService.isDeadMobLook(new MobLook(id, Component.literal("書蟲"), 1.0F, 40.0F)));
+		assertFalse(CatRealmRadarMobService.isDeadMobLook(new MobLook(id, Component.literal("NPC"), 0.0F, 0.0F)));
+	}
+
+	@Test
 	void radarMobLookCacheHonorsCustomNegativeTtlAndNeedsQuery() {
 		AtomicLong clock = new AtomicLong(1_000L);
 		MobLookCache cache = new MobLookCache(

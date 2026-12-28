@@ -107,11 +107,13 @@ public final class CatRealmConfig {
 	public static final class XaeroRadarConfig {
 		public boolean enabled = true;
 		public boolean showFurniture = true;
+		public boolean showManaBalls = true;
 
 		public XaeroRadarConfig copy() {
 			XaeroRadarConfig copy = new XaeroRadarConfig();
 			copy.enabled = enabled;
 			copy.showFurniture = showFurniture;
+			copy.showManaBalls = showManaBalls;
 			return copy;
 		}
 	}
@@ -254,7 +256,8 @@ public final class CatRealmConfig {
 		if (previous.xaeroRadar.enabled && !current.xaeroRadar.enabled) {
 			CatRealmRadarMobService.clear();
 		} else if (previous.xaeroRadar.enabled != current.xaeroRadar.enabled
-				|| previous.xaeroRadar.showFurniture != current.xaeroRadar.showFurniture) {
+				|| previous.xaeroRadar.showFurniture != current.xaeroRadar.showFurniture
+				|| previous.xaeroRadar.showManaBalls != current.xaeroRadar.showManaBalls) {
 			CatRealmRadarMobService.markDirty();
 		}
 

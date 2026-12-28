@@ -29,6 +29,9 @@ public final class CatRealmDisplayItemResolver {
 	private record KnownModelRule(String suffix, String translationKey) {
 	}
 
+	private static final String MANA_BALL_MODEL_SEGMENT = "magic_system/mana_ball";
+	private static final String MANA_BALL_TRANSLATION_KEY = "jade.catrealm-additions.prop.mana_ball";
+
 	// Non-SpecialSync world props from Labyrinth Expedition (labyrinth-pads & labyrinth-props).
 	private static final List<KnownModelRule> KNOWN_MODEL_RULES = List.of(
 			new KnownModelRule("infinite_labyrinth/pad_dormant", "jade.catrealm-additions.prop.labyrinth_pad_dormant"),
@@ -108,9 +111,42 @@ public final class CatRealmDisplayItemResolver {
 		return Optional.empty();
 	}
 
+	public static boolean isManaBallStack(@Nullable ItemStack stack) {
+		if (stack == null || stack.isEmpty()) {
+			return false;
+		}
+		Identifier itemModel = stack.get(DataComponents.ITEM_MODEL);
+		if (itemModel != null && isManaBallModelPath(itemModel.getPath())) {
+			return true;
+		}
+		CustomModelData cmd = stack.get(DataComponents.CUSTOM_MODEL_DATA);
+		if (cmd != null) {
+			for (String entry : cmd.strings()) {
+				if (isManaBallModelPath(entry)) {
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	public static boolean isManaBallModelPath(@Nullable String rawPath) {
+		if (rawPath == null || rawPath.isBlank()) {
+			return false;
+		}
+		String normalized = normalizeModelPath(rawPath);
+		return normalized.equals(MANA_BALL_MODEL_SEGMENT)
+				|| normalized.endsWith("/" + MANA_BALL_MODEL_SEGMENT)
+				|| normalized.startsWith(MANA_BALL_MODEL_SEGMENT + "/")
+				|| normalized.contains("/" + MANA_BALL_MODEL_SEGMENT + "/");
+	}
+
 	public static Optional<Component> resolveKnownModelPath(@Nullable String rawPath) {
 		if (rawPath == null || rawPath.isBlank()) {
 			return Optional.empty();
+		}
+		if (isManaBallModelPath(rawPath)) {
+			return Optional.of(Component.translatable(MANA_BALL_TRANSLATION_KEY));
 		}
 		String normalized = normalizeModelPath(rawPath);
 		for (KnownModelRule rule : KNOWN_MODEL_RULES) {

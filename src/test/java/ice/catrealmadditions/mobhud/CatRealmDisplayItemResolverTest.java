@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class CatRealmDisplayItemResolverTest {
@@ -19,6 +20,11 @@ class CatRealmDisplayItemResolverTest {
 		assertKey("catrealm:infinite_labyrinth/prop/remains", "jade.catrealm-additions.prop.labyrinth_remains");
 		assertKey("custom/infinite_labyrinth/prop/fountain", "jade.catrealm-additions.prop.labyrinth_fountain");
 		assertKey("custom/infinite_labyrinth/prop/fountain_dry", "jade.catrealm-additions.prop.labyrinth_fountain_dry");
+		assertKey("minecraft:custom/magic_system/mana_ball/s", "jade.catrealm-additions.prop.mana_ball");
+		assertKey("custom/magic_system/mana_ball/l", "jade.catrealm-additions.prop.mana_ball");
+		assertKey("magic_system/mana_ball", "jade.catrealm-additions.prop.mana_ball");
+		assertTrue(CatRealmDisplayItemResolver.isManaBallModelPath("minecraft:custom/magic_system/mana_ball/s"));
+		assertFalse(CatRealmDisplayItemResolver.isManaBallModelPath("custom/furniture/chair"));
 	}
 
 	@Test
