@@ -8,6 +8,7 @@ import ice.catrealmadditions.compat.ModCompat;
 import ice.catrealmadditions.emoji.EmojiSyncManager;
 import ice.catrealmadditions.gateway.CatRealmGatewayBridge;
 import ice.catrealmadditions.mobhud.CatRealmMobLookService;
+import ice.catrealmadditions.mobhud.CatRealmRadarMobService;
 import ice.catrealmadditions.special.SpecialSyncManager;
 import ice.catrealmadditions.wiki.WikiDataManager;
 import net.fabricmc.loader.api.FabricLoader;
@@ -32,6 +33,7 @@ public final class CatRealmConfig {
 	public EmojiSyncConfig emojiSync = new EmojiSyncConfig();
 	public ChatLinksConfig chatLinks = new ChatLinksConfig();
 	public MobHudConfig mobHud = new MobHudConfig();
+	public XaeroRadarConfig xaeroRadar = new XaeroRadarConfig();
 	public WikiConfig wiki = new WikiConfig();
 
 	public static final class SpecialSyncConfig {
@@ -102,6 +104,18 @@ public final class CatRealmConfig {
 		}
 	}
 
+	public static final class XaeroRadarConfig {
+		public boolean enabled = true;
+		public boolean showFurniture = true;
+
+		public XaeroRadarConfig copy() {
+			XaeroRadarConfig copy = new XaeroRadarConfig();
+			copy.enabled = enabled;
+			copy.showFurniture = showFurniture;
+			return copy;
+		}
+	}
+
 	public static final class WikiConfig {
 		public boolean enabled = true;
 		public boolean playSkillPreview = true;
@@ -130,6 +144,7 @@ public final class CatRealmConfig {
 		copy.emojiSync = emojiSync != null ? emojiSync.copy() : new EmojiSyncConfig();
 		copy.chatLinks = chatLinks != null ? chatLinks.copy() : new ChatLinksConfig();
 		copy.mobHud = mobHud != null ? mobHud.copy() : new MobHudConfig();
+		copy.xaeroRadar = xaeroRadar != null ? xaeroRadar.copy() : new XaeroRadarConfig();
 		copy.wiki = wiki != null ? wiki.copy() : new WikiConfig();
 		copy.sanitize();
 		return copy;
@@ -236,6 +251,13 @@ public final class CatRealmConfig {
 			}
 		}
 
+		if (previous.xaeroRadar.enabled && !current.xaeroRadar.enabled) {
+			CatRealmRadarMobService.clear();
+		} else if (previous.xaeroRadar.enabled != current.xaeroRadar.enabled
+				|| previous.xaeroRadar.showFurniture != current.xaeroRadar.showFurniture) {
+			CatRealmRadarMobService.markDirty();
+		}
+
 		if (!previous.wiki.enabled && current.wiki.enabled) {
 			WikiDataManager.get().refreshIndexAsync(false);
 		}
@@ -253,6 +275,9 @@ public final class CatRealmConfig {
 		}
 		if (mobHud == null) {
 			mobHud = new MobHudConfig();
+		}
+		if (xaeroRadar == null) {
+			xaeroRadar = new XaeroRadarConfig();
 		}
 		if (wiki == null) {
 			wiki = new WikiConfig();

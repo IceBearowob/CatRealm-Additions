@@ -14,6 +14,7 @@ public final class ModCompat {
 	public static final String OFFICIAL_EMOJI_SYNC_MOD_ID = "emoji_sync";
 	public static final String MYCOMPASS_MOD_ID = "mycompass";
 	public static final String JADE_MOD_ID = "jade";
+	public static final String XAERO_MINIMAP_MOD_ID = "xaerominimap";
 
 	private static volatile Predicate<String> modLoadedChecker = ModCompat::defaultIsModLoaded;
 
@@ -42,6 +43,10 @@ public final class ModCompat {
 
 	public static boolean isMyCompassLoaded() {
 		return isModLoaded(MYCOMPASS_MOD_ID);
+	}
+
+	public static boolean isXaeroMinimapLoaded() {
+		return isModLoaded(XAERO_MINIMAP_MOD_ID);
 	}
 
 	public static boolean isOfficialSpecialSyncLoaded() {

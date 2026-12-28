@@ -14,6 +14,7 @@ import java.util.Set;
  */
 public final class CatRealmMixinPlugin implements IMixinConfigPlugin {
 	private static final String JADE_MIXIN_PREFIX = "ice.catrealmadditions.mixin.compat.jade.";
+	private static final String XAERO_MIXIN_PREFIX = "ice.catrealmadditions.mixin.compat.xaero.";
 
 	@Override
 	public void onLoad(String mixinPackage) {
@@ -28,6 +29,9 @@ public final class CatRealmMixinPlugin implements IMixinConfigPlugin {
 	public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
 		if (mixinClassName.startsWith(JADE_MIXIN_PREFIX)) {
 			return ModCompat.isModLoaded(ModCompat.JADE_MOD_ID) && !ModCompat.shouldSkipMobHud();
+		}
+		if (mixinClassName.startsWith(XAERO_MIXIN_PREFIX)) {
+			return ModCompat.isXaeroMinimapLoaded();
 		}
 		return true;
 	}

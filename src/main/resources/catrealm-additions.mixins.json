@@ -9,7 +9,10 @@
 		"ClientPacketListenerMixin",
 		"CreativeModeTabAccessor",
 		"CreativeModeTabsAccessor",
-		"compat.jade.JadeCanBeTargetMixin"
+		"compat.jade.JadeCanBeTargetMixin",
+		"compat.xaero.XaeroObjectCategoryHardRuleMixin",
+		"compat.xaero.XaeroRadarCategoryResolverMixin",
+		"compat.xaero.XaeroRadarRendererMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1

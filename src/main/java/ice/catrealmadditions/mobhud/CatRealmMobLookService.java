@@ -61,10 +61,14 @@ public final class CatRealmMobLookService {
 	}
 
 	public static boolean isConfirmedCustomMob(@Nullable Entity entity) {
+		return getCached(entity).isPresent();
+	}
+
+	public static Optional<MobLook> getCached(@Nullable Entity entity) {
 		if (!isActive() || !isCandidateEntity(entity)) {
-			return false;
+			return Optional.empty();
 		}
-		return CACHE.getCached(entity.getUUID()).isPresent();
+		return CACHE.getCached(entity.getUUID());
 	}
 
 	public static Optional<MobLook> getOrRequest(@Nullable Entity entity) {

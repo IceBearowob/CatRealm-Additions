@@ -28,6 +28,8 @@ class CatRealmConfigTest {
 		assertTrue(config.mobHud.enabled);
 		assertTrue(config.mobHud.customBlocks);
 		assertEquals(500, config.mobHud.refreshIntervalMs);
+		assertTrue(config.xaeroRadar.enabled);
+		assertTrue(config.xaeroRadar.showFurniture);
 		assertTrue(config.wiki.enabled);
 		assertTrue(config.wiki.playSkillPreview);
 		assertFalse(config.wiki.skipPonderAnimation);
@@ -39,6 +41,7 @@ class CatRealmConfigTest {
 		config.specialSync = null;
 		config.chatLinks = null;
 		config.mobHud = null;
+		config.xaeroRadar = null;
 		config.wiki = null;
 		config.emojiSync.splitSendIntervalMs = 99999;
 		config.emojiSync.maxRecentEmojis = -5;
@@ -52,6 +55,8 @@ class CatRealmConfigTest {
 		assertTrue(config.mobHud.enabled);
 		assertTrue(config.mobHud.customBlocks);
 		assertEquals(500, config.mobHud.refreshIntervalMs);
+		assertTrue(config.xaeroRadar.enabled);
+		assertTrue(config.xaeroRadar.showFurniture);
 		assertTrue(config.wiki.enabled);
 		assertTrue(config.wiki.playSkillPreview);
 		assertFalse(config.wiki.skipPonderAnimation);
@@ -116,6 +121,8 @@ class CatRealmConfigTest {
 		draft.mobHud.enabled = false;
 		draft.mobHud.customBlocks = false;
 		draft.mobHud.refreshIntervalMs = 1200;
+		draft.xaeroRadar.enabled = false;
+		draft.xaeroRadar.showFurniture = false;
 		draft.wiki.enabled = false;
 		draft.wiki.playSkillPreview = false;
 		draft.wiki.skipPonderAnimation = true;
@@ -127,6 +134,8 @@ class CatRealmConfigTest {
 		assertTrue(original.mobHud.enabled);
 		assertTrue(original.mobHud.customBlocks);
 		assertEquals(500, original.mobHud.refreshIntervalMs);
+		assertTrue(original.xaeroRadar.enabled);
+		assertTrue(original.xaeroRadar.showFurniture);
 		assertTrue(original.wiki.enabled);
 		assertTrue(original.wiki.playSkillPreview);
 		assertFalse(original.wiki.skipPonderAnimation);

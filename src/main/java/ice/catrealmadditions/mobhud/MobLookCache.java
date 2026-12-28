@@ -59,6 +59,9 @@ public final class MobLookCache {
 
 	private final LookupBackend backend;
 	private final LongSupplier clockMs;
+	private final long negativeCacheTtlMs;
+	private final long entryExpireMs;
+	private final int maxEntries;
 	private final LinkedHashMap<UUID, Entry> entries = new LinkedHashMap<>(64, 0.75f, true);
 	private boolean unsupported;
 	private long generation;
@@ -68,8 +71,21 @@ public final class MobLookCache {
 	}
 
 	public MobLookCache(LookupBackend backend, LongSupplier clockMs) {
+		this(backend, clockMs, NEGATIVE_CACHE_TTL_MS, ENTRY_EXPIRE_MS, MAX_ENTRIES);
+	}
+
+	public MobLookCache(
+			LookupBackend backend,
+			LongSupplier clockMs,
+			long negativeCacheTtlMs,
+			long entryExpireMs,
+			int maxEntries
+	) {
 		this.backend = backend;
 		this.clockMs = clockMs;
+		this.negativeCacheTtlMs = negativeCacheTtlMs;
+		this.entryExpireMs = entryExpireMs;
+		this.maxEntries = maxEntries;
 	}
 
 	/**
@@ -89,6 +105,22 @@ public final class MobLookCache {
 		return entry.state == State.CUSTOM_MOB && entry.mobLook != null
 				? Optional.of(entry.mobLook)
 				: Optional.empty();
+	}
+
+	/**
+	 * Returns whether {@code uuid} currently requires a new or refreshed backend lookup.
+	 */
+	public synchronized boolean needsQuery(UUID uuid) {
+		if (this.unsupported) {
+			return false;
+		}
+		long now = this.clockMs.getAsLong();
+		Entry entry = this.entries.get(uuid);
+		if (entry != null && isExpired(entry, now)) {
+			this.entries.remove(uuid);
+			entry = null;
+		}
+		return shouldQuery(entry, now);
 	}
 
 	/**
@@ -231,12 +263,12 @@ public final class MobLookCache {
 		} else {
 			entry.state = State.NOT_MOB;
 			entry.mobLook = null;
-			entry.nextQueryAtMs = now + NEGATIVE_CACHE_TTL_MS;
+			entry.nextQueryAtMs = now + this.negativeCacheTtlMs;
 		}
 	}
 
 	private boolean isExpired(Entry entry, long now) {
-		return !entry.requestInFlight && (now - entry.lastAccessedAtMs) >= ENTRY_EXPIRE_MS;
+		return !entry.requestInFlight && (now - entry.lastAccessedAtMs) >= this.entryExpireMs;
 	}
 
 	private void evictExpired(long now) {
@@ -251,7 +283,7 @@ public final class MobLookCache {
 
 	private void enforceCapacity() {
 		Iterator<Map.Entry<UUID, Entry>> iterator = this.entries.entrySet().iterator();
-		while (this.entries.size() > MAX_ENTRIES && iterator.hasNext()) {
+		while (this.entries.size() > this.maxEntries && iterator.hasNext()) {
 			iterator.next();
 			iterator.remove();
 		}

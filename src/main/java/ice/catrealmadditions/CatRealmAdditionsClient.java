@@ -14,6 +14,7 @@ import ice.catrealmadditions.gateway.CatRealmGatewayBridge;
 import ice.catrealmadditions.mobhud.CatRealmCustomBlockIndex;
 import ice.catrealmadditions.mobhud.CatRealmDisplayItemResolver;
 import ice.catrealmadditions.mobhud.CatRealmMobLookService;
+import ice.catrealmadditions.mobhud.CatRealmRadarMobService;
 import ice.catrealmadditions.server.CatRealmServerTracker;
 import ice.catrealmadditions.special.SpecialSyncManager;
 import ice.catrealmadditions.wiki.WikiDataManager;
@@ -92,11 +93,16 @@ public final class CatRealmAdditionsClient implements ClientModInitializer {
 
 		if (skipMobHud) {
 			LOGGER.info("[CRAdd] Detected mod '{}'; skipping built-in Jade MobHud & custom block display.", mobHudConflict);
+			if (ModCompat.isXaeroMinimapLoaded()) {
+				CatRealmDisplayItemResolver.init();
+			}
 		} else {
 			CatRealmCustomBlockIndex.init();
 			CatRealmDisplayItemResolver.init();
 			CatRealmMobLookService.init();
 		}
+
+		CatRealmRadarMobService.init();
 
 		if (whisperConflict != null) {
 			LOGGER.info("[CRAdd] Detected mod '{}'; disabling whisper quick-reply button while keeping compatible chat links.", whisperConflict);

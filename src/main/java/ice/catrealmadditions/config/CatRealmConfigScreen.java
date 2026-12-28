@@ -74,6 +74,8 @@ public final class CatRealmConfigScreen extends Screen {
 	private @Nullable CycleButton<Boolean> mobHudEnabledBtn;
 	private @Nullable CycleButton<Boolean> mobHudBlocksBtn;
 	private @Nullable IntSlider mobHudRefreshSlider;
+	private @Nullable CycleButton<Boolean> xaeroEnabledBtn;
+	private @Nullable CycleButton<Boolean> xaeroShowFurnitureBtn;
 	private @Nullable CycleButton<Boolean> wikiEnabledBtn;
 	private @Nullable CycleButton<Boolean> wikiPlayPreviewBtn;
 	private @Nullable CycleButton<Boolean> wikiSkipAnimBtn;
@@ -476,6 +478,31 @@ public final class CatRealmConfigScreen extends Screen {
 
 		list.addRow(new PairRow(this.mobHudEnabledBtn, this.mobHudBlocksBtn));
 		list.addRow(new PairRow(this.mobHudRefreshSlider, null));
+
+		list.addRow(headerEntry(Component.translatable("gui.catrealm-additions.config.section.xaero_radar")
+				.withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD)));
+		if (!ModCompat.isXaeroMinimapLoaded()) {
+			list.addRow(headerEntry(Component.translatable("gui.catrealm-additions.config.locked.xaero_missing")
+					.withStyle(ChatFormatting.YELLOW)));
+		}
+
+		this.xaeroEnabledBtn = toggle(
+				"gui.catrealm-additions.config.xaero.enabled",
+				"gui.catrealm-additions.config.xaero.enabled.tooltip",
+				this.draft.xaeroRadar.enabled,
+				val -> {
+					this.draft.xaeroRadar.enabled = val;
+					refreshWidgetStates();
+				}
+		);
+		this.xaeroShowFurnitureBtn = toggle(
+				"gui.catrealm-additions.config.xaero.show_furniture",
+				"gui.catrealm-additions.config.xaero.show_furniture.tooltip",
+				this.draft.xaeroRadar.showFurniture,
+				val -> this.draft.xaeroRadar.showFurniture = val
+		);
+
+		list.addRow(new PairRow(this.xaeroEnabledBtn, this.xaeroShowFurnitureBtn));
 	}
 
 	private CycleButton<Boolean> toggle(
@@ -557,6 +584,13 @@ public final class CatRealmConfigScreen extends Screen {
 		}
 		if (this.mobHudRefreshSlider != null) {
 			this.mobHudRefreshSlider.active = mobHudActive;
+		}
+		boolean xaeroLoaded = ModCompat.isXaeroMinimapLoaded();
+		if (this.xaeroEnabledBtn != null) {
+			this.xaeroEnabledBtn.active = xaeroLoaded;
+		}
+		if (this.xaeroShowFurnitureBtn != null) {
+			this.xaeroShowFurnitureBtn.active = xaeroLoaded && this.draft.xaeroRadar.enabled;
 		}
 		if (this.wikiPlayPreviewBtn != null) {
 			this.wikiPlayPreviewBtn.active = this.draft.wiki.enabled;
