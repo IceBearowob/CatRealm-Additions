@@ -108,12 +108,13 @@ public final class CatRealmWikiScreen extends Screen {
 	@Override
 	protected void init() {
 		boolean wideItem = !entry.isMagicWeapon() && (entry.hasTables() || !entry.itemInfobox().isEmpty());
+		boolean hasItemElements = !entry.isMagicWeapon() && !entry.elements().isEmpty();
 		this.panelW = entry.isMagicWeapon()
 				? Math.min(500, Math.max(280, this.width - 24))
 				: (wideItem
 						? Math.min(480, Math.max(280, this.width - 24))
 						: Math.min(410, Math.max(260, this.width - 28)));
-		this.panelH = entry.isMagicWeapon()
+		this.panelH = (entry.isMagicWeapon() || hasItemElements)
 				? Math.min(300, Math.max(195, this.height - 28))
 				: (wideItem
 						? Math.min(285, Math.max(190, this.height - 28))
@@ -293,42 +294,61 @@ public final class CatRealmWikiScreen extends Screen {
 			guiGraphics.fakeItem(displayStack, iconX, iconY);
 		}
 		int textX = iconX + 22;
-		int maxTitleW = panelW - 155;
-		String title = trimToWidth(entry.title(), Math.max(60, maxTitleW));
-		guiGraphics.text(this.font, Component.literal(title).withStyle(ChatFormatting.BOLD), textX, panelY + 9, ACCENT_GOLD);
+		int rightLimit = entry.buildPageUri() != null ? panelX + panelW - 138 : panelX + panelW - 40;
+		int maxHeaderW = Math.max(60, rightLimit - textX);
+		int titleY = panelY + 8;
 
-		String subtitle = entry.isMagicWeapon() && entry.weapon() != null && !entry.weapon().enName().isBlank()
-				? entry.weapon().enName() + " · " + entry.itemKey()
+		WikiData.MagicWeapon weapon = entry.isMagicWeapon() ? entry.weapon() : null;
+		if (weapon != null) {
+			int rarityColor = rarityColor(weapon.rarity());
+			String rarityText = rarityLabel(weapon.rarity());
+			int rarityW = this.font.width(rarityText) + 10;
+			int maxTitleW = Math.max(40, maxHeaderW - rarityW - 6);
+			Component titleComp = trimBoldToWidth(entry.title(), maxTitleW);
+			guiGraphics.text(this.font, titleComp, textX, titleY, ACCENT_GOLD);
+
+			int badgeX = textX + this.font.width(titleComp) + 6;
+			guiGraphics.fill(badgeX, titleY - 2, badgeX + rarityW, titleY + 11, (rarityColor & 0x00FFFFFF) | 0x33000000);
+			drawBorder(guiGraphics, badgeX, titleY - 2, rarityW, 13, rarityColor);
+			guiGraphics.text(this.font, rarityText, badgeX + 5, titleY, rarityColor);
+		} else {
+			Component titleComp = trimBoldToWidth(entry.title(), maxHeaderW);
+			guiGraphics.text(this.font, titleComp, textX, titleY, ACCENT_GOLD);
+		}
+
+		String subtitle = weapon != null && !weapon.enName().isBlank()
+				? weapon.enName() + " · " + entry.itemKey()
 				: entry.itemKey();
-		guiGraphics.text(this.font, trimToWidth(subtitle, Math.max(60, maxTitleW)), textX, panelY + 21, TEXT_MUTED);
+		guiGraphics.text(this.font, trimToWidth(subtitle, maxHeaderW), textX, panelY + 22, TEXT_MUTED);
 	}
 
-	private void renderMagicWeaponBody(GuiGraphicsExtractor guiGraphics, WikiData.MagicWeapon weapon) {
-		WikiData.WikiIndex index = WikiDataManager.get().getIndex();
-		int metaY = panelY + HEADER_HEIGHT + 8;
-		int curX = panelX + PADDING;
-
-		// Rarity badge
-		int rarityColor = rarityColor(weapon.rarity());
-		String rarityText = rarityLabel(weapon.rarity());
-		int rarityW = this.font.width(rarityText) + 10;
-		guiGraphics.fill(curX, metaY - 2, curX + rarityW, metaY + 11, (rarityColor & 0x00FFFFFF) | 0x33000000);
-		drawBorder(guiGraphics, curX, metaY - 2, rarityW, 13, rarityColor);
-		guiGraphics.text(this.font, rarityText, curX + 5, metaY, rarityColor);
-		curX += rarityW + 6;
-
-		// Element pills
-		for (String elKey : weapon.elements()) {
+	private void renderElementPills(
+			GuiGraphicsExtractor guiGraphics,
+			List<String> elements,
+			WikiData.WikiIndex index,
+			int startX,
+			int y
+	) {
+		int curX = startX;
+		for (String elKey : elements) {
 			WikiData.ElementMeta el = index.elements().get(elKey);
 			String label = el != null ? el.name() : elKey;
 			int rgb = el != null ? el.colorRgb() : 0xCCCCCC;
 			int argb = 0xFF000000 | rgb;
 			int pillW = this.font.width(label) + 10;
-			guiGraphics.fill(curX, metaY - 2, curX + pillW, metaY + 11, (rgb & 0x00FFFFFF) | 0x2E000000);
-			drawBorder(guiGraphics, curX, metaY - 2, pillW, 13, argb);
-			guiGraphics.text(this.font, label, curX + 5, metaY, argb);
+			guiGraphics.fill(curX, y - 2, curX + pillW, y + 11, (rgb & 0x00FFFFFF) | 0x2E000000);
+			drawBorder(guiGraphics, curX, y - 2, pillW, 13, argb);
+			guiGraphics.text(this.font, label, curX + 5, y, argb);
 			curX += pillW + 5;
 		}
+	}
+
+	private void renderMagicWeaponBody(GuiGraphicsExtractor guiGraphics, WikiData.MagicWeapon weapon) {
+		WikiData.WikiIndex index = WikiDataManager.get().getIndex();
+		int metaY = panelY + HEADER_HEIGHT + 8;
+
+		// Element pills (rarity badge lives in the header beside the title to avoid confusion with elements)
+		renderElementPills(guiGraphics, weapon.elements(), index, panelX + PADDING, metaY);
 
 		// Right-aligned skill count hint (only when mode switcher buttons are absent)
 		if (!entry.hasItemOverview()) {
@@ -670,6 +690,13 @@ public final class CatRealmWikiScreen extends Screen {
 	}
 
 	private void renderItemDocBody(GuiGraphicsExtractor guiGraphics) {
+		List<String> elements = entry.elements();
+		if (!elements.isEmpty()) {
+			WikiData.WikiIndex index = WikiDataManager.get().getIndex();
+			renderElementPills(guiGraphics, elements, index, panelX + PADDING, panelY + HEADER_HEIGHT + 8);
+			renderItemDocBody(guiGraphics, panelY + HEADER_HEIGHT + 26, panelH - HEADER_HEIGHT - 68);
+			return;
+		}
 		renderItemDocBody(guiGraphics, panelY + HEADER_HEIGHT + 8, panelH - HEADER_HEIGHT - 50);
 	}
 
@@ -1199,6 +1226,24 @@ public final class CatRealmWikiScreen extends Screen {
 			return text;
 		}
 		return this.font.plainSubstrByWidth(text, Math.max(8, maxWidth - this.font.width("..."))) + "...";
+	}
+
+	private Component trimBoldToWidth(String text, int maxWidth) {
+		Component full = Component.literal(text).withStyle(ChatFormatting.BOLD);
+		if (this.font.width(full) <= maxWidth) {
+			return full;
+		}
+		Component ellipsis = Component.literal("...").withStyle(ChatFormatting.BOLD);
+		int ellipsisW = this.font.width(ellipsis);
+		int len = text.length();
+		while (len > 1) {
+			len--;
+			Component candidate = Component.literal(text.substring(0, len) + "...").withStyle(ChatFormatting.BOLD);
+			if (this.font.width(candidate) <= maxWidth) {
+				return candidate;
+			}
+		}
+		return ellipsisW <= maxWidth ? ellipsis : Component.literal(text.substring(0, Math.min(1, text.length()))).withStyle(ChatFormatting.BOLD);
 	}
 
 	private static String stageLabel(int stage) {

@@ -151,6 +151,32 @@ class WikiIntegrationTest {
 			WikiData.ResolvedEntry earthOrb = index.resolveByKey("magic_system.orb.earth");
 			assertNotNull(earthOrb);
 			assertTrue(earthOrb.itemObtainLines().stream().anyMatch(l -> l.contains("0.5%") && l.contains("2%")));
+			assertEquals(java.util.List.of("earth"), earthOrb.elements());
+
+			WikiData.ResolvedEntry dualOrb = index.resolveByKey("magic_system.orb.fire_ice");
+			assertNotNull(dualOrb);
+			assertEquals(java.util.List.of("fire", "ice"), dualOrb.elements());
+
+			WikiData.ResolvedEntry omniOrb = index.resolveByKey("magic_system.orb.fire_ice_storm_thunder_earth_void");
+			assertNotNull(omniOrb);
+			assertEquals(java.util.List.of("fire", "ice", "storm", "thunder", "earth", "void"), omniOrb.elements());
+
+			int orbCount = 0;
+			for (WikiData.ItemDoc item : index.items().values()) {
+				if (item.itemKey().startsWith("magic_system.orb.")) {
+					orbCount++;
+					assertFalse(item.elements().isEmpty(), "Mana orb must expose elements: " + item.itemKey());
+					for (String el : item.elements()) {
+						assertTrue(index.elements().containsKey(el), "Unknown orb element " + el + " on " + item.itemKey());
+					}
+				} else {
+					assertTrue(item.elements().isEmpty(), "Non-orb item should not invent elements: " + item.itemKey());
+				}
+			}
+			assertEquals(63, orbCount);
+
+			assertEquals(java.util.List.of("void"), compass.elements());
+			assertTrue(proxy.elements().isEmpty());
 
 			WikiData.ResolvedEntry incubator = index.resolveByKey("nekodragon_incubator");
 			assertNotNull(incubator);

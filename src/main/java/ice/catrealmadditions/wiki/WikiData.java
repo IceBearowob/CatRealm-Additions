@@ -10,9 +10,11 @@ import java.net.URI;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Immutable data model and parser for CatRealm Wiki's static {@code api/wiki-items.json}.
@@ -21,6 +23,8 @@ public final class WikiData {
 	public static final String DEFAULT_BASE_URL = "https://icebearowob.github.io/CatRealm-Wiki";
 	public static final String ALLOWED_HOST = "icebearowob.github.io";
 	public static final int MIN_SCHEMA_VERSION = 7;
+	private static final String MANA_ORB_KEY_PREFIX = "magic_system.orb.";
+	private static final Set<String> DEFAULT_ELEMENT_KEYS = Set.of("fire", "ice", "storm", "thunder", "earth", "void");
 
 	private WikiData() {
 	}
@@ -89,7 +93,8 @@ public final class WikiData {
 			@Nullable Table obtainTable,
 			List<String> usage,
 			@Nullable Table usageTable,
-			String pagePath
+			String pagePath,
+			List<String> elements
 	) {
 	}
 
@@ -174,6 +179,13 @@ public final class WikiData {
 				return weapon.pagePath();
 			}
 			return item != null ? item.pagePath() : "";
+		}
+
+		public List<String> elements() {
+			if (weapon != null) {
+				return weapon.elements();
+			}
+			return item != null ? item.elements() : List.of();
 		}
 
 		public @Nullable URI buildPageUri() {
@@ -291,7 +303,7 @@ public final class WikiData {
 		Map<String, ElementMeta> elements = parseElements(root.getAsJsonObject("elements"));
 		Map<String, MagicWeapon> weapons = parseMagicWeapons(root.getAsJsonObject("magicWeapons"));
 		Map<String, PageDoc> pages = parsePages(root.getAsJsonObject("pages"));
-		Map<String, ItemDoc> items = parseItems(root.getAsJsonObject("items"));
+		Map<String, ItemDoc> items = parseItems(root.getAsJsonObject("items"), elements);
 		Map<String, String> modelAliases = parseStringMap(root.getAsJsonObject("modelAliases"));
 
 		return new WikiIndex(
@@ -460,7 +472,7 @@ public final class WikiData {
 		return map;
 	}
 
-	private static Map<String, ItemDoc> parseItems(@Nullable JsonObject obj) {
+	private static Map<String, ItemDoc> parseItems(@Nullable JsonObject obj, Map<String, ElementMeta> knownElements) {
 		if (obj == null) {
 			return Map.of();
 		}
@@ -481,6 +493,7 @@ public final class WikiData {
 			Table usageTable = parseTable(item.has("usageTable") && item.get("usageTable").isJsonObject()
 					? item.getAsJsonObject("usageTable") : null);
 			String pagePath = getString(item, "pagePath", "");
+			List<String> itemElements = resolveItemElements(itemKey, item.getAsJsonArray("elements"), knownElements);
 			map.put(itemKey, new ItemDoc(
 					itemKey,
 					name,
@@ -490,10 +503,43 @@ public final class WikiData {
 					obtainTable,
 					List.copyOf(usage),
 					usageTable,
-					pagePath
+					pagePath,
+					itemElements
 			));
 		}
 		return map;
+	}
+
+	private static List<String> resolveItemElements(
+			String itemKey,
+			@Nullable JsonArray explicitElements,
+			Map<String, ElementMeta> knownElements
+	) {
+		if (explicitElements != null && !explicitElements.isEmpty()) {
+			LinkedHashSet<String> parsed = new LinkedHashSet<>();
+			for (String raw : parseStringList(explicitElements)) {
+				String normalized = raw.toLowerCase(Locale.ROOT);
+				if (!normalized.isEmpty()) {
+					parsed.add(normalized);
+				}
+			}
+			return List.copyOf(parsed);
+		}
+		if (!itemKey.startsWith(MANA_ORB_KEY_PREFIX)) {
+			return List.of();
+		}
+		String slug = itemKey.substring(MANA_ORB_KEY_PREFIX.length());
+		if (slug.isEmpty()) {
+			return List.of();
+		}
+		Set<String> validKeys = knownElements.isEmpty() ? DEFAULT_ELEMENT_KEYS : knownElements.keySet();
+		LinkedHashSet<String> derived = new LinkedHashSet<>();
+		for (String part : slug.split("_")) {
+			if (validKeys.contains(part)) {
+				derived.add(part);
+			}
+		}
+		return List.copyOf(derived);
 	}
 
 	private static List<KeyValue> parseInfobox(@Nullable JsonArray arr) {
