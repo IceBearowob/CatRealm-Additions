@@ -31,6 +31,9 @@ class CatRealmConfigTest {
 		assertTrue(config.xaeroRadar.enabled);
 		assertTrue(config.xaeroRadar.showFurniture);
 		assertTrue(config.xaeroRadar.showManaBalls);
+		assertTrue(config.xaeroRadar.showMagicCircles);
+		assertTrue(config.xaeroRadar.showMagicEntities);
+		assertTrue(config.xaeroRadar.showMagicSummons);
 		assertTrue(config.wiki.enabled);
 		assertTrue(config.wiki.playSkillPreview);
 		assertFalse(config.wiki.skipPonderAnimation);
@@ -59,6 +62,9 @@ class CatRealmConfigTest {
 		assertTrue(config.xaeroRadar.enabled);
 		assertTrue(config.xaeroRadar.showFurniture);
 		assertTrue(config.xaeroRadar.showManaBalls);
+		assertTrue(config.xaeroRadar.showMagicCircles);
+		assertTrue(config.xaeroRadar.showMagicEntities);
+		assertTrue(config.xaeroRadar.showMagicSummons);
 		assertTrue(config.wiki.enabled);
 		assertTrue(config.wiki.playSkillPreview);
 		assertFalse(config.wiki.skipPonderAnimation);
@@ -126,6 +132,9 @@ class CatRealmConfigTest {
 		draft.xaeroRadar.enabled = false;
 		draft.xaeroRadar.showFurniture = false;
 		draft.xaeroRadar.showManaBalls = false;
+		draft.xaeroRadar.showMagicCircles = false;
+		draft.xaeroRadar.showMagicEntities = false;
+		draft.xaeroRadar.showMagicSummons = false;
 		draft.wiki.enabled = false;
 		draft.wiki.playSkillPreview = false;
 		draft.wiki.skipPonderAnimation = true;
@@ -140,6 +149,9 @@ class CatRealmConfigTest {
 		assertTrue(original.xaeroRadar.enabled);
 		assertTrue(original.xaeroRadar.showFurniture);
 		assertTrue(original.xaeroRadar.showManaBalls);
+		assertTrue(original.xaeroRadar.showMagicCircles);
+		assertTrue(original.xaeroRadar.showMagicEntities);
+		assertTrue(original.xaeroRadar.showMagicSummons);
 		assertTrue(original.wiki.enabled);
 		assertTrue(original.wiki.playSkillPreview);
 		assertFalse(original.wiki.skipPonderAnimation);

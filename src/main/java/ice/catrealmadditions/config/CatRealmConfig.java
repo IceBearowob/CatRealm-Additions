@@ -108,12 +108,18 @@ public final class CatRealmConfig {
 		public boolean enabled = true;
 		public boolean showFurniture = true;
 		public boolean showManaBalls = true;
+		public boolean showMagicCircles = true;
+		public boolean showMagicEntities = true;
+		public boolean showMagicSummons = true;
 
 		public XaeroRadarConfig copy() {
 			XaeroRadarConfig copy = new XaeroRadarConfig();
 			copy.enabled = enabled;
 			copy.showFurniture = showFurniture;
 			copy.showManaBalls = showManaBalls;
+			copy.showMagicCircles = showMagicCircles;
+			copy.showMagicEntities = showMagicEntities;
+			copy.showMagicSummons = showMagicSummons;
 			return copy;
 		}
 	}
@@ -257,7 +263,10 @@ public final class CatRealmConfig {
 			CatRealmRadarMobService.clear();
 		} else if (previous.xaeroRadar.enabled != current.xaeroRadar.enabled
 				|| previous.xaeroRadar.showFurniture != current.xaeroRadar.showFurniture
-				|| previous.xaeroRadar.showManaBalls != current.xaeroRadar.showManaBalls) {
+				|| previous.xaeroRadar.showManaBalls != current.xaeroRadar.showManaBalls
+				|| previous.xaeroRadar.showMagicCircles != current.xaeroRadar.showMagicCircles
+				|| previous.xaeroRadar.showMagicEntities != current.xaeroRadar.showMagicEntities
+				|| previous.xaeroRadar.showMagicSummons != current.xaeroRadar.showMagicSummons) {
 			CatRealmRadarMobService.markDirty();
 		}
 

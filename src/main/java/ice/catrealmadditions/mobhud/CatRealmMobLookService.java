@@ -10,6 +10,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.world.entity.AreaEffectCloud;
+import net.minecraft.world.entity.Display;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.ExperienceOrb;
 import net.minecraft.world.entity.LightningBolt;
@@ -84,6 +85,10 @@ public final class CatRealmMobLookService {
 
 	public static boolean isCandidateEntity(@Nullable Entity entity) {
 		if (entity == null || entity.isRemoved() || entity.isSpectator()) {
+			return false;
+		}
+		if (entity instanceof Display.ItemDisplay itemDisplay
+				&& CatRealmDisplayItemResolver.isVisualEffectStack(itemDisplay.getItemStack())) {
 			return false;
 		}
 		return !(entity instanceof Player)

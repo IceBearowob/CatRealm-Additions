@@ -62,6 +62,42 @@ class CatRealmRadarMobServiceTest {
 	}
 
 	@Test
+	void selectMagicCircleRepresentativesCollapsesStackedLayersIntoSingleCenterMarker() {
+		Component magicCircle = Component.literal("魔法陣");
+
+		Map<Integer, Component> selected = CatRealmRadarMobService.selectMagicCircleRepresentatives(List.of(
+				new CatRealmRadarMobService.MagicCircleCandidate(10, 5.3, 60.0, 1.4, 2, magicCircle),
+				new CatRealmRadarMobService.MagicCircleCandidate(12, 5.3, 60.9, 1.4, 1, magicCircle),
+				new CatRealmRadarMobService.MagicCircleCandidate(15, 5.3, 63.9, 1.4, 2, magicCircle),
+				new CatRealmRadarMobService.MagicCircleCandidate(20, 5.3, 60.5, 1.4, 0, magicCircle),
+				new CatRealmRadarMobService.MagicCircleCandidate(30, 18.0, 60.5, -4.0, 1, magicCircle),
+				new CatRealmRadarMobService.MagicCircleCandidate(31, 18.2, 62.0, -3.9, 2, magicCircle)
+		));
+
+		assertEquals(Map.of(20, magicCircle, 30, magicCircle), selected);
+	}
+
+	@Test
+	void selectMagicSummonAndEntityRepresentativesCollapsePartsAppropriately() {
+		Component summon = Component.literal("魔法召喚物");
+		Map<Integer, Component> selectedSummons = CatRealmRadarMobService.selectMagicSummonRepresentatives(List.of(
+				new CatRealmRadarMobService.MagicCircleCandidate(10, 1.2, 65.2, 0.5, 1, summon),
+				new CatRealmRadarMobService.MagicCircleCandidate(12, 1.8, 65.1, 0.1, 0, summon),
+				new CatRealmRadarMobService.MagicCircleCandidate(14, 2.4, 65.2, -0.3, 1, summon),
+				new CatRealmRadarMobService.MagicCircleCandidate(30, 8.0, 65.1, 0.1, 0, summon)
+		));
+		assertEquals(Map.of(12, summon, 30, summon), selectedSummons);
+
+		Component entity = Component.literal("魔法實體");
+		Map<Integer, Component> selectedEntities = CatRealmRadarMobService.selectMagicEntityRepresentatives(List.of(
+				new CatRealmRadarMobService.MagicCircleCandidate(40, 2.8, 65.3, -0.6, 0, entity),
+				new CatRealmRadarMobService.MagicCircleCandidate(41, 2.8, 65.3, -0.6, 0, entity),
+				new CatRealmRadarMobService.MagicCircleCandidate(42, 2.5, 64.2, 0.4, 0, entity)
+		));
+		assertEquals(Map.of(40, entity, 42, entity), selectedEntities);
+	}
+
+	@Test
 	void detectsDeathStateTokensAndZeroHealthMobLooks() {
 		assertTrue(CatRealmRadarMobService.isDeathStateToken("death"));
 		assertTrue(CatRealmRadarMobService.isDeathStateToken("DEATH"));

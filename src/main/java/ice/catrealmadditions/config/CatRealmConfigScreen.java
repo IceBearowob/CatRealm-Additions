@@ -77,6 +77,9 @@ public final class CatRealmConfigScreen extends Screen {
 	private @Nullable CycleButton<Boolean> xaeroEnabledBtn;
 	private @Nullable CycleButton<Boolean> xaeroShowFurnitureBtn;
 	private @Nullable CycleButton<Boolean> xaeroShowManaBallsBtn;
+	private @Nullable CycleButton<Boolean> xaeroShowMagicCirclesBtn;
+	private @Nullable CycleButton<Boolean> xaeroShowMagicEntitiesBtn;
+	private @Nullable CycleButton<Boolean> xaeroShowMagicSummonsBtn;
 	private @Nullable CycleButton<Boolean> wikiEnabledBtn;
 	private @Nullable CycleButton<Boolean> wikiPlayPreviewBtn;
 	private @Nullable CycleButton<Boolean> wikiSkipAnimBtn;
@@ -508,9 +511,28 @@ public final class CatRealmConfigScreen extends Screen {
 				this.draft.xaeroRadar.showManaBalls,
 				val -> this.draft.xaeroRadar.showManaBalls = val
 		);
+		this.xaeroShowMagicCirclesBtn = toggle(
+				"gui.catrealm-additions.config.xaero.show_magic_circles",
+				"gui.catrealm-additions.config.xaero.show_magic_circles.tooltip",
+				this.draft.xaeroRadar.showMagicCircles,
+				val -> this.draft.xaeroRadar.showMagicCircles = val
+		);
+		this.xaeroShowMagicEntitiesBtn = toggle(
+				"gui.catrealm-additions.config.xaero.show_magic_entities",
+				"gui.catrealm-additions.config.xaero.show_magic_entities.tooltip",
+				this.draft.xaeroRadar.showMagicEntities,
+				val -> this.draft.xaeroRadar.showMagicEntities = val
+		);
+		this.xaeroShowMagicSummonsBtn = toggle(
+				"gui.catrealm-additions.config.xaero.show_magic_summons",
+				"gui.catrealm-additions.config.xaero.show_magic_summons.tooltip",
+				this.draft.xaeroRadar.showMagicSummons,
+				val -> this.draft.xaeroRadar.showMagicSummons = val
+		);
 
 		list.addRow(new PairRow(this.xaeroEnabledBtn, this.xaeroShowFurnitureBtn));
-		list.addRow(new PairRow(this.xaeroShowManaBallsBtn, null));
+		list.addRow(new PairRow(this.xaeroShowManaBallsBtn, this.xaeroShowMagicCirclesBtn));
+		list.addRow(new PairRow(this.xaeroShowMagicEntitiesBtn, this.xaeroShowMagicSummonsBtn));
 	}
 
 	private CycleButton<Boolean> toggle(
@@ -602,6 +624,15 @@ public final class CatRealmConfigScreen extends Screen {
 		}
 		if (this.xaeroShowManaBallsBtn != null) {
 			this.xaeroShowManaBallsBtn.active = xaeroLoaded && this.draft.xaeroRadar.enabled;
+		}
+		if (this.xaeroShowMagicCirclesBtn != null) {
+			this.xaeroShowMagicCirclesBtn.active = xaeroLoaded && this.draft.xaeroRadar.enabled;
+		}
+		if (this.xaeroShowMagicEntitiesBtn != null) {
+			this.xaeroShowMagicEntitiesBtn.active = xaeroLoaded && this.draft.xaeroRadar.enabled;
+		}
+		if (this.xaeroShowMagicSummonsBtn != null) {
+			this.xaeroShowMagicSummonsBtn.active = xaeroLoaded && this.draft.xaeroRadar.enabled;
 		}
 		if (this.wikiPlayPreviewBtn != null) {
 			this.wikiPlayPreviewBtn.active = this.draft.wiki.enabled;

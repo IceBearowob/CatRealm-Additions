@@ -23,6 +23,12 @@ import java.util.Optional;
  * CatRealm custom models without an explicit item/custom name (which Jade would otherwise show as "Paper").
  */
 public final class CatRealmDisplayItemResolver {
+	public enum SpellEffectCategory {
+		NONE,
+		MAGIC_SUMMON,
+		MAGIC_ENTITY
+	}
+
 	private record CustomModelKey(Item item, CustomModelData customModelData) {
 	}
 
@@ -31,6 +37,15 @@ public final class CatRealmDisplayItemResolver {
 
 	private static final String MANA_BALL_MODEL_SEGMENT = "magic_system/mana_ball";
 	private static final String MANA_BALL_TRANSLATION_KEY = "jade.catrealm-additions.prop.mana_ball";
+	private static final String MAGIC_FX_MODEL_SEGMENT = "magic_fx";
+	private static final String SPELL_FX_MODEL_SEGMENT = "spell_fx";
+	private static final String SPELL_SUMMON_MODEL_SEGMENT = "spell_fx/a";
+	public static final String MAGIC_CIRCLE_TRANSLATION_KEY = "jade.catrealm-additions.prop.magic_circle";
+	public static final String MAGIC_ENTITY_TRANSLATION_KEY = "jade.catrealm-additions.prop.magic_entity";
+	public static final String MAGIC_SUMMON_TRANSLATION_KEY = "jade.catrealm-additions.prop.magic_summon";
+	private static final List<String> SPELL_APPENDAGE_SUFFIXES = List.of(
+			"hand", "arm", "leg", "wing", "foot", "feet", "head", "part", "aura", "ring"
+	);
 
 	// Non-SpecialSync world props from Labyrinth Expedition (labyrinth-pads & labyrinth-props).
 	private static final List<KnownModelRule> KNOWN_MODEL_RULES = List.of(
@@ -135,11 +150,194 @@ public final class CatRealmDisplayItemResolver {
 		if (rawPath == null || rawPath.isBlank()) {
 			return false;
 		}
+		return hasPathSegment(normalizeModelPath(rawPath), MANA_BALL_MODEL_SEGMENT);
+	}
+
+	public static boolean isVisualEffectStack(@Nullable ItemStack stack) {
+		if (stack == null || stack.isEmpty()) {
+			return false;
+		}
+		Identifier itemModel = stack.get(DataComponents.ITEM_MODEL);
+		if (itemModel != null && isVisualEffectModelPath(itemModel.getPath())) {
+			return true;
+		}
+		CustomModelData cmd = stack.get(DataComponents.CUSTOM_MODEL_DATA);
+		if (cmd != null) {
+			for (String entry : cmd.strings()) {
+				if (isVisualEffectModelPath(entry)) {
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	public static boolean isVisualEffectModelPath(@Nullable String rawPath) {
+		if (rawPath == null || rawPath.isBlank()) {
+			return false;
+		}
 		String normalized = normalizeModelPath(rawPath);
-		return normalized.equals(MANA_BALL_MODEL_SEGMENT)
-				|| normalized.endsWith("/" + MANA_BALL_MODEL_SEGMENT)
-				|| normalized.startsWith(MANA_BALL_MODEL_SEGMENT + "/")
-				|| normalized.contains("/" + MANA_BALL_MODEL_SEGMENT + "/");
+		return hasPathSegment(normalized, MAGIC_FX_MODEL_SEGMENT)
+				|| hasPathSegment(normalized, SPELL_FX_MODEL_SEGMENT);
+	}
+
+	public static boolean isMagicCircleCenterStack(@Nullable ItemStack stack) {
+		return magicCircleCenterPriority(stack) >= 0;
+	}
+
+	/**
+	 * Returns a priority rank ({@code 0}=sigil, {@code 1}=disc, {@code 2}=ring) if the stack
+	 * represents a magic circle center display model, or {@code -1} otherwise.
+	 */
+	public static int magicCircleCenterPriority(@Nullable ItemStack stack) {
+		if (stack == null || stack.isEmpty()) {
+			return -1;
+		}
+		int best = -1;
+		Identifier itemModel = stack.get(DataComponents.ITEM_MODEL);
+		if (itemModel != null) {
+			best = magicCircleCenterModelPriority(itemModel.getPath());
+		}
+		CustomModelData cmd = stack.get(DataComponents.CUSTOM_MODEL_DATA);
+		if (cmd != null) {
+			for (String entry : cmd.strings()) {
+				int priority = magicCircleCenterModelPriority(entry);
+				if (priority >= 0 && (best < 0 || priority < best)) {
+					best = priority;
+				}
+			}
+		}
+		return best;
+	}
+
+	public static boolean isMagicCircleCenterModelPath(@Nullable String rawPath) {
+		return magicCircleCenterModelPriority(rawPath) >= 0;
+	}
+
+	static int magicCircleCenterModelPriority(@Nullable String rawPath) {
+		if (rawPath == null || rawPath.isBlank()) {
+			return -1;
+		}
+		String normalized = normalizeModelPath(rawPath);
+		if (!hasPathSegment(normalized, MAGIC_FX_MODEL_SEGMENT)) {
+			return -1;
+		}
+		int lastSlash = normalized.lastIndexOf('/');
+		String leaf = lastSlash >= 0 ? normalized.substring(lastSlash + 1) : normalized;
+		if (leaf.equals("sigil") || leaf.startsWith("sigil_")) {
+			return 0;
+		}
+		if (leaf.equals("disc") || leaf.startsWith("disc_")) {
+			return 1;
+		}
+		if (leaf.equals("ring") || leaf.startsWith("ring_")) {
+			return 2;
+		}
+		return -1;
+	}
+
+	public static SpellEffectCategory classifySpellEffectStack(@Nullable ItemStack stack) {
+		if (stack == null || stack.isEmpty()) {
+			return SpellEffectCategory.NONE;
+		}
+		Identifier itemModel = stack.get(DataComponents.ITEM_MODEL);
+		if (itemModel != null) {
+			SpellEffectCategory category = classifySpellEffectModelPath(itemModel.getPath());
+			if (category != SpellEffectCategory.NONE) {
+				return category;
+			}
+		}
+		CustomModelData cmd = stack.get(DataComponents.CUSTOM_MODEL_DATA);
+		if (cmd != null) {
+			for (String entry : cmd.strings()) {
+				SpellEffectCategory category = classifySpellEffectModelPath(entry);
+				if (category != SpellEffectCategory.NONE) {
+					return category;
+				}
+			}
+		}
+		return SpellEffectCategory.NONE;
+	}
+
+	public static SpellEffectCategory classifySpellEffectModelPath(@Nullable String rawPath) {
+		if (rawPath == null || rawPath.isBlank()) {
+			return SpellEffectCategory.NONE;
+		}
+		String normalized = normalizeModelPath(rawPath);
+		if (!hasPathSegment(normalized, SPELL_FX_MODEL_SEGMENT)) {
+			return SpellEffectCategory.NONE;
+		}
+		String stem = stripTrailingDigits(modelLeaf(normalized));
+		if (isTrailModelStem(stem)) {
+			return SpellEffectCategory.NONE;
+		}
+		if (hasPathSegment(normalized, SPELL_SUMMON_MODEL_SEGMENT)) {
+			return SpellEffectCategory.MAGIC_SUMMON;
+		}
+		return SpellEffectCategory.MAGIC_ENTITY;
+	}
+
+	/**
+	 * Returns {@code 0} for main spell/summon bodies and {@code 1} for secondary appendages
+	 * (e.g. {@code r70ahand}) so spatial deduplication keeps the body as the radar anchor.
+	 */
+	public static int spellEffectPartPriority(@Nullable ItemStack stack) {
+		if (stack == null || stack.isEmpty()) {
+			return 1;
+		}
+		Identifier itemModel = stack.get(DataComponents.ITEM_MODEL);
+		if (itemModel != null && hasPathSegment(normalizeModelPath(itemModel.getPath()), SPELL_FX_MODEL_SEGMENT)) {
+			return spellEffectModelPartPriority(itemModel.getPath());
+		}
+		CustomModelData cmd = stack.get(DataComponents.CUSTOM_MODEL_DATA);
+		if (cmd != null) {
+			for (String entry : cmd.strings()) {
+				if (hasPathSegment(normalizeModelPath(entry), SPELL_FX_MODEL_SEGMENT)) {
+					return spellEffectModelPartPriority(entry);
+				}
+			}
+		}
+		return 0;
+	}
+
+	static int spellEffectModelPartPriority(@Nullable String rawPath) {
+		if (rawPath == null || rawPath.isBlank()) {
+			return 1;
+		}
+		String stem = stripTrailingDigits(modelLeaf(normalizeModelPath(rawPath)));
+		for (String suffix : SPELL_APPENDAGE_SUFFIXES) {
+			if (stem.endsWith(suffix) && stem.length() > suffix.length()) {
+				return 1;
+			}
+		}
+		return 0;
+	}
+
+	private static String modelLeaf(String normalized) {
+		int lastSlash = normalized.lastIndexOf('/');
+		return lastSlash >= 0 ? normalized.substring(lastSlash + 1) : normalized;
+	}
+
+	private static String stripTrailingDigits(String value) {
+		int end = value.length();
+		while (end > 0 && Character.isDigit(value.charAt(end - 1))) {
+			end--;
+		}
+		return value.substring(0, end);
+	}
+
+	private static boolean isTrailModelStem(String stem) {
+		return stem.equals("tail")
+				|| stem.endsWith("_tail")
+				|| stem.equals("trail")
+				|| stem.endsWith("_trail");
+	}
+
+	private static boolean hasPathSegment(String normalized, String segment) {
+		return normalized.equals(segment)
+				|| normalized.endsWith("/" + segment)
+				|| normalized.startsWith(segment + "/")
+				|| normalized.contains("/" + segment + "/");
 	}
 
 	public static Optional<Component> resolveKnownModelPath(@Nullable String rawPath) {

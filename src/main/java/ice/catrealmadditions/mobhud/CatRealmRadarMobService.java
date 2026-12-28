@@ -47,8 +47,20 @@ public final class CatRealmRadarMobService {
 	private static final double SCAN_VERTICAL_RADIUS = 48.0;
 	private static final double FURNITURE_XZ_DIST_SQR = 0.16;
 	private static final double FURNITURE_Y_TOLERANCE = 1.0;
+	private static final double MAGIC_CIRCLE_DEDUPE_XZ_DIST_SQR = 4.0;
+	private static final double MAGIC_CIRCLE_DEDUPE_Y_TOLERANCE = 8.0;
+	private static final double MAGIC_SUMMON_DEDUPE_XZ_DIST_SQR = 2.25;
+	private static final double MAGIC_SUMMON_DEDUPE_Y_TOLERANCE = 2.5;
+	private static final double MAGIC_ENTITY_DEDUPE_XZ_DIST_SQR = 0.36;
+	private static final double MAGIC_ENTITY_DEDUPE_Y_TOLERANCE = 1.0;
 	private static final double DEAD_MOB_XZ_DIST_SQR = 0.64;
 	private static final double DEAD_MOB_Y_TOLERANCE = 1.5;
+	private static final Component MAGIC_CIRCLE_NAME =
+			Component.translatable(CatRealmDisplayItemResolver.MAGIC_CIRCLE_TRANSLATION_KEY);
+	private static final Component MAGIC_SUMMON_NAME =
+			Component.translatable(CatRealmDisplayItemResolver.MAGIC_SUMMON_TRANSLATION_KEY);
+	private static final Component MAGIC_ENTITY_NAME =
+			Component.translatable(CatRealmDisplayItemResolver.MAGIC_ENTITY_TRANSLATION_KEY);
 
 	private static final long MOB_REFRESH_INTERVAL_MS = 10_000L;
 	private static final long NEGATIVE_CACHE_TTL_MS = 60_000L;
@@ -79,6 +91,9 @@ public final class CatRealmRadarMobService {
 	}
 
 	record FurnitureCandidate(int entityId, int blockX, int blockY, int blockZ, Component name) {
+	}
+
+	record MagicCircleCandidate(int entityId, double x, double y, double z, int priority, Component name) {
 	}
 
 	private record FurnitureDedupeKey(int blockX, int blockY, int blockZ, String name) {
@@ -113,7 +128,8 @@ public final class CatRealmRadarMobService {
 	}
 
 	private static boolean isRadarActive() {
-		return CatRealmServerTracker.isOnCatRealm() && CatRealmConfig.get().xaeroRadar.enabled;
+		return (CatRealmServerTracker.isOnCatRealm() || CatRealmGatewayBridge.isGatewayReady())
+				&& CatRealmConfig.get().xaeroRadar.enabled;
 	}
 
 	/**
@@ -230,6 +246,64 @@ public final class CatRealmRadarMobService {
 					candidate.name().getString()
 			);
 			if (seen.add(key)) {
+				selected.put(candidate.entityId(), candidate.name());
+			}
+		}
+		return Map.copyOf(selected);
+	}
+
+	/**
+	 * Collapses stacked/co-located magic circle center {@link Display.ItemDisplay} layers
+	 * (such as {@code sigil_*}, {@code disc_*}, {@code ring_*}) into one deterministic center marker.
+	 */
+	static Map<Integer, Component> selectMagicCircleRepresentatives(List<MagicCircleCandidate> candidates) {
+		return selectClusteredRepresentatives(candidates, MAGIC_CIRCLE_DEDUPE_XZ_DIST_SQR, MAGIC_CIRCLE_DEDUPE_Y_TOLERANCE);
+	}
+
+	/**
+	 * Collapses multi-part magic summon models (e.g. body + hands under {@code spell_fx/a/*})
+	 * into one deterministic body-anchored marker.
+	 */
+	static Map<Integer, Component> selectMagicSummonRepresentatives(List<MagicCircleCandidate> candidates) {
+		return selectClusteredRepresentatives(candidates, MAGIC_SUMMON_DEDUPE_XZ_DIST_SQR, MAGIC_SUMMON_DEDUPE_Y_TOLERANCE);
+	}
+
+	/**
+	 * Deduplicates stacked layers of the same floating magic entity while keeping separate orbs visible.
+	 */
+	static Map<Integer, Component> selectMagicEntityRepresentatives(List<MagicCircleCandidate> candidates) {
+		return selectClusteredRepresentatives(candidates, MAGIC_ENTITY_DEDUPE_XZ_DIST_SQR, MAGIC_ENTITY_DEDUPE_Y_TOLERANCE);
+	}
+
+	private static Map<Integer, Component> selectClusteredRepresentatives(
+			List<MagicCircleCandidate> candidates,
+			double maxXzDistSqr,
+			double maxYDelta
+	) {
+		if (candidates.isEmpty()) {
+			return Map.of();
+		}
+		List<MagicCircleCandidate> ordered = new ArrayList<>(candidates);
+		ordered.sort(Comparator.comparingInt(MagicCircleCandidate::priority)
+				.thenComparingInt(MagicCircleCandidate::entityId));
+
+		List<Vec3Pos> chosenCenters = new ArrayList<>();
+		Map<Integer, Component> selected = new HashMap<>();
+		for (MagicCircleCandidate candidate : ordered) {
+			boolean merged = false;
+			for (Vec3Pos center : chosenCenters) {
+				if (Math.abs(candidate.y() - center.y()) > maxYDelta) {
+					continue;
+				}
+				double dx = candidate.x() - center.x();
+				double dz = candidate.z() - center.z();
+				if (dx * dx + dz * dz <= maxXzDistSqr) {
+					merged = true;
+					break;
+				}
+			}
+			if (!merged) {
+				chosenCenters.add(new Vec3Pos(candidate.x(), candidate.y(), candidate.z()));
 				selected.put(candidate.entityId(), candidate.name());
 			}
 		}
@@ -369,7 +443,10 @@ public final class CatRealmRadarMobService {
 		CatRealmConfig.XaeroRadarConfig radarConfig = CatRealmConfig.get().xaeroRadar;
 		boolean showFurniture = radarConfig.showFurniture;
 		boolean showManaBalls = radarConfig.showManaBalls;
-		boolean showAnyDisplayProp = showFurniture || showManaBalls;
+		boolean showMagicCircles = radarConfig.showMagicCircles;
+		boolean showMagicEntities = radarConfig.showMagicEntities;
+		boolean showMagicSummons = radarConfig.showMagicSummons;
+		boolean showAnyDisplayProp = showFurniture || showManaBalls || showMagicCircles || showMagicEntities || showMagicSummons;
 
 		List<Interaction> interactions = gatewayReady
 				? level.getEntitiesOfClass(Interaction.class, scanBox, entity -> !entity.isRemoved() && !entity.isSpectator())
@@ -383,26 +460,79 @@ public final class CatRealmRadarMobService {
 
 		List<Vec3Pos> furniturePositions = List.of();
 		List<FurnitureCandidate> displayPropCandidates = List.of();
+		List<MagicCircleCandidate> magicCircleCandidates = List.of();
+		List<MagicCircleCandidate> magicSummonCandidates = List.of();
+		List<MagicCircleCandidate> magicEntityCandidates = List.of();
 		List<Vec3Pos> deadSkeletonPositions = List.of();
 		Set<Integer> deadSkeletonIds = Set.of();
 		if (!itemDisplays.isEmpty()) {
 			furniturePositions = new ArrayList<>();
 			deadSkeletonPositions = new ArrayList<>();
 			deadSkeletonIds = new HashSet<>();
-			if (showAnyDisplayProp) {
+			if (showFurniture || showManaBalls) {
 				displayPropCandidates = new ArrayList<>();
 			}
+			if (showMagicCircles) {
+				magicCircleCandidates = new ArrayList<>();
+			}
+			if (showMagicSummons) {
+				magicSummonCandidates = new ArrayList<>();
+			}
+			if (showMagicEntities) {
+				magicEntityCandidates = new ArrayList<>();
+			}
 			for (Display.ItemDisplay display : itemDisplays) {
-				if (isDeadSkeletonStack(display.getItemStack())) {
+				ItemStack stack = display.getItemStack();
+				if (isDeadSkeletonStack(stack)) {
 					deadSkeletonIds.add(display.getId());
 					deadSkeletonPositions.add(new Vec3Pos(display.getX(), display.getY(), display.getZ()));
+					continue;
+				}
+				if (CatRealmDisplayItemResolver.isVisualEffectStack(stack)) {
+					if (showMagicCircles) {
+						int priority = CatRealmDisplayItemResolver.magicCircleCenterPriority(stack);
+						if (priority >= 0) {
+							magicCircleCandidates.add(new MagicCircleCandidate(
+									display.getId(),
+									display.getX(),
+									display.getY(),
+									display.getZ(),
+									priority,
+									MAGIC_CIRCLE_NAME
+							));
+							continue;
+						}
+					}
+					if (showMagicSummons || showMagicEntities) {
+						CatRealmDisplayItemResolver.SpellEffectCategory spellCategory =
+								CatRealmDisplayItemResolver.classifySpellEffectStack(stack);
+						if (spellCategory == CatRealmDisplayItemResolver.SpellEffectCategory.MAGIC_SUMMON && showMagicSummons) {
+							magicSummonCandidates.add(new MagicCircleCandidate(
+									display.getId(),
+									display.getX(),
+									display.getY(),
+									display.getZ(),
+									CatRealmDisplayItemResolver.spellEffectPartPriority(stack),
+									MAGIC_SUMMON_NAME
+							));
+						} else if (spellCategory == CatRealmDisplayItemResolver.SpellEffectCategory.MAGIC_ENTITY && showMagicEntities) {
+							magicEntityCandidates.add(new MagicCircleCandidate(
+									display.getId(),
+									display.getX(),
+									display.getY(),
+									display.getZ(),
+									CatRealmDisplayItemResolver.spellEffectPartPriority(stack),
+									MAGIC_ENTITY_NAME
+							));
+						}
+					}
 					continue;
 				}
 				Component name = resolveFurnitureName(display);
 				if (name == null) {
 					continue;
 				}
-				boolean isManaBall = CatRealmDisplayItemResolver.isManaBallStack(display.getItemStack());
+				boolean isManaBall = CatRealmDisplayItemResolver.isManaBallStack(stack);
 				if (!isManaBall) {
 					furniturePositions.add(new Vec3Pos(display.getX(), display.getY(), display.getZ()));
 				}
@@ -436,7 +566,21 @@ public final class CatRealmRadarMobService {
 		}
 
 		if (showAnyDisplayProp) {
-			radarFurnitureByEntityId = selectFurnitureRepresentatives(displayPropCandidates);
+			Map<Integer, Component> props = selectFurnitureRepresentatives(displayPropCandidates);
+			Map<Integer, Component> circles = selectMagicCircleRepresentatives(magicCircleCandidates);
+			Map<Integer, Component> summons = selectMagicSummonRepresentatives(magicSummonCandidates);
+			Map<Integer, Component> magicEntities = selectMagicEntityRepresentatives(magicEntityCandidates);
+			int total = props.size() + circles.size() + summons.size() + magicEntities.size();
+			if (total == 0) {
+				radarFurnitureByEntityId = Map.of();
+			} else {
+				Map<Integer, Component> merged = new HashMap<>(total);
+				merged.putAll(props);
+				merged.putAll(circles);
+				merged.putAll(summons);
+				merged.putAll(magicEntities);
+				radarFurnitureByEntityId = Map.copyOf(merged);
+			}
 		} else if (!radarFurnitureByEntityId.isEmpty()) {
 			radarFurnitureByEntityId = Map.of();
 		}

@@ -1,6 +1,7 @@
 package ice.catrealmadditions.mixin.compat.jade;
 
 import cat.realm.gateway.api.MobLook;
+import ice.catrealmadditions.mobhud.CatRealmDisplayItemResolver;
 import ice.catrealmadditions.mobhud.CatRealmMobLookService;
 import ice.catrealmadditions.mobhud.CatRealmRadarMobService;
 import net.minecraft.world.entity.Display;
@@ -29,7 +30,8 @@ public abstract class JadeCanBeTargetMixin {
 			return;
 		}
 		if (target instanceof Display.ItemDisplay itemDisplay
-				&& CatRealmRadarMobService.isPartOfEntitySkeleton(itemDisplay)) {
+				&& (CatRealmRadarMobService.isPartOfEntitySkeleton(itemDisplay)
+				|| CatRealmDisplayItemResolver.isVisualEffectStack(itemDisplay.getItemStack()))) {
 			cir.setReturnValue(false);
 			return;
 		}
