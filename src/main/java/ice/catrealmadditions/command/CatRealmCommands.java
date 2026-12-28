@@ -329,7 +329,8 @@ public final class CatRealmCommands {
 			}
 			MobLook mob = result.get();
 			Component rawMobName = mob.name();
-			Component name = MobLookCache.resolveName(mob, entity.getName());
+			Optional<Component> resolvedMobName = CatRealmDisplayItemResolver.resolveMobName(mob, entity);
+			Component name = resolvedMobName.orElseGet(entity::getName);
 			DecimalFormat df = new DecimalFormat("0.##");
 			MutableComponent summary = prefix()
 					.append(Component.literal("生物: ").withStyle(ChatFormatting.WHITE))
@@ -344,9 +345,10 @@ public final class CatRealmCommands {
 					+ " | 實體: " + typeId + uuidSuffix).withStyle(ChatFormatting.GRAY));
 			source.sendFeedback(summary);
 			if (rawMobName == null) {
-				source.sendFeedback(Component.literal(
-						" - Gateway mob.name() = null（已退回實體預設名稱）"
-				).withStyle(ChatFormatting.YELLOW));
+				String fallbackReason = resolvedMobName.isPresent()
+						? " - Gateway mob.name() = null（已由 entity_skeleton／自訂名稱補齊）"
+						: " - Gateway mob.name() = null（已退回實體預設名稱）";
+				source.sendFeedback(Component.literal(fallbackReason).withStyle(ChatFormatting.YELLOW));
 			} else {
 				source.sendFeedback(Component.literal(
 						" - Gateway mob.name(): text=\"" + rawMobName.getString() + "\" | raw=" + rawMobName

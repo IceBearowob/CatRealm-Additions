@@ -19,6 +19,7 @@ import net.minecraft.world.entity.Display;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.Interaction;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.CustomModelData;
@@ -194,7 +195,11 @@ public final class CatRealmRadarMobService {
 			return furnitureName;
 		}
 		Optional<MobLook> crosshairCached = CatRealmMobLookService.getCached(entity);
-		return crosshairCached.map(mob -> MobLookCache.resolveName(mob, entity.getName())).orElse(null);
+		if (crosshairCached.isPresent()) {
+			return CatRealmDisplayItemResolver.resolveMobName(crosshairCached.get(), entity)
+					.orElseGet(entity::getName);
+		}
+		return null;
 	}
 
 	/**
@@ -466,10 +471,14 @@ public final class CatRealmRadarMobService {
 		List<MagicCircleCandidate> magicEntityCandidates = List.of();
 		List<Vec3Pos> deadSkeletonPositions = List.of();
 		Set<Integer> deadSkeletonIds = Set.of();
+		Map<Integer, Component> skeletonNameByEntityId = Map.of();
+		List<CatRealmDisplayItemResolver.SkeletonAnchor> skeletonAnchors = List.of();
 		if (!itemDisplays.isEmpty()) {
 			furniturePositions = new ArrayList<>();
 			deadSkeletonPositions = new ArrayList<>();
 			deadSkeletonIds = new HashSet<>();
+			skeletonNameByEntityId = new HashMap<>();
+			skeletonAnchors = new ArrayList<>();
 			if (showFurniture || showManaBalls) {
 				displayPropCandidates = new ArrayList<>();
 			}
@@ -487,6 +496,21 @@ public final class CatRealmRadarMobService {
 				if (isDeadSkeletonStack(stack)) {
 					deadSkeletonIds.add(display.getId());
 					deadSkeletonPositions.add(new Vec3Pos(display.getX(), display.getY(), display.getZ()));
+					continue;
+				}
+				Optional<CatRealmDisplayItemResolver.EntitySkeletonInfo> skeletonInfo =
+						CatRealmDisplayItemResolver.resolveEntitySkeletonStack(stack);
+				if (skeletonInfo.isPresent()) {
+					CatRealmDisplayItemResolver.EntitySkeletonInfo info = skeletonInfo.get();
+					skeletonNameByEntityId.put(display.getId(), info.name());
+					skeletonAnchors.add(new CatRealmDisplayItemResolver.SkeletonAnchor(
+							display.getId(),
+							display.getX(),
+							display.getY(),
+							display.getZ(),
+							info.avatar(),
+							info.name()
+					));
 					continue;
 				}
 				if (CatRealmDisplayItemResolver.isVisualEffectStack(stack)) {
@@ -561,7 +585,15 @@ public final class CatRealmRadarMobService {
 			if (fullScan && !interactions.isEmpty() && !CACHE.isUnsupported()) {
 				queryUnresolvedInteractions(player, interactions, furniturePositions, deadSkeletonIds, deadSkeletonPositions);
 			}
-			rebuildRepresentatives(interactions, deadSkeletonIds, deadSkeletonPositions);
+			rebuildRepresentatives(
+					level,
+					scanBox,
+					interactions,
+					deadSkeletonIds,
+					deadSkeletonPositions,
+					skeletonNameByEntityId,
+					skeletonAnchors
+			);
 		} else if (!radarMobsByEntityId.isEmpty()) {
 			radarMobsByEntityId = Map.of();
 		}
@@ -698,18 +730,53 @@ public final class CatRealmRadarMobService {
 		return false;
 	}
 
+	private static @Nullable Component resolveSkeletonNameForEntity(
+			Entity entity,
+			Map<Integer, Component> skeletonNameByEntityId,
+			List<CatRealmDisplayItemResolver.SkeletonAnchor> skeletonAnchors
+	) {
+		if (skeletonNameByEntityId.isEmpty() && skeletonAnchors.isEmpty()) {
+			return null;
+		}
+		Entity vehicle = entity.getVehicle();
+		if (vehicle != null) {
+			Component direct = skeletonNameByEntityId.get(vehicle.getId());
+			if (direct != null) {
+				return direct;
+			}
+		}
+		for (Entity passenger : entity.getPassengers()) {
+			Component direct = skeletonNameByEntityId.get(passenger.getId());
+			if (direct != null) {
+				return direct;
+			}
+		}
+		AABB box = entity.getBoundingBox();
+		return CatRealmDisplayItemResolver.selectClosestSkeletonName(
+				entity.getX(),
+				entity.getY(),
+				entity.getZ(),
+				box.minX,
+				box.minY,
+				box.minZ,
+				box.maxX,
+				box.maxY,
+				box.maxZ,
+				skeletonAnchors
+		);
+	}
+
 	private static void rebuildRepresentatives(
+			ClientLevel level,
+			AABB scanBox,
 			List<Interaction> interactions,
 			Set<Integer> deadSkeletonIds,
-			List<Vec3Pos> deadSkeletonPositions
+			List<Vec3Pos> deadSkeletonPositions,
+			Map<Integer, Component> skeletonNameByEntityId,
+			List<CatRealmDisplayItemResolver.SkeletonAnchor> skeletonAnchors
 	) {
-		if (interactions.isEmpty()) {
-			if (!radarMobsByEntityId.isEmpty()) {
-				radarMobsByEntityId = Map.of();
-			}
-			return;
-		}
 		List<ConfirmedCandidate> confirmed = new ArrayList<>();
+		List<Vec3Pos> confirmedInteractionPositions = new ArrayList<>();
 		for (Interaction interaction : interactions) {
 			if (isAssociatedWithDeadSkeleton(interaction, deadSkeletonIds, deadSkeletonPositions)) {
 				continue;
@@ -724,6 +791,9 @@ public final class CatRealmRadarMobService {
 			}
 			Component resolvedName = resolveRadarMobName(mob, interaction.getCustomName());
 			if (resolvedName == null) {
+				resolvedName = resolveSkeletonNameForEntity(interaction, skeletonNameByEntityId, skeletonAnchors);
+			}
+			if (resolvedName == null) {
 				continue;
 			}
 			Entity vehicle = interaction.getVehicle();
@@ -734,7 +804,46 @@ public final class CatRealmRadarMobService {
 					vehicle != null ? vehicle.getId() : null,
 					resolvedName
 			));
+			confirmedInteractionPositions.add(new Vec3Pos(interaction.getX(), interaction.getY(), interaction.getZ()));
 		}
-		radarMobsByEntityId = selectRepresentatives(confirmed);
+
+		Map<Integer, Component> selected = selectRepresentatives(confirmed);
+		if (skeletonAnchors.isEmpty()) {
+			radarMobsByEntityId = selected;
+			return;
+		}
+
+		// Also label unnamed invisible LivingEntity summons when they carry a known skeleton without a confirmed Interaction.
+		List<LivingEntity> invisibleLiving = level.getEntitiesOfClass(
+				LivingEntity.class,
+				scanBox,
+				entity -> !(entity instanceof Player)
+						&& !(entity instanceof ArmorStand)
+						&& !entity.isRemoved()
+						&& entity.isInvisible()
+						&& !entity.isDeadOrDying()
+						&& entity.getCustomName() == null
+						&& !radarHiddenDeadEntityIds.contains(entity.getId())
+		);
+		if (invisibleLiving.isEmpty()) {
+			radarMobsByEntityId = selected;
+			return;
+		}
+		Map<Integer, Component> merged = null;
+		for (LivingEntity living : invisibleLiving) {
+			if (isAssociatedWithDeadSkeleton(living, deadSkeletonIds, deadSkeletonPositions)
+					|| isNearAny(living, confirmedInteractionPositions, DEAD_MOB_XZ_DIST_SQR, DEAD_MOB_Y_TOLERANCE)) {
+				continue;
+			}
+			Component skeletonName = resolveSkeletonNameForEntity(living, skeletonNameByEntityId, skeletonAnchors);
+			if (skeletonName == null) {
+				continue;
+			}
+			if (merged == null) {
+				merged = new HashMap<>(selected);
+			}
+			merged.putIfAbsent(living.getId(), skeletonName);
+		}
+		radarMobsByEntityId = merged != null ? Map.copyOf(merged) : selected;
 	}
 }

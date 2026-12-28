@@ -4,7 +4,6 @@ import cat.realm.gateway.api.MobLook;
 import ice.catrealmadditions.CatRealmAdditionsClient;
 import ice.catrealmadditions.mobhud.CatRealmDisplayItemResolver;
 import ice.catrealmadditions.mobhud.CatRealmMobLookService;
-import ice.catrealmadditions.mobhud.MobLookCache;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.Display;
@@ -46,7 +45,8 @@ public enum CatRealmJadeEntityProvider implements IEntityComponentProvider {
 		}
 		MobLook mob = looked.get();
 
-		Component displayName = MobLookCache.resolveName(mob, accessor.getEntity().getName());
+		Component displayName = CatRealmDisplayItemResolver.resolveMobName(mob, accessor.getEntity())
+				.orElseGet(() -> accessor.getEntity().getName());
 		Component title = IThemeHelper.get().title(displayName);
 		if (!tooltip.replace(JadeIds.CORE_OBJECT_NAME, title)) {
 			tooltip.add(0, title, JadeIds.CORE_OBJECT_NAME);

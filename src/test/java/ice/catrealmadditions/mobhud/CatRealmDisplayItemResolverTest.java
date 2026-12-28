@@ -4,10 +4,12 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.contents.TranslatableContents;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class CatRealmDisplayItemResolverTest {
@@ -111,11 +113,119 @@ class CatRealmDisplayItemResolverTest {
 	}
 
 	@Test
+	void resolvesBossTrialEntitySkeletonModelsAndPrefersClosestAvatar() {
+		assertEquals("boss_trial_banner", CatRealmDisplayItemResolver.extractEntitySkeletonId(
+				"minecraft:custom/entity_skeleton/avatar",
+				List.of("boss_trial_banner", "default", "idle", "stage_0", "flutter")
+		));
+		assertEquals("boss_trial_banner", CatRealmDisplayItemResolver.extractEntitySkeletonId(
+				"minecraft:custom/entity_skeleton/boss_trial_banner/banner",
+				null
+		));
+		assertEquals("boss_trial_axeman", CatRealmDisplayItemResolver.extractEntitySkeletonId(
+				"minecraft:custom/entity_skeleton/boss_trial_axeman/ax_head",
+				null
+		));
+		assertEquals("boss_trial_crossbowman", CatRealmDisplayItemResolver.extractEntitySkeletonId(
+				"minecraft:custom/entity_skeleton/boss_trial_crossbowman/body",
+				null
+		));
+		assertNull(CatRealmDisplayItemResolver.extractEntitySkeletonId("minecraft:custom/furniture/chair", null));
+		assertNull(CatRealmDisplayItemResolver.extractEntitySkeletonId("minecraft:custom/entity_skeleton/avatar", List.of()));
+
+		assertTrue(CatRealmDisplayItemResolver.isEntitySkeletonAvatarModelPath("minecraft:custom/entity_skeleton/avatar"));
+		assertFalse(CatRealmDisplayItemResolver.isEntitySkeletonAvatarModelPath("minecraft:custom/entity_skeleton/boss_trial_banner/banner"));
+
+		assertSkeletonKey("armageddon_demon", "jade.catrealm-additions.mob.armageddon_demon");
+		assertSkeletonKey("armageddon_divine", "jade.catrealm-additions.mob.armageddon_divine");
+		assertSkeletonKey("boss_trial_axeman", "jade.catrealm-additions.mob.boss_trial_axeman");
+		assertSkeletonKey("boss_trial_crossbowman", "jade.catrealm-additions.mob.boss_trial_crossbowman");
+		assertSkeletonKey("boss_trial_banner", "jade.catrealm-additions.mob.boss_trial_banner");
+		assertSkeletonKey("boss_trial_grand_banner", "jade.catrealm-additions.mob.boss_trial_grand_banner");
+		assertSkeletonKey("boss_trial_spear", "jade.catrealm-additions.mob.boss_trial_spear");
+		assertSkeletonKey("boss_trial_envoy_fire", "jade.catrealm-additions.mob.boss_trial_envoy_fire");
+		assertSkeletonKey("boss_trial_envoy_frost", "jade.catrealm-additions.mob.boss_trial_envoy_frost");
+		assertSkeletonKey("boss_trial_envoy_wind", "jade.catrealm-additions.mob.boss_trial_envoy_wind");
+		assertSkeletonKey("boss_trial_core_fire", "jade.catrealm-additions.mob.boss_trial_core_fire");
+		assertSkeletonKey("boss_trial_core_frost", "jade.catrealm-additions.mob.boss_trial_core_frost");
+		assertSkeletonKey("boss_trial_core_wind", "jade.catrealm-additions.mob.boss_trial_core_wind");
+		assertSkeletonKey("boss_trial_warlord", "jade.catrealm-additions.mob.boss_trial_warlord");
+		assertSkeletonKey("boss_trial_mage", "jade.catrealm-additions.mob.boss_trial_mage");
+		assertSkeletonKey("boss_trial_colossus", "jade.catrealm-additions.mob.boss_trial_colossus");
+		assertSkeletonKey("emergency_bouncer", "jade.catrealm-additions.mob.emergency_bouncer");
+		assertSkeletonKey("emergency_gorge", "jade.catrealm-additions.mob.emergency_gorge");
+		assertSkeletonKey("emergency_strider", "jade.catrealm-additions.mob.emergency_strider");
+		assertSkeletonKey("labyrinth_bonetrap", "jade.catrealm-additions.mob.labyrinth_bonetrap");
+		assertSkeletonKey("labyrinth_shadowtrap", "jade.catrealm-additions.mob.labyrinth_shadowtrap");
+		assertSkeletonKey("labyrinth_slagpuddle", "jade.catrealm-additions.mob.labyrinth_slagpuddle");
+		assertSkeletonKey("labyrinth_starfall", "jade.catrealm-additions.mob.labyrinth_starfall");
+		assertSkeletonKey("labyrinth_wardcage", "jade.catrealm-additions.mob.labyrinth_wardcage");
+		assertSkeletonKey("nekodragon_cat", "jade.catrealm-additions.mob.nekodragon_cat");
+		assertSkeletonKey("nekodragon_girl", "jade.catrealm-additions.mob.nekodragon_girl");
+		assertSkeletonKey("nekodragon_dragon", "jade.catrealm-additions.mob.nekodragon_dragon");
+		assertSkeletonKey("system_cat", "jade.catrealm-additions.mob.system_cat");
+
+		// Server-lang backed prefixes (labyrinth_*, labyrinth_creature_*, leisure_fishing_*)
+		assertServerSkeletonKey("labyrinth_bookmite", "entities.infinite_labyrinth.bookmite");
+		assertServerSkeletonKey("labyrinth_creature_crystal_cat", "creatures.infinite_labyrinth.crystal_cat");
+		assertServerSkeletonKey("leisure_fishing_anglerfish", "entities.leisure_fishing.anglerfish");
+		assertTrue(CatRealmDisplayItemResolver.resolveKnownEntitySkeletonId("labyrinth_bookmite", key -> false).isEmpty());
+		assertTrue(CatRealmDisplayItemResolver.resolveKnownEntitySkeletonId("unknown_custom_mob", key -> true).isEmpty());
+		assertTrue(CatRealmDisplayItemResolver.resolveKnownEntitySkeletonId(null).isEmpty());
+
+		Component axeman = Component.literal("斧兵");
+		Component banner = Component.literal("戰旗");
+		Component chosenWithAvatar = CatRealmDisplayItemResolver.selectClosestSkeletonName(
+				10.0, 64.0, 10.0,
+				9.6, 64.0, 9.6,
+				10.4, 65.8, 10.4,
+				List.of(
+						new CatRealmDisplayItemResolver.SkeletonAnchor(1, 10.05, 64.9, 10.05, false, banner),
+						new CatRealmDisplayItemResolver.SkeletonAnchor(2, 10.2, 64.0, 10.1, true, axeman),
+						new CatRealmDisplayItemResolver.SkeletonAnchor(3, 11.1, 64.0, 10.0, true, banner)
+				)
+		);
+		assertEquals(axeman, chosenWithAvatar);
+
+		Component chosenFromPart = CatRealmDisplayItemResolver.selectClosestSkeletonName(
+				10.0, 64.0, 10.0,
+				9.6, 64.0, 9.6,
+				10.4, 65.8, 10.4,
+				List.of(
+						new CatRealmDisplayItemResolver.SkeletonAnchor(4, 10.1, 65.0, 10.0, false, banner),
+						new CatRealmDisplayItemResolver.SkeletonAnchor(5, 13.0, 64.0, 10.0, true, axeman)
+				)
+		);
+		assertEquals(banner, chosenFromPart);
+
+		assertNull(CatRealmDisplayItemResolver.selectClosestSkeletonName(
+				10.0, 64.0, 10.0,
+				9.6, 64.0, 9.6,
+				10.4, 65.8, 10.4,
+				List.of(new CatRealmDisplayItemResolver.SkeletonAnchor(6, 15.0, 64.0, 10.0, true, banner))
+		));
+	}
+
+	@Test
 	void ignoresUnrelatedOrBlankPaths() {
 		assertTrue(CatRealmDisplayItemResolver.resolveKnownModelPath(null).isEmpty());
 		assertTrue(CatRealmDisplayItemResolver.resolveKnownModelPath("").isEmpty());
 		assertTrue(CatRealmDisplayItemResolver.resolveKnownModelPath("minecraft:paper").isEmpty());
 		assertTrue(CatRealmDisplayItemResolver.resolveKnownModelPath("custom/furniture/chair").isEmpty());
+	}
+
+	private static void assertSkeletonKey(String skeletonId, String expectedKey) {
+		Optional<Component> resolved = CatRealmDisplayItemResolver.resolveKnownEntitySkeletonId(skeletonId);
+		assertTrue(resolved.isPresent(), "Expected match for " + skeletonId);
+		assertTrue(resolved.get().getContents() instanceof TranslatableContents);
+		assertEquals(expectedKey, ((TranslatableContents) resolved.get().getContents()).getKey());
+	}
+
+	private static void assertServerSkeletonKey(String skeletonId, String expectedKey) {
+		Optional<Component> resolved = CatRealmDisplayItemResolver.resolveKnownEntitySkeletonId(skeletonId, expectedKey::equals);
+		assertTrue(resolved.isPresent(), "Expected server-lang match for " + skeletonId);
+		assertTrue(resolved.get().getContents() instanceof TranslatableContents);
+		assertEquals(expectedKey, ((TranslatableContents) resolved.get().getContents()).getKey());
 	}
 
 	private static void assertKey(String path, String expectedKey) {
