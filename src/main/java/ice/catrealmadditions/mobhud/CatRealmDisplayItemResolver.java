@@ -40,7 +40,8 @@ public final class CatRealmDisplayItemResolver {
 			new KnownModelRule("infinite_labyrinth/prop/pot", "jade.catrealm-additions.prop.labyrinth_pot"),
 			new KnownModelRule("infinite_labyrinth/prop/remains", "jade.catrealm-additions.prop.labyrinth_remains"),
 			new KnownModelRule("infinite_labyrinth/prop/fountain_dry", "jade.catrealm-additions.prop.labyrinth_fountain_dry"),
-			new KnownModelRule("infinite_labyrinth/prop/fountain", "jade.catrealm-additions.prop.labyrinth_fountain")
+			new KnownModelRule("infinite_labyrinth/prop/fountain", "jade.catrealm-additions.prop.labyrinth_fountain"),
+			new KnownModelRule("armageddon_war/crystal", "jade.catrealm-additions.prop.armageddon_crystal")
 	);
 
 	private static boolean initialized;

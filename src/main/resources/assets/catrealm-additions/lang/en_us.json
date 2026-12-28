@@ -139,6 +139,7 @@
   "jade.catrealm-additions.prop.labyrinth_fountain": "Fountain",
   "jade.catrealm-additions.prop.labyrinth_fountain_dry": "Fountain (Drained)",
   "jade.catrealm-additions.prop.mana_ball": "Mana Orb",
+  "jade.catrealm-additions.prop.armageddon_crystal": "Divine Crystal",
 
   "gui.catrealm-additions.config.wiki.enabled": "Enable Wiki Ponder",
   "gui.catrealm-additions.config.wiki.enabled.tooltip": "Show a Create-style Hold [W] to Ponder prompt beneath magic weapon and CatRealm item tooltips.",

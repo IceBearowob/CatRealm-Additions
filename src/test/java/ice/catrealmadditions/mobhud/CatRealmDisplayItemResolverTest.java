@@ -23,6 +23,7 @@ class CatRealmDisplayItemResolverTest {
 		assertKey("minecraft:custom/magic_system/mana_ball/s", "jade.catrealm-additions.prop.mana_ball");
 		assertKey("custom/magic_system/mana_ball/l", "jade.catrealm-additions.prop.mana_ball");
 		assertKey("magic_system/mana_ball", "jade.catrealm-additions.prop.mana_ball");
+		assertKey("minecraft:custom/armageddon_war/crystal", "jade.catrealm-additions.prop.armageddon_crystal");
 		assertTrue(CatRealmDisplayItemResolver.isManaBallModelPath("minecraft:custom/magic_system/mana_ball/s"));
 		assertFalse(CatRealmDisplayItemResolver.isManaBallModelPath("custom/furniture/chair"));
 	}

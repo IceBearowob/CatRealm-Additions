@@ -139,6 +139,7 @@
   "jade.catrealm-additions.prop.labyrinth_fountain": "泉水",
   "jade.catrealm-additions.prop.labyrinth_fountain_dry": "泉水（飲用後）",
   "jade.catrealm-additions.prop.mana_ball": "魔力球",
+  "jade.catrealm-additions.prop.armageddon_crystal": "神晶",
 
   "gui.catrealm-additions.config.wiki.enabled": "啟用 Wiki 思索連動",
   "gui.catrealm-additions.config.wiki.enabled.tooltip": "在魔法武器與貓域物品提示框底下顯示「按住[W]開始思索」提示，開啟遊戲內 Wiki 資訊。",
