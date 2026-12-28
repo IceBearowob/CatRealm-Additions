@@ -40,7 +40,13 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
 
 import java.text.DecimalFormat;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * Registers client-side commands under /catrealmadditions and /cradd.
@@ -248,27 +254,37 @@ public final class CatRealmCommands {
 				source.sendFeedback(prefix().append(Component.literal(
 						"目標非貓域自訂生物 (" + typeId + ", " + entity.getUUID() + ")"
 				).withStyle(ChatFormatting.GRAY)));
-				if (entity instanceof Display.ItemDisplay itemDisplay) {
-					sendItemDisplayDebug(source, itemDisplay);
-				} else if (entity.level() != null) {
-					java.util.List<Display.ItemDisplay> nearby = entity.level().getEntitiesOfClass(
-							Display.ItemDisplay.class,
-							entity.getBoundingBox().inflate(1.0)
-					);
-					for (Display.ItemDisplay display : nearby) {
-						sendItemDisplayDebug(source, display);
-					}
-				}
+				sendEntityMetaDebug(source, entity);
+				sendNearbyDisplayDebug(source, entity);
 				return;
 			}
 			MobLook mob = result.get();
+			Component rawMobName = mob.name();
 			Component name = MobLookCache.resolveName(mob, entity.getName());
 			DecimalFormat df = new DecimalFormat("0.##");
-			source.sendFeedback(prefix()
+			MutableComponent summary = prefix()
 					.append(Component.literal("生物: ").withStyle(ChatFormatting.WHITE))
-					.append(name)
-					.append(Component.literal(" | 血量: " + df.format(mob.health()) + " / " + df.format(mob.maxHealth())
-							+ " | 實體: " + typeId + " | UUID: " + mob.uuid()).withStyle(ChatFormatting.GRAY)));
+					.append(name);
+			if (rawMobName == null) {
+				summary.append(Component.literal(" (mob.name=null)").withStyle(ChatFormatting.YELLOW));
+			}
+			String uuidSuffix = entity.getUUID().equals(mob.uuid())
+					? " | UUID: " + mob.uuid()
+					: " | MobUUID: " + mob.uuid() + " | 目標UUID: " + entity.getUUID();
+			summary.append(Component.literal(" | 血量: " + df.format(mob.health()) + " / " + df.format(mob.maxHealth())
+					+ " | 實體: " + typeId + uuidSuffix).withStyle(ChatFormatting.GRAY));
+			source.sendFeedback(summary);
+			if (rawMobName == null) {
+				source.sendFeedback(Component.literal(
+						" - Gateway mob.name() = null（已退回實體預設名稱）"
+				).withStyle(ChatFormatting.YELLOW));
+			} else {
+				source.sendFeedback(Component.literal(
+						" - Gateway mob.name(): text=\"" + rawMobName.getString() + "\" | raw=" + rawMobName
+				).withStyle(ChatFormatting.DARK_GRAY));
+			}
+			sendEntityMetaDebug(source, entity);
+			sendNearbyDisplayDebug(source, entity);
 		});
 		return 1;
 	}
@@ -304,6 +320,144 @@ public final class CatRealmCommands {
 		return 1;
 	}
 
+	private static final int MAX_DEBUG_ITEM_DISPLAY_GROUPS = 3;
+	private static final int MAX_DEBUG_TEXT_DISPLAYS = 2;
+
+	private static void sendEntityMetaDebug(FabricClientCommandSource source, Entity entity) {
+		Component customName = entity.getCustomName();
+		Entity vehicle = entity.getVehicle();
+		List<Entity> passengers = entity.getPassengers();
+		if (customName == null && vehicle == null && passengers.isEmpty()) {
+			return;
+		}
+		StringBuilder sb = new StringBuilder(" - Entity:");
+		if (customName != null) {
+			sb.append(" customName=\"").append(customName.getString()).append("\" (").append(customName).append(")");
+		}
+		if (vehicle != null) {
+			sb.append(" vehicle=").append(BuiltInRegistries.ENTITY_TYPE.getKey(vehicle.getType()))
+					.append("(").append(vehicle.getUUID()).append(")");
+		}
+		if (!passengers.isEmpty()) {
+			sb.append(" passengers=").append(passengers.size()).append("[");
+			int shown = Math.min(passengers.size(), 4);
+			for (int i = 0; i < shown; i++) {
+				if (i > 0) {
+					sb.append(", ");
+				}
+				sb.append(BuiltInRegistries.ENTITY_TYPE.getKey(passengers.get(i).getType()));
+			}
+			if (passengers.size() > shown) {
+				sb.append(", ...");
+			}
+			sb.append("]");
+		}
+		source.sendFeedback(Component.literal(sb.toString()).withStyle(ChatFormatting.DARK_GRAY));
+	}
+
+	private static void sendNearbyDisplayDebug(FabricClientCommandSource source, Entity entity) {
+		if (entity instanceof Display.TextDisplay textDisplay) {
+			sendTextDisplayDebug(source, textDisplay);
+		} else if (entity.level() != null) {
+			List<Display.TextDisplay> nearbyTexts = entity.level().getEntitiesOfClass(
+					Display.TextDisplay.class,
+					entity.getBoundingBox().inflate(1.5, 2.5, 1.5)
+			);
+			Set<String> seenTexts = new LinkedHashSet<>();
+			int shown = 0;
+			for (Display.TextDisplay display : nearbyTexts) {
+				String plain = display.getText().getString();
+				if (plain.isBlank() || !seenTexts.add(plain)) {
+					continue;
+				}
+				if (shown < MAX_DEBUG_TEXT_DISPLAYS) {
+					sendTextDisplayDebug(source, display);
+					shown++;
+				}
+			}
+			if (seenTexts.size() > shown) {
+				source.sendFeedback(Component.literal(
+						" - TextDisplay: 其餘省略（共 " + seenTexts.size() + " 種不同文字）"
+				).withStyle(ChatFormatting.DARK_GRAY));
+			}
+		}
+
+		if (entity instanceof Display.ItemDisplay itemDisplay) {
+			sendItemDisplayDebug(source, itemDisplay);
+		} else if (entity.level() != null) {
+			List<Display.ItemDisplay> nearbyItems = entity.level().getEntitiesOfClass(
+					Display.ItemDisplay.class,
+					entity.getBoundingBox().inflate(1.0)
+			);
+			if (nearbyItems.size() == 1) {
+				sendItemDisplayDebug(source, nearbyItems.get(0));
+			} else if (!nearbyItems.isEmpty()) {
+				sendGroupedItemDisplayDebug(source, nearbyItems);
+			}
+		}
+	}
+
+	private static void sendGroupedItemDisplayDebug(FabricClientCommandSource source, List<Display.ItemDisplay> displays) {
+		Map<String, List<Display.ItemDisplay>> groups = new LinkedHashMap<>();
+		for (Display.ItemDisplay display : displays) {
+			groups.computeIfAbsent(itemDisplayGroupKey(display.getItemStack()), k -> new ArrayList<>()).add(display);
+		}
+
+		int shown = 0;
+		for (Map.Entry<String, List<Display.ItemDisplay>> entry : groups.entrySet()) {
+			if (shown >= MAX_DEBUG_ITEM_DISPLAY_GROUPS) {
+				break;
+			}
+			List<Display.ItemDisplay> members = entry.getValue();
+			if (members.size() == 1) {
+				sendItemDisplayDebug(source, members.get(0));
+			} else {
+				Set<String> sampleLeaves = new LinkedHashSet<>();
+				for (Display.ItemDisplay member : members) {
+					Identifier model = member.getItemStack().get(DataComponents.ITEM_MODEL);
+					if (model != null) {
+						String path = model.getPath();
+						int slash = path.lastIndexOf('/');
+						sampleLeaves.add(slash >= 0 ? path.substring(slash + 1) : path);
+					}
+					if (sampleLeaves.size() >= 3) {
+						break;
+					}
+				}
+				String suffix = sampleLeaves.isEmpty() ? "" : " (例: " + String.join(", ", sampleLeaves) + ")";
+				source.sendFeedback(Component.literal(
+						" - ItemDisplay (" + members.size() + "): " + entry.getKey() + suffix
+				).withStyle(ChatFormatting.GRAY));
+			}
+			shown++;
+		}
+		if (groups.size() > shown) {
+			source.sendFeedback(Component.literal(
+					" - ItemDisplay: 其餘省略（共 " + groups.size() + " 組 / " + displays.size() + " 個實體）"
+			).withStyle(ChatFormatting.DARK_GRAY));
+		}
+	}
+
+	private static String itemDisplayGroupKey(ItemStack stack) {
+		Identifier model = stack.get(DataComponents.ITEM_MODEL);
+		if (model != null) {
+			String path = model.getPath();
+			int slash = path.lastIndexOf('/');
+			if (slash > 0) {
+				return model.getNamespace() + ":" + path.substring(0, slash) + "/*";
+			}
+			return model.toString();
+		}
+		return BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
+	}
+
+	private static void sendTextDisplayDebug(FabricClientCommandSource source, Display.TextDisplay textDisplay) {
+		Component text = textDisplay.getText();
+		source.sendFeedback(Component.literal(
+				" - TextDisplay: \"" + text.getString().replace("\n", "\\n") + "\""
+		).withStyle(ChatFormatting.GRAY));
+	}
+
 	private static void sendItemDisplayDebug(FabricClientCommandSource source, Display.ItemDisplay itemDisplay) {
 		ItemStack stack = itemDisplay.getItemStack();
 		Identifier itemId = BuiltInRegistries.ITEM.getKey(stack.getItem());
@@ -311,14 +465,42 @@ public final class CatRealmCommands {
 		CustomModelData cmd = stack.get(DataComponents.CUSTOM_MODEL_DATA);
 		boolean explicitName = CatRealmDisplayItemResolver.hasExplicitName(stack);
 		Optional<Component> resolved = CatRealmDisplayItemResolver.resolve(itemDisplay);
-		MutableComponent info = Component.literal(" - ItemDisplay: item=" + itemId
-				+ ", item_model=" + model
-				+ ", cmd=" + cmd
-				+ ", explicitName=" + explicitName).withStyle(ChatFormatting.GRAY);
+		StringBuilder sb = new StringBuilder(" - ItemDisplay: item=").append(itemId);
+		if (model != null) {
+			sb.append(", model=").append(model);
+		}
+		String cmdSummary = formatCustomModelData(cmd);
+		if (!cmdSummary.isEmpty()) {
+			sb.append(", cmd=").append(cmdSummary);
+		}
+		if (explicitName) {
+			sb.append(", explicitName=true");
+		}
+		MutableComponent info = Component.literal(sb.toString()).withStyle(ChatFormatting.GRAY);
 		if (resolved.isPresent()) {
 			info.append(Component.literal(" -> ").withStyle(ChatFormatting.DARK_GRAY)).append(resolved.get());
 		}
 		source.sendFeedback(info);
+	}
+
+	private static String formatCustomModelData(@org.jspecify.annotations.Nullable CustomModelData cmd) {
+		if (cmd == null) {
+			return "";
+		}
+		List<String> parts = new ArrayList<>();
+		if (!cmd.strings().isEmpty()) {
+			parts.add("s=" + cmd.strings());
+		}
+		if (!cmd.floats().isEmpty()) {
+			parts.add("f=" + cmd.floats());
+		}
+		if (!cmd.flags().isEmpty()) {
+			parts.add("b=" + cmd.flags());
+		}
+		if (!cmd.colors().isEmpty()) {
+			parts.add("c=" + cmd.colors());
+		}
+		return parts.isEmpty() ? "" : String.join(" ", parts);
 	}
 
 	private static String formatSkipReason(@org.jspecify.annotations.Nullable String conflictModId, String officialModId) {
