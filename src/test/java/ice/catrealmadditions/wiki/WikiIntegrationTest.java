@@ -117,6 +117,12 @@ class WikiIntegrationTest {
 			assertNotNull(oreRefiningStone);
 			assertTrue(oreRefiningStone.itemObtainLines().getFirst().contains("1.36%"));
 
+			WikiData.ResolvedEntry infiniteDurabilityStone = index.resolveByKey("enchant_breakthrough.stone.infinite_durability");
+			assertNotNull(infiniteDurabilityStone);
+			String infiniteObtain = infiniteDurabilityStone.itemObtainLines().getFirst();
+			assertTrue(infiniteObtain.contains("天魔滅世"));
+			assertFalse(infiniteObtain.contains("1.36%"));
+
 			// Refining Plates (道具精煉板 / 劍精煉板): drop odds + target tools
 			WikiData.ResolvedEntry toolPlate = index.resolveByKey("enchant_breakthrough.plate.tool");
 			assertNotNull(toolPlate);
