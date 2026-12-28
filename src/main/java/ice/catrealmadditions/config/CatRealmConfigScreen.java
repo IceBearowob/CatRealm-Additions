@@ -4,6 +4,7 @@ import com.mojang.blaze3d.platform.InputConstants;
 import ice.catrealmadditions.compat.ModCompat;
 import ice.catrealmadditions.emoji.EmojiImageCache;
 import ice.catrealmadditions.gateway.CatRealmGatewayBridge;
+import ice.catrealmadditions.wiki.WikiDataManager;
 import ice.catrealmadditions.wiki.WikiPonderController;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
@@ -389,7 +390,7 @@ public final class CatRealmConfigScreen extends Screen {
 	private void populateChatTab(ConfigList list) {
 		list.addRow(headerEntry(Component.translatable("gui.catrealm-additions.config.section.chat_links")
 				.withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD)));
-		if (ModCompat.shouldSkipWhisperReply()) {
+		if (ModCompat.shouldSkipWhisperReply() || ModCompat.shouldSkipMailLinks()) {
 			list.addRow(headerEntry(Component.translatable("gui.catrealm-additions.config.locked.whisper_reply_mycompass")
 					.withStyle(ChatFormatting.YELLOW)));
 		}
@@ -555,6 +556,7 @@ public final class CatRealmConfigScreen extends Screen {
 		boolean itemsSkipped = CatRealmGatewayBridge.isItemsSkipped();
 		boolean emojisSkipped = CatRealmGatewayBridge.isEmojisSkipped();
 		boolean whisperSkipped = ModCompat.shouldSkipWhisperReply();
+		boolean mailSkipped = ModCompat.shouldSkipMailLinks();
 		boolean mobHudSkipped = ModCompat.shouldSkipMobHud();
 		boolean blocksSkipped = CatRealmGatewayBridge.isBlocksSkipped() || mobHudSkipped;
 		boolean specialActive = !itemsSkipped && this.draft.specialSync.enabled;
@@ -601,7 +603,7 @@ public final class CatRealmConfigScreen extends Screen {
 			this.chatPlayerUuidBtn.active = chatLinksActive && this.draft.chatLinks.playerLinks;
 		}
 		if (this.chatMailLinksBtn != null) {
-			this.chatMailLinksBtn.active = chatLinksActive;
+			this.chatMailLinksBtn.active = chatLinksActive && !mailSkipped;
 		}
 		if (this.chatWhisperReplyBtn != null) {
 			this.chatWhisperReplyBtn.active = chatLinksActive && !whisperSkipped;
@@ -649,23 +651,30 @@ public final class CatRealmConfigScreen extends Screen {
 		}
 
 		if (this.syncNowBtn != null) {
-			boolean canSync = CatRealmGatewayBridge.isGatewayReady()
-					&& (!itemsSkipped || !emojisSkipped
+			boolean canSyncGateway = CatRealmGatewayBridge.isGatewayReady()
+					&& (CatRealmGatewayBridge.needsItemsSync(this.draft) || !emojisSkipped
 					|| (!blocksSkipped && this.draft.mobHud.enabled && this.draft.mobHud.customBlocks));
-			this.syncNowBtn.active = canSync;
+			this.syncNowBtn.active = canSyncGateway || this.draft.wiki.enabled;
 		}
 		if (this.clearCacheBtn != null) {
-			this.clearCacheBtn.active = !emojisSkipped;
+			this.clearCacheBtn.active = !emojisSkipped || this.draft.wiki.enabled;
 		}
 	}
 
 	private void handleSyncNow() {
+		boolean wikiRequested = this.draft.wiki.enabled;
+		if (wikiRequested) {
+			WikiDataManager.get().refreshIndexAsync(true);
+		}
 		if (!CatRealmGatewayBridge.isGatewayReady()) {
-			setFeedback(Component.translatable("gui.catrealm-additions.config.feedback.not_connected")
-					.withStyle(ChatFormatting.RED));
+			setFeedback(Component.translatable(
+					wikiRequested
+							? "gui.catrealm-additions.config.feedback.sync_requested"
+							: "gui.catrealm-additions.config.feedback.not_connected"
+			).withStyle(wikiRequested ? ChatFormatting.GREEN : ChatFormatting.RED));
 			return;
 		}
-		if (CatRealmGatewayBridge.requestConfiguredSections()) {
+		if (CatRealmGatewayBridge.requestConfiguredSections() || wikiRequested) {
 			setFeedback(Component.translatable("gui.catrealm-additions.config.feedback.sync_requested")
 					.withStyle(ChatFormatting.GREEN));
 		} else {
@@ -675,7 +684,8 @@ public final class CatRealmConfigScreen extends Screen {
 	}
 
 	private void handleClearCache() {
-		int deleted = EmojiImageCache.get().clearAllCaches();
+		int deleted = (!CatRealmGatewayBridge.isEmojisSkipped() ? EmojiImageCache.get().clearAllCaches() : 0)
+				+ WikiDataManager.get().clearCaches();
 		setFeedback(Component.translatable("gui.catrealm-additions.config.feedback.cache_cleared", deleted)
 				.withStyle(ChatFormatting.GREEN));
 	}

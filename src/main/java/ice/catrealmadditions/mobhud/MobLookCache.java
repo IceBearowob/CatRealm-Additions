@@ -57,6 +57,8 @@ public final class MobLookCache {
 		}
 	}
 
+	private static final long EVICT_SWEEP_INTERVAL_MS = 5_000L;
+
 	private final LookupBackend backend;
 	private final LongSupplier clockMs;
 	private final long negativeCacheTtlMs;
@@ -65,6 +67,7 @@ public final class MobLookCache {
 	private final LinkedHashMap<UUID, Entry> entries = new LinkedHashMap<>(64, 0.75f, true);
 	private boolean unsupported;
 	private long generation;
+	private long lastEvictAtMs;
 
 	public MobLookCache(LookupBackend backend) {
 		this(backend, System::currentTimeMillis);
@@ -128,9 +131,15 @@ public final class MobLookCache {
 	 */
 	public synchronized Optional<MobLook> getOrRequest(UUID uuid, long refreshIntervalMs) {
 		long now = this.clockMs.getAsLong();
-		evictExpired(now);
+		if (now - this.lastEvictAtMs >= EVICT_SWEEP_INTERVAL_MS) {
+			evictExpired(now);
+		}
 
 		Entry entry = this.entries.get(uuid);
+		if (entry != null && isExpired(entry, now)) {
+			this.entries.remove(uuid);
+			entry = null;
+		}
 		if (entry != null) {
 			entry.lastAccessedAtMs = now;
 		}
@@ -158,6 +167,7 @@ public final class MobLookCache {
 		this.generation++;
 		this.entries.clear();
 		this.unsupported = false;
+		this.lastEvictAtMs = 0L;
 	}
 
 	public synchronized Snapshot getSnapshot() {
@@ -272,6 +282,7 @@ public final class MobLookCache {
 	}
 
 	private void evictExpired(long now) {
+		this.lastEvictAtMs = now;
 		Iterator<Map.Entry<UUID, Entry>> iterator = this.entries.entrySet().iterator();
 		while (iterator.hasNext()) {
 			Entry entry = iterator.next().getValue();

@@ -5,6 +5,7 @@ import cat.realm.gateway.api.CustomBlock;
 import cat.realm.gateway.api.CustomItem;
 import cat.realm.gateway.api.Emoji;
 import ice.catrealmadditions.CatRealmAdditionsClient;
+import ice.catrealmadditions.compat.ModCompat;
 import ice.catrealmadditions.config.CatRealmConfig;
 import ice.catrealmadditions.mobhud.CatRealmMobLookService;
 import ice.catrealmadditions.mobhud.CatRealmRadarMobService;
@@ -101,6 +102,7 @@ public final class CatRealmGatewayBridge {
 
 	private static boolean initialized;
 	private static volatile boolean gatewayReady;
+	private static volatile boolean specialSyncSkipped;
 	private static final SectionSlot ITEMS = new SectionSlot("items");
 	private static final SectionSlot EMOJIS = new SectionSlot("emojis");
 	private static final SectionSlot BLOCKS = new SectionSlot("blocks");
@@ -135,7 +137,9 @@ public final class CatRealmGatewayBridge {
 			return;
 		}
 		initialized = true;
-		ITEMS.configureSkipped(skipItems);
+		// Keep Gateway items requestable even when Creative Tabs are skipped: Wiki and Xaero radar still index items,
+		// and CatrealmGateway deduplicates section requests across mods within a 30s window.
+		specialSyncSkipped = skipItems;
 		EMOJIS.configureSkipped(skipEmojis);
 		BLOCKS.configureSkipped(skipBlocks);
 
@@ -156,15 +160,13 @@ public final class CatRealmGatewayBridge {
 			CatRealmAdditionsClient.LOGGER.info("[CRAdd] CatrealmGateway closed; cleared synced data.");
 		});
 
-		if (!ITEMS.skipped) {
-			gateway.items().onLoaded(() -> {
-				List<CustomItem> items = gateway.items().all();
-				ITEMS.onLoaded();
-				if (itemsLoadedHandler != null) {
-					itemsLoadedHandler.accept(items);
-				}
-			});
-		}
+		gateway.items().onLoaded(() -> {
+			List<CustomItem> items = gateway.items().all();
+			ITEMS.onLoaded();
+			if (itemsLoadedHandler != null) {
+				itemsLoadedHandler.accept(items);
+			}
+		});
 
 		if (!EMOJIS.skipped) {
 			gateway.emojis().onLoaded(() -> {
@@ -192,7 +194,14 @@ public final class CatRealmGatewayBridge {
 	}
 
 	public static boolean isItemsSkipped() {
-		return ITEMS.skipped;
+		return specialSyncSkipped || ModCompat.shouldSkipSpecialSync();
+	}
+
+	public static boolean needsItemsSync(CatRealmConfig config) {
+		return (!isItemsSkipped() && config.specialSync.enabled)
+				|| config.wiki.enabled
+				|| (!ModCompat.shouldSkipMobHud() && config.mobHud.enabled)
+				|| (ModCompat.isXaeroMinimapLoaded() && config.xaeroRadar.enabled && config.xaeroRadar.showFurniture);
 	}
 
 	public static boolean isEmojisSkipped() {
@@ -230,7 +239,7 @@ public final class CatRealmGatewayBridge {
 	public static boolean requestConfiguredSections() {
 		CatRealmConfig config = CatRealmConfig.get();
 		boolean requested = false;
-		if (!ITEMS.skipped && config.specialSync.enabled) {
+		if (needsItemsSync(config)) {
 			requestItems();
 			requested = true;
 		}

@@ -154,6 +154,9 @@ public final class CatRealmCommands {
 		}
 		CatRealmConfig.ChatLinksConfig chatCfg = CatRealmConfig.get().chatLinks;
 		GatewayPlayerIndex.Snapshot playerSnap = GatewayPlayerIndex.getSnapshot();
+		String mailStatus = ModCompat.shouldSkipMailLinks()
+				? "已略過（MyCompass）"
+				: (chatCfg.mailLinks ? "開" : "關");
 		String whisperStatus = ModCompat.shouldSkipWhisperReply()
 				? "已略過（MyCompass）"
 				: (chatCfg.whisperReply ? "開" : "關");
@@ -161,7 +164,7 @@ public final class CatRealmCommands {
 				" - ChatLinks: " + (chatCfg.enabled ? "啟用" : "停用")
 						+ "（指令 " + (chatCfg.commandLinks ? "開" : "關")
 						+ " / 玩家 " + (chatCfg.playerLinks ? "開" : "關")
-						+ " / 郵件 " + (chatCfg.mailLinks ? "開" : "關")
+						+ " / 郵件 " + mailStatus
 						+ " / 私訊 " + whisperStatus
 						+ " / Gateway 玩家索引 " + playerSnap.playerCount() + " 人）"
 		).withStyle(ChatFormatting.GRAY));

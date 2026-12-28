@@ -231,9 +231,11 @@ public final class CatRealmConfig {
 			if (specialChanged) {
 				SpecialSyncManager.scheduleCreativeTabRebuild();
 			}
-			if (!previous.specialSync.enabled && current.specialSync.enabled && CatRealmGatewayBridge.isGatewayReady()) {
-				CatRealmGatewayBridge.requestItems();
-			}
+		}
+		if (!CatRealmGatewayBridge.needsItemsSync(previous)
+				&& CatRealmGatewayBridge.needsItemsSync(current)
+				&& CatRealmGatewayBridge.isGatewayReady()) {
+			CatRealmGatewayBridge.requestItems();
 		}
 
 		if (!CatRealmGatewayBridge.isEmojisSkipped()) {

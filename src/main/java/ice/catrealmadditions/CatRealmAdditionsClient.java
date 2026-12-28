@@ -69,6 +69,7 @@ public final class CatRealmAdditionsClient implements ClientModInitializer {
 		String emojiConflict = ModCompat.getEmojiSyncConflictModId();
 		String mobHudConflict = ModCompat.getMobHudConflictModId();
 		String whisperConflict = ModCompat.getWhisperReplyConflictModId();
+		String mailConflict = ModCompat.getMailLinksConflictModId();
 
 		boolean skipSpecialSync = specialConflict != null;
 		boolean skipEmojiSync = emojiConflict != null;
@@ -101,8 +102,9 @@ public final class CatRealmAdditionsClient implements ClientModInitializer {
 
 		CatRealmRadarMobService.init();
 
-		if (whisperConflict != null) {
-			LOGGER.info("[CRAdd] Detected mod '{}'; disabling whisper quick-reply button while keeping compatible chat links.", whisperConflict);
+		if (whisperConflict != null || mailConflict != null) {
+			String chatConflict = mailConflict != null ? mailConflict : whisperConflict;
+			LOGGER.info("[CRAdd] Detected mod '{}'; disabling mail links and whisper quick-reply while keeping compatible chat links.", chatConflict);
 		}
 
 		CatRealmGatewayBridge.init(skipSpecialSync, skipEmojiSync, skipMobHud);

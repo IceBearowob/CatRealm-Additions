@@ -100,7 +100,9 @@ public final class WikiPonderController {
 
 			WikiData.ResolvedEntry entry = resolvedOpt.get();
 			long now = System.currentTimeMillis();
-			hoveredStack = stack.copy();
+			if (hoveredStack == null || !ItemStack.isSameItemSameComponents(hoveredStack, stack)) {
+				hoveredStack = stack.copy();
+			}
 			hoveredEntry = entry;
 			lastTooltipSeenMs = now;
 

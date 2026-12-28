@@ -153,10 +153,14 @@ public final class CatRealmDisplayItemResolver {
 		}
 		initialized = true;
 
-		// Passively index Gateway items whenever loaded (works even when official special_sync is installed).
+		// Passively index Gateway items whenever loaded (works even when official special_sync / MyCompass is installed).
 		CatrealmGateway gateway = CatrealmGateway.get();
 		gateway.items().onLoaded(() -> rebuildIndex(gateway.items().all()));
 		gateway.onClosed(CatRealmDisplayItemResolver::clear);
+		List<CustomItem> existing = gateway.items().all();
+		if (!existing.isEmpty()) {
+			rebuildIndex(existing);
+		}
 	}
 
 	public static void clear() {
@@ -745,6 +749,7 @@ public final class CatRealmDisplayItemResolver {
 		}
 		byItemModel = Map.copyOf(nextModels);
 		byCustomModelData = Map.copyOf(nextCmd);
+		CatRealmRadarMobService.markDirty();
 	}
 
 	public static boolean hasExplicitName(ItemStack stack) {

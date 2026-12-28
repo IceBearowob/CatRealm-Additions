@@ -471,6 +471,14 @@ class ChatComponentTransformerTest {
 		Component inviteOut = TRANSFORMER.transform(inviteMail, ChatLinkContext.create(cfg, inviteMail.getString(), samplePlayers()));
 		assertTrue(collectLeaves(inviteOut, Style.EMPTY).stream()
 				.allMatch(s -> inviteClick.equals(s.style().getClickEvent())));
+
+		// 4. Plain mail notification skips built-in /mail click under MyCompass while keeping sender player link
+		Component plainMail = Component.literal("收到了由 'MohDragon' 發送來的新郵件 [哈囉]");
+		Component plainMailOut = TRANSFORMER.transform(plainMail, ChatLinkContext.create(cfg, plainMail.getString(), samplePlayers()));
+		List<LeafSpan> plainMailLeaves = collectLeaves(plainMailOut, Style.EMPTY);
+		assertRunCommand(plainMailLeaves, "MohDragon", "/player show MohDragon");
+		assertTrue(plainMailLeaves.stream().noneMatch(s ->
+				s.style().getClickEvent() instanceof ClickEvent.RunCommand run && "/mail".equals(run.command())));
 	}
 
 	private static LeafSpan findGlyphLeaf(Component component, String glyph) {

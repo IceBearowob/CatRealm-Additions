@@ -95,15 +95,10 @@ public final class WikiItemResolver {
 				if (gatewayByName != null) {
 					return Optional.of(gatewayByName);
 				}
-				// Also check magic weapon names directly (works even before Gateway items finish syncing)
-				for (WikiData.MagicWeapon weapon : index.magicWeapons().values()) {
-					if (normalizedName.equals(normalizeDisplayName(weapon.name()))) {
-						return Optional.of(WikiData.ResolvedEntry.forWeapon(
-								weapon,
-								index.pages().get(weapon.pagePath()),
-								index.baseUrl()
-						));
-					}
+				// O(1) fallback across all Wiki weapons and items (works offline or before Gateway items sync)
+				WikiData.ResolvedEntry wikiByName = index.resolveByNormalizedName(normalizedName);
+				if (wikiByName != null) {
+					return Optional.of(wikiByName);
 				}
 			}
 		}
@@ -144,7 +139,10 @@ public final class WikiItemResolver {
 			return index.resolveByKey(aliasKey);
 		}
 		for (Map.Entry<String, String> entry : index.modelAliases().entrySet()) {
-			if (normalized.endsWith("/" + entry.getKey())) {
+			String alias = entry.getKey();
+			if (normalized.length() > alias.length()
+					&& normalized.charAt(normalized.length() - alias.length() - 1) == '/'
+					&& normalized.endsWith(alias)) {
 				return index.resolveByKey(entry.getValue());
 			}
 		}

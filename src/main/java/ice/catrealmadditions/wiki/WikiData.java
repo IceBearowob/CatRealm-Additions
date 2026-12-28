@@ -9,6 +9,7 @@ import org.jspecify.annotations.Nullable;
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -106,12 +107,14 @@ public final class WikiData {
 			Map<String, MagicWeapon> magicWeapons,
 			Map<String, PageDoc> pages,
 			Map<String, ItemDoc> items,
-			Map<String, String> modelAliases
+			Map<String, String> modelAliases,
+			Map<String, String> keysByNormalizedName
 	) {
 		public static final WikiIndex EMPTY = new WikiIndex(
 				1,
 				"",
 				DEFAULT_BASE_URL,
+				Map.of(),
 				Map.of(),
 				Map.of(),
 				Map.of(),
@@ -139,6 +142,13 @@ public final class WikiData {
 				return ResolvedEntry.forItem(item, page, baseUrl);
 			}
 			return null;
+		}
+
+		public @Nullable ResolvedEntry resolveByNormalizedName(@Nullable String normalizedName) {
+			if (normalizedName == null || normalizedName.isEmpty()) {
+				return null;
+			}
+			return resolveByKey(keysByNormalizedName.get(normalizedName));
 		}
 	}
 
@@ -305,6 +315,7 @@ public final class WikiData {
 		Map<String, PageDoc> pages = parsePages(root.getAsJsonObject("pages"));
 		Map<String, ItemDoc> items = parseItems(root.getAsJsonObject("items"), elements);
 		Map<String, String> modelAliases = parseStringMap(root.getAsJsonObject("modelAliases"));
+		Map<String, String> keysByNormalizedName = buildNormalizedNameIndex(weapons, items);
 
 		return new WikiIndex(
 				schemaVersion,
@@ -314,8 +325,29 @@ public final class WikiData {
 				Collections.unmodifiableMap(weapons),
 				Collections.unmodifiableMap(pages),
 				Collections.unmodifiableMap(items),
-				Collections.unmodifiableMap(modelAliases)
+				Collections.unmodifiableMap(modelAliases),
+				keysByNormalizedName
 		);
+	}
+
+	private static Map<String, String> buildNormalizedNameIndex(
+			Map<String, MagicWeapon> weapons,
+			Map<String, ItemDoc> items
+	) {
+		Map<String, String> index = new HashMap<>(weapons.size() + items.size());
+		for (MagicWeapon weapon : weapons.values()) {
+			String normalized = WikiItemResolver.normalizeDisplayName(weapon.name());
+			if (!normalized.isEmpty()) {
+				index.putIfAbsent(normalized, weapon.itemKey());
+			}
+		}
+		for (ItemDoc item : items.values()) {
+			String normalized = WikiItemResolver.normalizeDisplayName(item.name());
+			if (!normalized.isEmpty()) {
+				index.putIfAbsent(normalized, item.itemKey());
+			}
+		}
+		return Map.copyOf(index);
 	}
 
 	private static Map<String, ElementMeta> parseElements(@Nullable JsonObject obj) {

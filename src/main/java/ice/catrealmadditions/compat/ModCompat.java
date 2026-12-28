@@ -125,4 +125,18 @@ public final class ModCompat {
 	public static boolean shouldSkipWhisperReply() {
 		return getWhisperReplyConflictModId() != null;
 	}
+
+	/**
+	 * MyCompass handles mail notification clicks; skip built-in {@code /mail} link rewriting when loaded.
+	 */
+	public static @Nullable String getMailLinksConflictModId() {
+		if (isMyCompassLoaded()) {
+			return MYCOMPASS_MOD_ID;
+		}
+		return null;
+	}
+
+	public static boolean shouldSkipMailLinks() {
+		return getMailLinksConflictModId() != null;
+	}
 }

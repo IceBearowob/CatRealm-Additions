@@ -247,6 +247,32 @@ class WikiIntegrationTest {
 						WikiItemResolver.normalizeModelPath("magic_system/orb/fire_ice")
 				)
 		);
+
+		WikiData.WikiIndex index = WikiData.parse("""
+				{
+				  "schemaVersion": 7,
+				  "magicWeapons": {
+				    "magic_system.weapon.astral_compass": {
+				      "key": "astral_compass",
+				      "itemKey": "magic_system.weapon.astral_compass",
+				      "name": "星界羅盤",
+				      "pagePath": "/items/magic-weapons.html",
+				      "skills": []
+				    }
+				  },
+				  "items": {
+				    "catrealm.command_proxy": {
+				      "itemKey": "catrealm.command_proxy",
+				      "name": "指令代理器",
+				      "pagePath": "/items/command-proxy.html"
+				    }
+				  }
+				}
+				""");
+		assertEquals("magic_system.weapon.astral_compass",
+				index.resolveByNormalizedName(WikiItemResolver.normalizeDisplayName("星界羅盤 ★★★★★")).itemKey());
+		assertEquals("catrealm.command_proxy",
+				index.resolveByNormalizedName(WikiItemResolver.normalizeDisplayName("指令代理器")).itemKey());
 	}
 
 	@Test

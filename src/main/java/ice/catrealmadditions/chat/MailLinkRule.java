@@ -1,5 +1,6 @@
 package ice.catrealmadditions.chat;
 
+import ice.catrealmadditions.compat.ModCompat;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
@@ -21,7 +22,7 @@ public final class MailLinkRule implements ChatLinkRule {
 
 	@Override
 	public List<ChatLinkMatch> findMatches(String text, ChatLinkContext context) {
-		if (!context.config().mailLinks || !context.mailNotification()) {
+		if (!context.config().mailLinks || !context.mailNotification() || ModCompat.shouldSkipMailLinks()) {
 			return List.of();
 		}
 

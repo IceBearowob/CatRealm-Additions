@@ -1,5 +1,7 @@
 package ice.catrealmadditions.compat;
 
+import ice.catrealmadditions.config.CatRealmConfig;
+import ice.catrealmadditions.gateway.CatRealmGatewayBridge;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -25,14 +27,16 @@ class ModCompatTest {
 		assertFalse(ModCompat.shouldSkipEmojiSync());
 		assertFalse(ModCompat.shouldSkipMobHud());
 		assertFalse(ModCompat.shouldSkipWhisperReply());
+		assertFalse(ModCompat.shouldSkipMailLinks());
 		assertNull(ModCompat.getSpecialSyncConflictModId());
 		assertNull(ModCompat.getEmojiSyncConflictModId());
 		assertNull(ModCompat.getMobHudConflictModId());
 		assertNull(ModCompat.getWhisperReplyConflictModId());
+		assertNull(ModCompat.getMailLinksConflictModId());
 	}
 
 	@Test
-	void myCompassDisablesSpecialEmojiMobHudAndWhisperReply() {
+	void myCompassDisablesSpecialEmojiMobHudMailAndWhisperReply() {
 		ModCompat.setModLoadedCheckerForTest(Set.of(ModCompat.MYCOMPASS_MOD_ID)::contains);
 
 		assertTrue(ModCompat.isMyCompassLoaded());
@@ -40,10 +44,12 @@ class ModCompatTest {
 		assertTrue(ModCompat.shouldSkipEmojiSync());
 		assertTrue(ModCompat.shouldSkipMobHud());
 		assertTrue(ModCompat.shouldSkipWhisperReply());
+		assertTrue(ModCompat.shouldSkipMailLinks());
 		assertEquals(ModCompat.MYCOMPASS_MOD_ID, ModCompat.getSpecialSyncConflictModId());
 		assertEquals(ModCompat.MYCOMPASS_MOD_ID, ModCompat.getEmojiSyncConflictModId());
 		assertEquals(ModCompat.MYCOMPASS_MOD_ID, ModCompat.getMobHudConflictModId());
 		assertEquals(ModCompat.MYCOMPASS_MOD_ID, ModCompat.getWhisperReplyConflictModId());
+		assertEquals(ModCompat.MYCOMPASS_MOD_ID, ModCompat.getMailLinksConflictModId());
 	}
 
 	@Test
@@ -88,6 +94,7 @@ class ModCompatTest {
 		assertTrue(ModCompat.shouldSkipMobHud());
 		assertEquals(ModCompat.OFFICIAL_SPECIAL_SYNC_MOD_ID, ModCompat.getMobHudConflictModId());
 		assertFalse(ModCompat.shouldSkipWhisperReply());
+		assertFalse(ModCompat.shouldSkipMailLinks());
 
 		ModCompat.setModLoadedCheckerForTest(Set.of(
 				ModCompat.OFFICIAL_EMOJI_SYNC_MOD_ID
@@ -98,5 +105,27 @@ class ModCompatTest {
 		assertEquals(ModCompat.OFFICIAL_EMOJI_SYNC_MOD_ID, ModCompat.getEmojiSyncConflictModId());
 		assertFalse(ModCompat.shouldSkipMobHud());
 		assertFalse(ModCompat.shouldSkipWhisperReply());
+		assertFalse(ModCompat.shouldSkipMailLinks());
+	}
+
+	@Test
+	void gatewayItemsStillSyncForWikiAndXaeroWhenSpecialSyncOrMyCompassLoaded() {
+		ModCompat.setModLoadedCheckerForTest(Set.of(
+				ModCompat.MYCOMPASS_MOD_ID,
+				ModCompat.XAERO_MINIMAP_MOD_ID
+		)::contains);
+
+		CatRealmConfig cfg = new CatRealmConfig();
+		assertTrue(CatRealmGatewayBridge.needsItemsSync(cfg));
+
+		cfg.wiki.enabled = false;
+		assertTrue(CatRealmGatewayBridge.needsItemsSync(cfg));
+
+		cfg.xaeroRadar.showFurniture = false;
+		assertFalse(CatRealmGatewayBridge.needsItemsSync(cfg));
+
+		ModCompat.setModLoadedCheckerForTest(Set.of(ModCompat.OFFICIAL_SPECIAL_SYNC_MOD_ID)::contains);
+		cfg.wiki.enabled = true;
+		assertTrue(CatRealmGatewayBridge.needsItemsSync(cfg));
 	}
 }
