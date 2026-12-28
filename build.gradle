@@ -1,5 +1,6 @@
 plugins {
 	id 'net.fabricmc.fabric-loom' version "${loom_version}"
+	id 'com.gradleup.shadow' version '9.6.1'
 }
 
 repositories {
@@ -33,6 +34,10 @@ loom {
 	}
 }
 
+configurations {
+	shade
+}
+
 dependencies {
 	// To change the versions see the gradle.properties file
 	minecraft "com.mojang:minecraft:${project.minecraft_version}"
@@ -45,9 +50,11 @@ dependencies {
 	implementation "cat.realm:CatrealmGateway:${project.catrealm_gateway_version}"
 	include "cat.realm:CatrealmGateway:${project.catrealm_gateway_version}"
 
-	// Pure-Java H.264 Baseline MP4 decoder (bundled via Fabric Jar-in-Jar)
+	// Pure-Java H.264 Baseline MP4 decoder (minimized & relocated via Shadow)
 	implementation "org.jcodec:jcodec:${project.jcodec_version}"
-	include "org.jcodec:jcodec:${project.jcodec_version}"
+	shade("org.jcodec:jcodec:${project.jcodec_version}") {
+		transitive = false
+	}
 
 	// Optional Mod Menu integration (compile-only soft dependency)
 	compileOnly "com.terraformersmc:modmenu:${project.modmenu_version}"
@@ -88,10 +95,31 @@ java {
 }
 
 jar {
+	archiveClassifier = 'dev-slim'
 	def projectName = project.name
 	inputs.property "projectName", projectName
 
 	from("LICENSE") {
 		rename { "${it}_$projectName"}
 	}
+}
+
+shadowJar {
+	dependsOn tasks.jar
+	archiveClassifier = ''
+	configurations = [project.configurations.shade]
+	duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+
+	// Replace default mainSpec sourcePaths with Loom's jar so patched fabric.mod.json,
+	// META-INF/jars/* (CatrealmGateway), and LICENSE stay intact while keeping Shadow's dependency spec
+	mainSpec.sourcePaths.clear()
+	from(zipTree(tasks.jar.archiveFile))
+
+	minimize()
+	relocate 'org.jcodec', 'ice.catrealmadditions.shaded.jcodec'
+	exclude 'META-INF/maven/**'
+}
+
+assemble {
+	dependsOn tasks.shadowJar
 }
