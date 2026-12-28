@@ -36,15 +36,21 @@ class CatRealmDisplayItemResolverTest {
 		assertTrue(CatRealmDisplayItemResolver.isVisualEffectModelPath("minecraft:custom/magic_fx/glow_tail"));
 		assertTrue(CatRealmDisplayItemResolver.isVisualEffectModelPath("minecraft:custom/spell_fx/b/bb_shot54"));
 		assertTrue(CatRealmDisplayItemResolver.isVisualEffectModelPath("minecraft:custom/spell_fx/b/bb_tail5"));
+		assertTrue(CatRealmDisplayItemResolver.isVisualEffectModelPath("minecraft:custom/battle_fx/ash_bank"));
+		assertTrue(CatRealmDisplayItemResolver.isVisualEffectModelPath("minecraft:custom/emergency_fx/warn"));
+		assertTrue(CatRealmDisplayItemResolver.isVisualEffectModelPath("minecraft:custom/boss_trial_fx/fire_zone"));
 		assertFalse(CatRealmDisplayItemResolver.isVisualEffectModelPath("minecraft:custom/magic_system/mana_ball/s"));
 		assertFalse(CatRealmDisplayItemResolver.isVisualEffectModelPath("custom/furniture/ring_chair"));
 
 		assertTrue(CatRealmDisplayItemResolver.isMagicCircleCenterModelPath("minecraft:custom/magic_fx/sigil_2"));
 		assertTrue(CatRealmDisplayItemResolver.isMagicCircleCenterModelPath("minecraft:custom/magic_fx/disc_l"));
 		assertTrue(CatRealmDisplayItemResolver.isMagicCircleCenterModelPath("minecraft:custom/magic_fx/ring_l"));
+		assertTrue(CatRealmDisplayItemResolver.isMagicCircleCenterModelPath("minecraft:custom/magic_fx/rune_l"));
+		assertFalse(CatRealmDisplayItemResolver.isMagicCircleCenterModelPath("minecraft:custom/magic_fx/sigil_fill"));
 		assertEquals(0, CatRealmDisplayItemResolver.magicCircleCenterModelPriority("minecraft:custom/magic_fx/sigil_2"));
 		assertEquals(1, CatRealmDisplayItemResolver.magicCircleCenterModelPriority("minecraft:custom/magic_fx/disc_l"));
 		assertEquals(2, CatRealmDisplayItemResolver.magicCircleCenterModelPriority("minecraft:custom/magic_fx/ring_l"));
+		assertEquals(2, CatRealmDisplayItemResolver.magicCircleCenterModelPriority("minecraft:custom/magic_fx/rune_s"));
 
 		assertFalse(CatRealmDisplayItemResolver.isMagicCircleCenterModelPath("minecraft:custom/magic_fx/glow_tail"));
 		assertFalse(CatRealmDisplayItemResolver.isMagicCircleCenterModelPath("minecraft:custom/spell_fx/b/bb_shot54"));
@@ -57,13 +63,47 @@ class CatRealmDisplayItemResolverTest {
 				CatRealmDisplayItemResolver.classifySpellEffectModelPath("minecraft:custom/spell_fx/a/r70a"));
 		assertEquals(CatRealmDisplayItemResolver.SpellEffectCategory.MAGIC_SUMMON,
 				CatRealmDisplayItemResolver.classifySpellEffectModelPath("minecraft:custom/spell_fx/a/r70ahand"));
+		assertEquals(CatRealmDisplayItemResolver.SpellEffectCategory.MAGIC_SUMMON,
+				CatRealmDisplayItemResolver.classifySpellEffectModelPath("minecraft:custom/spell_fx/a/r2d"));
+		assertEquals(CatRealmDisplayItemResolver.SpellEffectCategory.MAGIC_SUMMON,
+				CatRealmDisplayItemResolver.classifySpellEffectModelPath("minecraft:custom/spell_fx/a/r2dl"));
+		assertEquals(CatRealmDisplayItemResolver.SpellEffectCategory.MAGIC_SUMMON,
+				CatRealmDisplayItemResolver.classifySpellEffectModelPath("minecraft:custom/spell_fx/a/rodarc"));
+		assertEquals(CatRealmDisplayItemResolver.SpellEffectCategory.MAGIC_SUMMON,
+				CatRealmDisplayItemResolver.classifySpellEffectModelPath("minecraft:custom/magic_fx/beast"));
 		assertEquals(0, CatRealmDisplayItemResolver.spellEffectModelPartPriority("minecraft:custom/spell_fx/a/r70a"));
 		assertEquals(1, CatRealmDisplayItemResolver.spellEffectModelPartPriority("minecraft:custom/spell_fx/a/r70ahand"));
+		assertEquals(1, CatRealmDisplayItemResolver.spellEffectModelPartPriority("minecraft:custom/spell_fx/a/r2dl"));
 
 		assertEquals(CatRealmDisplayItemResolver.SpellEffectCategory.MAGIC_ENTITY,
 				CatRealmDisplayItemResolver.classifySpellEffectModelPath("minecraft:custom/spell_fx/b/bb_shot54"));
+		assertEquals(CatRealmDisplayItemResolver.SpellEffectCategory.MAGIC_ENTITY,
+				CatRealmDisplayItemResolver.classifySpellEffectModelPath("minecraft:custom/spell_fx/b/bb_orb10"));
+		assertEquals(CatRealmDisplayItemResolver.SpellEffectCategory.MAGIC_ENTITY,
+				CatRealmDisplayItemResolver.classifySpellEffectModelPath("minecraft:custom/spell_fx/b/bb_rift52"));
+		assertEquals(CatRealmDisplayItemResolver.SpellEffectCategory.MAGIC_ENTITY,
+				CatRealmDisplayItemResolver.classifySpellEffectModelPath("minecraft:custom/magic_fx/funnel"));
+		assertEquals(CatRealmDisplayItemResolver.SpellEffectCategory.MAGIC_ENTITY,
+				CatRealmDisplayItemResolver.classifySpellEffectModelPath("minecraft:custom/magic_fx/funnel_2"));
+		assertEquals(CatRealmDisplayItemResolver.SpellEffectCategory.MAGIC_ENTITY,
+				CatRealmDisplayItemResolver.classifySpellEffectModelPath("minecraft:custom/magic_fx/darkorb"));
+
+		assertEquals(CatRealmDisplayItemResolver.SpellEffectCategory.NONE,
+				CatRealmDisplayItemResolver.classifySpellEffectModelPath("minecraft:custom/spell_fx/a/dust"));
+		assertEquals(CatRealmDisplayItemResolver.SpellEffectCategory.NONE,
+				CatRealmDisplayItemResolver.classifySpellEffectModelPath("minecraft:custom/spell_fx/a/shock0"));
+		assertEquals(CatRealmDisplayItemResolver.SpellEffectCategory.NONE,
+				CatRealmDisplayItemResolver.classifySpellEffectModelPath("minecraft:custom/spell_fx/a/r29a"));
+		assertEquals(CatRealmDisplayItemResolver.SpellEffectCategory.NONE,
+				CatRealmDisplayItemResolver.classifySpellEffectModelPath("minecraft:custom/spell_fx/a/rodfoot"));
 		assertEquals(CatRealmDisplayItemResolver.SpellEffectCategory.NONE,
 				CatRealmDisplayItemResolver.classifySpellEffectModelPath("minecraft:custom/spell_fx/b/bb_tail5"));
+		assertEquals(CatRealmDisplayItemResolver.SpellEffectCategory.NONE,
+				CatRealmDisplayItemResolver.classifySpellEffectModelPath("minecraft:custom/spell_fx/b/bb_hit0"));
+		assertEquals(CatRealmDisplayItemResolver.SpellEffectCategory.NONE,
+				CatRealmDisplayItemResolver.classifySpellEffectModelPath("minecraft:custom/spell_fx/b/bb_form109_0"));
+		assertEquals(CatRealmDisplayItemResolver.SpellEffectCategory.NONE,
+				CatRealmDisplayItemResolver.classifySpellEffectModelPath("minecraft:custom/spell_fx/b/wind40_0_0"));
 		assertEquals(CatRealmDisplayItemResolver.SpellEffectCategory.NONE,
 				CatRealmDisplayItemResolver.classifySpellEffectModelPath("minecraft:custom/magic_fx/star"));
 		assertEquals(CatRealmDisplayItemResolver.SpellEffectCategory.NONE,

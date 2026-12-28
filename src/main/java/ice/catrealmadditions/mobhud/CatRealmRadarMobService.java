@@ -128,7 +128,8 @@ public final class CatRealmRadarMobService {
 	}
 
 	private static boolean isRadarActive() {
-		return (CatRealmServerTracker.isOnCatRealm() || CatRealmGatewayBridge.isGatewayReady())
+		return ModCompat.isXaeroMinimapLoaded()
+				&& (CatRealmServerTracker.isOnCatRealm() || CatRealmGatewayBridge.isGatewayReady())
 				&& CatRealmConfig.get().xaeroRadar.enabled;
 	}
 

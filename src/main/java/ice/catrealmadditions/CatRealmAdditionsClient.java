@@ -33,9 +33,6 @@ import org.slf4j.LoggerFactory;
  */
 public final class CatRealmAdditionsClient implements ClientModInitializer {
 	public static final String MOD_ID = "catrealm-additions";
-	public static final String OFFICIAL_SPECIAL_SYNC_MOD_ID = ModCompat.OFFICIAL_SPECIAL_SYNC_MOD_ID;
-	public static final String OFFICIAL_EMOJI_SYNC_MOD_ID = ModCompat.OFFICIAL_EMOJI_SYNC_MOD_ID;
-	public static final String MYCOMPASS_MOD_ID = ModCompat.MYCOMPASS_MOD_ID;
 	public static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
 
 	private static boolean pendingOpenConfigScreen;

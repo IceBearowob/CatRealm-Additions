@@ -17,6 +17,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * Resolves display names for world-placed {@link Display.ItemDisplay} entities that carry
@@ -40,11 +41,29 @@ public final class CatRealmDisplayItemResolver {
 	private static final String MAGIC_FX_MODEL_SEGMENT = "magic_fx";
 	private static final String SPELL_FX_MODEL_SEGMENT = "spell_fx";
 	private static final String SPELL_SUMMON_MODEL_SEGMENT = "spell_fx/a";
+	private static final String SPELL_ENTITY_MODEL_SEGMENT = "spell_fx/b";
+	private static final List<String> VISUAL_EFFECT_SEGMENTS = List.of(
+			MAGIC_FX_MODEL_SEGMENT, SPELL_FX_MODEL_SEGMENT, "battle_fx", "emergency_fx", "boss_trial_fx"
+	);
 	public static final String MAGIC_CIRCLE_TRANSLATION_KEY = "jade.catrealm-additions.prop.magic_circle";
 	public static final String MAGIC_ENTITY_TRANSLATION_KEY = "jade.catrealm-additions.prop.magic_entity";
 	public static final String MAGIC_SUMMON_TRANSLATION_KEY = "jade.catrealm-additions.prop.magic_summon";
-	private static final List<String> SPELL_APPENDAGE_SUFFIXES = List.of(
-			"hand", "arm", "leg", "wing", "foot", "feet", "head", "part", "aura", "ring"
+	// shortcut: resourcepack fx whitelist, update if CatRealm adds new summon/entity fx models
+	private static final Set<String> MAGIC_FX_SUMMON_MODELS = Set.of("beast", "bird", "idol");
+	private static final Set<String> MAGIC_FX_ENTITY_STEMS = Set.of(
+			"funnel", "darkorb", "sky_darkorb", "orb", "sun",
+			"boulder", "fist", "prism", "rift", "cloud", "cloud_b", "asterism"
+	);
+	private static final Set<String> SPELL_A_SUMMON_BODIES = Set.of(
+			"r2d", "r20d", "r37d", "r45a", "r53b", "r58e",
+			"r66e", "r70a", "r74a", "r78d", "r82a", "r87c", "rodarc"
+	);
+	private static final Set<String> SPELL_A_SUMMON_PARTS = Set.of(
+			"r2dl", "r2dr", "r2dtail", "r20dl", "r20dr", "r20dtail", "r37dl", "r37dr", "r37dtail",
+			"r45a1", "r45a2", "r45a3", "r70ahand", "r78dsmall"
+	);
+	private static final Set<String> SPELL_B_ENTITY_STEMS = Set.of(
+			"bb_shot", "bb_orb", "bb_orbit", "bb_rift", "bb_cloud"
 	);
 
 	// Non-SpecialSync world props from Labyrinth Expedition (labyrinth-pads & labyrinth-props).
@@ -177,12 +196,12 @@ public final class CatRealmDisplayItemResolver {
 			return false;
 		}
 		String normalized = normalizeModelPath(rawPath);
-		return hasPathSegment(normalized, MAGIC_FX_MODEL_SEGMENT)
-				|| hasPathSegment(normalized, SPELL_FX_MODEL_SEGMENT);
-	}
-
-	public static boolean isMagicCircleCenterStack(@Nullable ItemStack stack) {
-		return magicCircleCenterPriority(stack) >= 0;
+		for (String segment : VISUAL_EFFECT_SEGMENTS) {
+			if (hasPathSegment(normalized, segment)) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**
@@ -222,15 +241,15 @@ public final class CatRealmDisplayItemResolver {
 		if (!hasPathSegment(normalized, MAGIC_FX_MODEL_SEGMENT)) {
 			return -1;
 		}
-		int lastSlash = normalized.lastIndexOf('/');
-		String leaf = lastSlash >= 0 ? normalized.substring(lastSlash + 1) : normalized;
-		if (leaf.equals("sigil") || leaf.startsWith("sigil_")) {
+		String leaf = modelLeaf(normalized);
+		if ((leaf.equals("sigil") || leaf.startsWith("sigil_")) && !leaf.equals("sigil_fill")) {
 			return 0;
 		}
 		if (leaf.equals("disc") || leaf.startsWith("disc_")) {
 			return 1;
 		}
-		if (leaf.equals("ring") || leaf.startsWith("ring_")) {
+		if (leaf.equals("ring") || leaf.startsWith("ring_")
+				|| leaf.equals("rune") || leaf.startsWith("rune_")) {
 			return 2;
 		}
 		return -1;
@@ -264,17 +283,30 @@ public final class CatRealmDisplayItemResolver {
 			return SpellEffectCategory.NONE;
 		}
 		String normalized = normalizeModelPath(rawPath);
-		if (!hasPathSegment(normalized, SPELL_FX_MODEL_SEGMENT)) {
-			return SpellEffectCategory.NONE;
-		}
-		String stem = stripTrailingDigits(modelLeaf(normalized));
-		if (isTrailModelStem(stem)) {
+		String leaf = modelLeaf(normalized);
+		String stem = stripTrailingDigits(leaf);
+		if (hasPathSegment(normalized, MAGIC_FX_MODEL_SEGMENT)) {
+			if (MAGIC_FX_SUMMON_MODELS.contains(leaf)) {
+				return SpellEffectCategory.MAGIC_SUMMON;
+			}
+			if (MAGIC_FX_ENTITY_STEMS.contains(leaf)
+					|| MAGIC_FX_ENTITY_STEMS.contains(stem)
+					|| leaf.startsWith("funnel_")) {
+				return SpellEffectCategory.MAGIC_ENTITY;
+			}
 			return SpellEffectCategory.NONE;
 		}
 		if (hasPathSegment(normalized, SPELL_SUMMON_MODEL_SEGMENT)) {
-			return SpellEffectCategory.MAGIC_SUMMON;
+			return (SPELL_A_SUMMON_BODIES.contains(leaf) || SPELL_A_SUMMON_PARTS.contains(leaf))
+					? SpellEffectCategory.MAGIC_SUMMON
+					: SpellEffectCategory.NONE;
 		}
-		return SpellEffectCategory.MAGIC_ENTITY;
+		if (hasPathSegment(normalized, SPELL_ENTITY_MODEL_SEGMENT)) {
+			return SPELL_B_ENTITY_STEMS.contains(stem)
+					? SpellEffectCategory.MAGIC_ENTITY
+					: SpellEffectCategory.NONE;
+		}
+		return SpellEffectCategory.NONE;
 	}
 
 	/**
@@ -286,13 +318,13 @@ public final class CatRealmDisplayItemResolver {
 			return 1;
 		}
 		Identifier itemModel = stack.get(DataComponents.ITEM_MODEL);
-		if (itemModel != null && hasPathSegment(normalizeModelPath(itemModel.getPath()), SPELL_FX_MODEL_SEGMENT)) {
+		if (itemModel != null && hasPathSegment(normalizeModelPath(itemModel.getPath()), SPELL_SUMMON_MODEL_SEGMENT)) {
 			return spellEffectModelPartPriority(itemModel.getPath());
 		}
 		CustomModelData cmd = stack.get(DataComponents.CUSTOM_MODEL_DATA);
 		if (cmd != null) {
 			for (String entry : cmd.strings()) {
-				if (hasPathSegment(normalizeModelPath(entry), SPELL_FX_MODEL_SEGMENT)) {
+				if (hasPathSegment(normalizeModelPath(entry), SPELL_SUMMON_MODEL_SEGMENT)) {
 					return spellEffectModelPartPriority(entry);
 				}
 			}
@@ -304,13 +336,7 @@ public final class CatRealmDisplayItemResolver {
 		if (rawPath == null || rawPath.isBlank()) {
 			return 1;
 		}
-		String stem = stripTrailingDigits(modelLeaf(normalizeModelPath(rawPath)));
-		for (String suffix : SPELL_APPENDAGE_SUFFIXES) {
-			if (stem.endsWith(suffix) && stem.length() > suffix.length()) {
-				return 1;
-			}
-		}
-		return 0;
+		return SPELL_A_SUMMON_PARTS.contains(modelLeaf(normalizeModelPath(rawPath))) ? 1 : 0;
 	}
 
 	private static String modelLeaf(String normalized) {
@@ -324,13 +350,6 @@ public final class CatRealmDisplayItemResolver {
 			end--;
 		}
 		return value.substring(0, end);
-	}
-
-	private static boolean isTrailModelStem(String stem) {
-		return stem.equals("tail")
-				|| stem.endsWith("_tail")
-				|| stem.equals("trail")
-				|| stem.endsWith("_trail");
 	}
 
 	private static boolean hasPathSegment(String normalized, String segment) {

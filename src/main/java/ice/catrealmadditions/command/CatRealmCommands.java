@@ -25,7 +25,6 @@ import ice.catrealmadditions.wiki.WikiDataManager;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
-import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.component.DataComponents;
@@ -50,6 +49,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CompletionException;
 
 /**
  * Registers client-side commands under /catrealmadditions and /cradd.
@@ -171,7 +171,7 @@ public final class CatRealmCommands {
 		} else {
 			CatRealmConfig.MobHudConfig mobCfg = CatRealmConfig.get().mobHud;
 			MobLookCache.Snapshot mobSnap = CatRealmMobLookService.getSnapshot();
-			boolean jadeLoaded = FabricLoader.getInstance().isModLoaded("jade");
+			boolean jadeLoaded = ModCompat.isModLoaded(ModCompat.JADE_MOD_ID);
 			String blocksError = formatErrorSuffix(CatRealmGatewayBridge.getLastBlocksError());
 			source.sendFeedback(Component.literal(
 					" - MobHud: " + (mobCfg.enabled ? "啟用" : "停用")
@@ -310,7 +310,7 @@ public final class CatRealmCommands {
 		CatrealmGateway.get().lookMob(entity.getUUID()).whenComplete((result, error) -> {
 			if (error != null) {
 				Throwable cause = error;
-				while (cause.getCause() != null && cause.getClass().getName().endsWith("CompletionException")) {
+				while (cause instanceof CompletionException && cause.getCause() != null) {
 					cause = cause.getCause();
 				}
 				String detail = cause.getMessage() != null ? cause.getMessage() : cause.getClass().getSimpleName();

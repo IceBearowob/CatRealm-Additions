@@ -12,11 +12,12 @@ import org.jspecify.annotations.Nullable;
 
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 /**
- * Bridges CatrealmGateway lifecycle and on-demand sections (items, emojis) into CatRealm Additions.
+ * Bridges CatrealmGateway lifecycle and on-demand sections (items, emojis, blocks) into CatRealm Additions.
  */
 public final class CatRealmGatewayBridge {
 	public enum SyncState {
@@ -127,10 +128,6 @@ public final class CatRealmGatewayBridge {
 	public static void setBlocksHandlers(Consumer<List<CustomBlock>> onLoaded, Runnable onCleared) {
 		blocksLoadedHandler = onLoaded;
 		blocksClearedHandler = onCleared;
-	}
-
-	public static void init(boolean skipItems, boolean skipEmojis) {
-		init(skipItems, skipEmojis, false);
 	}
 
 	public static void init(boolean skipItems, boolean skipEmojis, boolean skipBlocks) {
@@ -262,7 +259,7 @@ public final class CatRealmGatewayBridge {
 
 	private static Throwable unwrap(Throwable error) {
 		Throwable current = error;
-		while (current.getCause() != null && current.getClass().getName().endsWith("CompletionException")) {
+		while (current instanceof CompletionException && current.getCause() != null) {
 			current = current.getCause();
 		}
 		return current;
