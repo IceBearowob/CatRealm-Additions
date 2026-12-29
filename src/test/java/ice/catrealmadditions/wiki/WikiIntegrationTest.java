@@ -611,4 +611,125 @@ class WikiIntegrationTest {
 		assertTrue(Files.exists(newest));
 		assertTrue(Files.exists(tmp));
 	}
+
+	@Test
+	void resolvesFilledCaptureBottlesAndSupportedSpawnEggsToCreatures() throws Exception {
+		try (InputStream in = WikiIntegrationTest.class.getResourceAsStream("/assets/catrealm-additions/wiki-items.json")) {
+			assertNotNull(in);
+			WikiData.WikiIndex index = WikiData.parse(new String(in.readAllBytes(), StandardCharsets.UTF_8));
+
+			// Empty capture bottle must NOT redirect to a creature
+			assertNull(WikiItemResolver.resolveCreatureTargetByModelPath("minecraft:custom/infinite_labyrinth/bottle", index));
+			assertNull(WikiItemResolver.resolveCreatureTargetByUniqueKey(
+					"infinite_labyrinth.bottle", "", false, "infinite_labyrinth/bottle", index
+			));
+			assertNotNull(index.resolveByKey("infinite_labyrinth.bottle"));
+
+			// Filled capture bottles: normal & shiny across all 24 labyrinth_friendly creatures
+			int friendlyCount = 0;
+			for (WikiData.CreatureDoc creature : index.creatures().values()) {
+				if (!"labyrinth_friendly".equals(creature.category())) {
+					continue;
+				}
+				friendlyCount++;
+				String slug = creature.key().substring("labyrinth.friendly.".length());
+
+				WikiItemResolver.ResolvedTarget normal = WikiItemResolver.resolveCreatureTargetByModelPath(
+						"minecraft:custom/infinite_labyrinth/bottle/" + slug, index
+				);
+				assertNotNull(normal, "Normal capture bottle should resolve: " + slug);
+				assertEquals(creature.key(), normal.entry().itemKey());
+				assertNull(normal.preferredVariant());
+				assertEquals(0, CatRealmWikiScreen.resolveInitialVariantIndex(normal.entry(), normal.preferredVariant()));
+
+				WikiItemResolver.ResolvedTarget shiny = WikiItemResolver.resolveCreatureTargetByModelPath(
+						"minecraft:custom/infinite_labyrinth/bottle/" + slug + "_shiny", index
+				);
+				assertNotNull(shiny, "Shiny capture bottle should resolve: " + slug);
+				assertEquals(creature.key(), shiny.entry().itemKey());
+				assertEquals(WikiItemResolver.SHINY_VARIANT_LABEL, shiny.preferredVariant());
+				assertEquals(1, CatRealmWikiScreen.resolveInitialVariantIndex(shiny.entry(), shiny.preferredVariant()));
+			}
+			assertEquals(24, friendlyCount);
+
+			// Filled capture bottle via PublicBukkitValues (e.g. Rare bottle + Creature + Shiny)
+			WikiItemResolver.ResolvedTarget echoBatShiny = WikiItemResolver.resolveCreatureTargetByUniqueKey(
+					"infinite_labyrinth.bottle.rare", "echo_bat", true, "infinite_labyrinth/bottle", index
+			);
+			assertNotNull(echoBatShiny);
+			assertEquals("labyrinth.friendly.echo_bat", echoBatShiny.entry().itemKey());
+			assertEquals(WikiItemResolver.SHINY_VARIANT_LABEL, echoBatShiny.preferredVariant());
+			assertEquals(1, CatRealmWikiScreen.resolveInitialVariantIndex(echoBatShiny.entry(), echoBatShiny.preferredVariant()));
+
+			// Non-bottle item with a stray Creature tag must not falsely redirect
+			assertNull(WikiItemResolver.resolveCreatureTargetByUniqueKey(
+					"plush.cat", "echo_bat", true, "plush/cat", index
+			));
+
+			// Nekodragon spawn eggs (all 6 elements via model path & UniqueKey)
+			for (String el : java.util.List.of("fire", "ice", "storm", "thunder", "earth", "void")) {
+				WikiItemResolver.ResolvedTarget byModel = WikiItemResolver.resolveCreatureTargetByModelPath(
+						"minecraft:custom/nekodragon/spawn_egg_" + el, index
+				);
+				assertNotNull(byModel, "Nekodragon spawn egg model should resolve: " + el);
+				assertEquals("creature.nekodragon." + el, byModel.entry().itemKey());
+				assertNull(byModel.preferredVariant());
+
+				WikiItemResolver.ResolvedTarget byKey = WikiItemResolver.resolveCreatureTargetByUniqueKey(
+						"nekodragon_spawn_egg_" + el, null, false, "", index
+				);
+				assertNotNull(byKey, "Nekodragon spawn egg UniqueKey should resolve: " + el);
+				assertEquals("creature.nekodragon." + el, byKey.entry().itemKey());
+			}
+
+			// Emergency Task boss spawn eggs
+			for (String slug : java.util.List.of("bouncer", "gorge", "strider")) {
+				WikiItemResolver.ResolvedTarget byModel = WikiItemResolver.resolveCreatureTargetByModelPath(
+						"minecraft:custom/emergency_task/spawn_egg_" + slug, index
+				);
+				assertNotNull(byModel, "Emergency spawn egg model should resolve: " + slug);
+				assertEquals("emergency_task." + slug, byModel.entry().itemKey());
+
+				WikiItemResolver.ResolvedTarget byKey = WikiItemResolver.resolveCreatureTargetByUniqueKey(
+						"emergency_task_spawn_egg_" + slug, null, false, "", index
+				);
+				assertNotNull(byKey, "Emergency spawn egg UniqueKey should resolve: " + slug);
+				assertEquals("emergency_task." + slug, byKey.entry().itemKey());
+			}
+
+			// Boss Trial spawn eggs: bosses and minions map to their owning boss page
+			for (String slug : java.util.List.of("warlord", "banner_warlord", "axeman", "crossbowman", "banner", "grand_banner", "spear")) {
+				WikiItemResolver.ResolvedTarget byModel = WikiItemResolver.resolveCreatureTargetByModelPath(
+						"minecraft:custom/boss_trial/spawn_egg_" + slug, index
+				);
+				assertNotNull(byModel, "Warlord group egg should resolve: " + slug);
+				assertEquals("boss_trial.banner_warlord", byModel.entry().itemKey());
+
+				WikiItemResolver.ResolvedTarget byKey = WikiItemResolver.resolveCreatureTargetByUniqueKey(
+						"boss_trial_spawn_egg_" + slug, null, false, "", index
+				);
+				assertNotNull(byKey);
+				assertEquals("boss_trial.banner_warlord", byKey.entry().itemKey());
+			}
+			for (String slug : java.util.List.of("mage", "tri_mage", "envoy_fire", "envoy_frost", "envoy_wind")) {
+				WikiItemResolver.ResolvedTarget byModel = WikiItemResolver.resolveCreatureTargetByModelPath(
+						"minecraft:custom/boss_trial/spawn_egg_" + slug, index
+				);
+				assertNotNull(byModel, "Tri-Mage group egg should resolve: " + slug);
+				assertEquals("boss_trial.tri_mage", byModel.entry().itemKey());
+			}
+			for (String slug : java.util.List.of("colossus", "crystal_colossus")) {
+				WikiItemResolver.ResolvedTarget byModel = WikiItemResolver.resolveCreatureTargetByModelPath(
+						"minecraft:custom/boss_trial/spawn_egg_" + slug, index
+				);
+				assertNotNull(byModel, "Colossus egg should resolve: " + slug);
+				assertEquals("boss_trial.crystal_colossus", byModel.entry().itemKey());
+			}
+
+			// Ocean creatures & unsupported eggs must not redirect
+			assertNull(WikiItemResolver.resolveCreatureTargetByModelPath("minecraft:custom/leisure_fishing/spawn_egg_clam", index));
+			assertNull(WikiItemResolver.resolveCreatureTargetByUniqueKey("leisure_fishing_spawn_egg_clam", null, false, "", index));
+			assertNull(WikiItemResolver.resolveCreatureTargetByModelPath("minecraft:custom/boss_trial/spawn_egg_core_fire", index));
+		}
+	}
 }

@@ -30,7 +30,7 @@ public final class CatRealmWikiScreen extends Screen {
 	private static final int NARROW_BREAKPOINT = 470;
 	static final long OPEN_ANIM_DURATION_MS = 220L;
 
-	private record HistoryItem(WikiData.ResolvedEntry entry, ItemStack stack) {
+	private record HistoryItem(WikiData.ResolvedEntry entry, ItemStack stack, int variantIndex) {
 	}
 
 	private final @Nullable Screen parent;
@@ -82,11 +82,21 @@ public final class CatRealmWikiScreen extends Screen {
 			WikiData.ResolvedEntry entry,
 			ItemStack displayStack
 	) {
+		this(parent, entry, displayStack, null);
+	}
+
+	public CatRealmWikiScreen(
+			@Nullable Screen parent,
+			WikiData.ResolvedEntry entry,
+			ItemStack displayStack,
+			@Nullable String preferredVariant
+	) {
 		super(Component.literal(entry.title()));
 		this.parent = parent;
 		this.sidebarOpen = false;
 		this.sidebar = new WikiSidebarPanel(CatRealmWikiIndexScreen.defaultTabFor(entry), "");
-		setActiveEntryInternal(entry, displayStack.copy(), true);
+		ItemStack headerStack = entry.isCreature() ? ItemStack.EMPTY : displayStack.copy();
+		setActiveEntryInternal(entry, headerStack, resolveInitialVariantIndex(entry, preferredVariant), true);
 	}
 
 	private CatRealmWikiScreen(
@@ -124,7 +134,7 @@ public final class CatRealmWikiScreen extends Screen {
 			ItemStack stack = first.kind() == CatRealmWikiIndexScreen.Tab.CREATURES
 					? ItemStack.EMPTY
 					: WikiItemResolver.getDisplayStack(first.key());
-			setActiveEntryInternal(first.resolved(), stack, true);
+			setActiveEntryInternal(first.resolved(), stack, 0, true);
 		}
 		computeLayout();
 	}
@@ -214,7 +224,26 @@ public final class CatRealmWikiScreen extends Screen {
 		this.categoryPopover.syncInput(this.sidebar.currentCategories().size());
 	}
 
-	private void setActiveEntryInternal(WikiData.ResolvedEntry target, ItemStack stack, boolean pushHistory) {
+	static int resolveInitialVariantIndex(WikiData.ResolvedEntry entry, @Nullable String preferredVariant) {
+		if (preferredVariant == null || preferredVariant.isBlank()) {
+			return 0;
+		}
+		List<WikiData.KeyValue> variants = entry.imageVariants();
+		String needle = preferredVariant.trim();
+		for (int i = 0; i < variants.size(); i++) {
+			if (needle.equalsIgnoreCase(variants.get(i).key().trim())) {
+				return i;
+			}
+		}
+		return 0;
+	}
+
+	private void setActiveEntryInternal(
+			WikiData.ResolvedEntry target,
+			ItemStack stack,
+			int variantIndex,
+			boolean pushHistory
+	) {
 		if (this.entry != null && this.entry.itemKey().equals(target.itemKey())) {
 			return;
 		}
@@ -222,7 +251,8 @@ public final class CatRealmWikiScreen extends Screen {
 		this.entry = target;
 		this.displayStack = stack.copy();
 		this.docRenderer = new WikiDocRenderer(target);
-		this.selectedVariantIndex = 0;
+		List<WikiData.KeyValue> variants = target.imageVariants();
+		this.selectedVariantIndex = variants.isEmpty() ? 0 : Math.clamp(variantIndex, 0, variants.size() - 1);
 		this.showWeaponOverview = false;
 		this.portraitLightbox.close();
 
@@ -230,7 +260,7 @@ public final class CatRealmWikiScreen extends Screen {
 			while (this.history.size() > this.historyIndex + 1) {
 				this.history.removeLast();
 			}
-			this.history.add(new HistoryItem(target, this.displayStack.copy()));
+			this.history.add(new HistoryItem(target, this.displayStack.copy(), this.selectedVariantIndex));
 			this.historyIndex = this.history.size() - 1;
 		}
 		if (this.font != null) {
@@ -242,7 +272,7 @@ public final class CatRealmWikiScreen extends Screen {
 		ItemStack stack = explicitStack != null
 				? explicitStack
 				: (target.isCreature() ? ItemStack.EMPTY : WikiItemResolver.getDisplayStack(target.itemKey()));
-		setActiveEntryInternal(target, stack, pushHistory);
+		setActiveEntryInternal(target, stack, 0, pushHistory);
 		if (this.width < NARROW_BREAKPOINT && this.sidebarOpen) {
 			this.sidebarOpen = false;
 			computeLayout();
@@ -256,7 +286,7 @@ public final class CatRealmWikiScreen extends Screen {
 		}
 		this.historyIndex = next;
 		HistoryItem item = this.history.get(next);
-		setActiveEntryInternal(item.entry(), item.stack(), false);
+		setActiveEntryInternal(item.entry(), item.stack(), item.variantIndex(), false);
 		WikiUi.playClickSound(this.minecraft);
 	}
 
@@ -278,6 +308,9 @@ public final class CatRealmWikiScreen extends Screen {
 		int clamped = Math.clamp(index, 0, variants.size() - 1);
 		if (clamped != this.selectedVariantIndex) {
 			this.selectedVariantIndex = clamped;
+			if (this.historyIndex >= 0 && this.historyIndex < this.history.size()) {
+				this.history.set(this.historyIndex, new HistoryItem(this.entry, this.displayStack.copy(), clamped));
+			}
 			WikiUi.playClickSound(this.minecraft);
 		}
 	}
@@ -806,7 +839,7 @@ public final class CatRealmWikiScreen extends Screen {
 					ItemStack stack = next.kind() == CatRealmWikiIndexScreen.Tab.CREATURES
 							? ItemStack.EMPTY
 							: WikiItemResolver.getDisplayStack(next.key());
-					setActiveEntryInternal(next.resolved(), stack, true);
+					setActiveEntryInternal(next.resolved(), stack, 0, true);
 				}
 				return true;
 			}

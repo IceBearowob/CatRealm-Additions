@@ -4,9 +4,11 @@ import cat.realm.gateway.api.CatrealmGateway;
 import cat.realm.gateway.api.CustomItem;
 import ice.catrealmadditions.mobhud.CatRealmDisplayItemResolver;
 import net.minecraft.core.component.DataComponents;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.component.CustomData;
 import net.minecraft.world.item.component.CustomModelData;
 import org.jspecify.annotations.Nullable;
 
@@ -17,10 +19,47 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * Resolves hovered {@link ItemStack}s to CatRealm Wiki entries using Gateway custom item indices
- * and model path rules. Returns empty for items that have no documented Wiki entry.
+ * Resolves hovered {@link ItemStack}s to CatRealm Wiki entries using Gateway custom item indices,
+ * model path rules, and creature redirects (filled capture bottles & supported spawn eggs).
+ * Returns empty for items that have no documented Wiki entry.
  */
 public final class WikiItemResolver {
+	public static final String SHINY_VARIANT_LABEL = "異色";
+
+	private static final String CAPTURE_BOTTLE_MODEL_EXACT = "infinite_labyrinth/bottle";
+	private static final String CAPTURE_BOTTLE_MODEL_PREFIX = "infinite_labyrinth/bottle/";
+	private static final String CAPTURE_BOTTLE_KEY_PREFIX = "infinite_labyrinth.bottle";
+	private static final String SHINY_SUFFIX = "_shiny";
+	private static final String NEKODRAGON_EGG_MODEL_PREFIX = "nekodragon/spawn_egg_";
+	private static final String NEKODRAGON_EGG_KEY_PREFIX = "nekodragon_spawn_egg_";
+	private static final String EMERGENCY_EGG_MODEL_PREFIX = "emergency_task/spawn_egg_";
+	private static final String EMERGENCY_EGG_KEY_PREFIX = "emergency_task_spawn_egg_";
+	private static final String BOSS_TRIAL_EGG_MODEL_PREFIX = "boss_trial/spawn_egg_";
+	private static final String BOSS_TRIAL_EGG_KEY_PREFIX = "boss_trial_spawn_egg_";
+
+	private static final Map<String, String> BOSS_TRIAL_SPAWN_EGG_TARGETS = Map.ofEntries(
+			Map.entry("warlord", "boss_trial.banner_warlord"),
+			Map.entry("banner_warlord", "boss_trial.banner_warlord"),
+			Map.entry("axeman", "boss_trial.banner_warlord"),
+			Map.entry("crossbowman", "boss_trial.banner_warlord"),
+			Map.entry("banner", "boss_trial.banner_warlord"),
+			Map.entry("grand_banner", "boss_trial.banner_warlord"),
+			Map.entry("spear", "boss_trial.banner_warlord"),
+			Map.entry("mage", "boss_trial.tri_mage"),
+			Map.entry("tri_mage", "boss_trial.tri_mage"),
+			Map.entry("envoy_fire", "boss_trial.tri_mage"),
+			Map.entry("envoy_frost", "boss_trial.tri_mage"),
+			Map.entry("envoy_wind", "boss_trial.tri_mage"),
+			Map.entry("colossus", "boss_trial.crystal_colossus"),
+			Map.entry("crystal_colossus", "boss_trial.crystal_colossus")
+	);
+
+	public record ResolvedTarget(WikiData.ResolvedEntry entry, @Nullable String preferredVariant) {
+		public static ResolvedTarget of(WikiData.ResolvedEntry entry) {
+			return new ResolvedTarget(entry, null);
+		}
+	}
+
 	private record CustomModelKey(Item item, CustomModelData customModelData) {
 	}
 
@@ -74,6 +113,10 @@ public final class WikiItemResolver {
 	}
 
 	public static Optional<WikiData.ResolvedEntry> resolve(@Nullable ItemStack stack) {
+		return resolveTarget(stack).map(ResolvedTarget::entry);
+	}
+
+	public static Optional<ResolvedTarget> resolveTarget(@Nullable ItemStack stack) {
 		if (stack == null || stack.isEmpty()) {
 			return Optional.empty();
 		}
@@ -82,26 +125,67 @@ public final class WikiItemResolver {
 			return Optional.empty();
 		}
 
-		// 1. ITEM_MODEL exact Gateway match, then path-based rule / model alias
+		// 0a. Creature redirects via ITEM_MODEL (filled capture bottles & supported spawn eggs)
+		// Runs before Gateway byItemModel so bottle variants do not hijack filled bottles back to the empty bottle doc.
 		Identifier itemModel = stack.get(DataComponents.ITEM_MODEL);
-		if (itemModel != null) {
-			WikiData.ResolvedEntry match = resolveKeyOrModelPath(byItemModel.get(itemModel), itemModel.getPath(), index);
-			if (match != null) {
-				return Optional.of(match);
+		String normalizedItemModel = itemModel != null ? normalizeModelPath(itemModel.getPath()) : "";
+		if (!normalizedItemModel.isEmpty()) {
+			ResolvedTarget creatureByModel = resolveCreatureTargetByModelPath(normalizedItemModel, index);
+			if (creatureByModel != null) {
+				if (creatureByModel.preferredVariant() == null
+						&& isCaptureBottleModelPath(normalizedItemModel)
+						&& isShinyInCustomData(stack)) {
+					return Optional.of(new ResolvedTarget(creatureByModel.entry(), SHINY_VARIANT_LABEL));
+				}
+				return Optional.of(creatureByModel);
 			}
 		}
 
-		// 2. CUSTOM_MODEL_DATA Gateway match, then string model path entries
+		// 0b. Creature redirects via CUSTOM_DATA PublicBukkitValues (Creature/Shiny or spawn egg UniqueKey)
+		ResolvedTarget creatureByCustomData = resolveCreatureTargetFromCustomData(stack, normalizedItemModel, index);
+		if (creatureByCustomData != null) {
+			return Optional.of(creatureByCustomData);
+		}
+
+		// 1. ITEM_MODEL exact Gateway match, then path-based rule / model alias
+		if (itemModel != null) {
+			String gatewayKey = byItemModel.get(itemModel);
+			ResolvedTarget creatureByGatewayKey = resolveCreatureTargetByUniqueKey(
+					gatewayKey, null, false, normalizedItemModel, index
+			);
+			if (creatureByGatewayKey != null) {
+				return Optional.of(creatureByGatewayKey);
+			}
+			WikiData.ResolvedEntry match = resolveKeyOrModelPath(gatewayKey, itemModel.getPath(), index);
+			if (match != null) {
+				return Optional.of(ResolvedTarget.of(match));
+			}
+		}
+
+		// 2. CUSTOM_MODEL_DATA creature redirect, Gateway match, then string model path entries
 		CustomModelData cmd = stack.get(DataComponents.CUSTOM_MODEL_DATA);
 		if (cmd != null) {
-			WikiData.ResolvedEntry direct = index.resolveByKey(byCustomModelData.get(new CustomModelKey(stack.getItem(), cmd)));
+			for (String str : cmd.strings()) {
+				ResolvedTarget creatureFromCmd = resolveCreatureTargetByModelPath(str, index);
+				if (creatureFromCmd != null) {
+					return Optional.of(creatureFromCmd);
+				}
+			}
+			String cmdGatewayKey = byCustomModelData.get(new CustomModelKey(stack.getItem(), cmd));
+			ResolvedTarget creatureFromCmdKey = resolveCreatureTargetByUniqueKey(
+					cmdGatewayKey, null, false, normalizedItemModel, index
+			);
+			if (creatureFromCmdKey != null) {
+				return Optional.of(creatureFromCmdKey);
+			}
+			WikiData.ResolvedEntry direct = index.resolveByKey(cmdGatewayKey);
 			if (direct != null) {
-				return Optional.of(direct);
+				return Optional.of(ResolvedTarget.of(direct));
 			}
 			for (String str : cmd.strings()) {
 				WikiData.ResolvedEntry fromPath = resolveByModelPath(str, index);
 				if (fromPath != null) {
-					return Optional.of(fromPath);
+					return Optional.of(ResolvedTarget.of(fromPath));
 				}
 			}
 		}
@@ -112,17 +196,157 @@ public final class WikiItemResolver {
 			if (!normalizedName.isEmpty()) {
 				WikiData.ResolvedEntry gatewayByName = index.resolveByKey(byNormalizedName.get(normalizedName));
 				if (gatewayByName != null) {
-					return Optional.of(gatewayByName);
+					return Optional.of(ResolvedTarget.of(gatewayByName));
 				}
 				// O(1) fallback across all Wiki weapons and items (works offline or before Gateway items sync)
 				WikiData.ResolvedEntry wikiByName = index.resolveByNormalizedName(normalizedName);
 				if (wikiByName != null) {
-					return Optional.of(wikiByName);
+					return Optional.of(ResolvedTarget.of(wikiByName));
 				}
 			}
 		}
 
 		return Optional.empty();
+	}
+
+	public static @Nullable ResolvedTarget resolveCreatureTargetByModelPath(
+			@Nullable String rawModelPath,
+			WikiData.WikiIndex index
+	) {
+		String normalized = normalizeModelPath(rawModelPath);
+		if (normalized.isEmpty()) {
+			return null;
+		}
+		if (normalized.startsWith(CAPTURE_BOTTLE_MODEL_PREFIX)) {
+			return resolveFilledCaptureBottleSlug(
+					normalized.substring(CAPTURE_BOTTLE_MODEL_PREFIX.length()),
+					false,
+					index
+			);
+		}
+		if (normalized.startsWith(NEKODRAGON_EGG_MODEL_PREFIX)) {
+			return resolveNekodragonEggSlug(normalized.substring(NEKODRAGON_EGG_MODEL_PREFIX.length()), index);
+		}
+		if (normalized.startsWith(EMERGENCY_EGG_MODEL_PREFIX)) {
+			return resolveEmergencyEggSlug(normalized.substring(EMERGENCY_EGG_MODEL_PREFIX.length()), index);
+		}
+		if (normalized.startsWith(BOSS_TRIAL_EGG_MODEL_PREFIX)) {
+			return resolveBossTrialEggSlug(normalized.substring(BOSS_TRIAL_EGG_MODEL_PREFIX.length()), index);
+		}
+		return null;
+	}
+
+	public static @Nullable ResolvedTarget resolveCreatureTargetByUniqueKey(
+			@Nullable String rawUniqueKey,
+			@Nullable String rawCreatureTag,
+			boolean shinyTag,
+			@Nullable String normalizedModelPath,
+			WikiData.WikiIndex index
+	) {
+		String uniqueKey = rawUniqueKey != null ? rawUniqueKey.trim().toLowerCase(Locale.ROOT) : "";
+		String creatureTag = rawCreatureTag != null ? rawCreatureTag.trim().toLowerCase(Locale.ROOT) : "";
+
+		if (!creatureTag.isEmpty()
+				&& (uniqueKey.startsWith(CAPTURE_BOTTLE_KEY_PREFIX) || isCaptureBottleModelPath(normalizedModelPath))) {
+			ResolvedTarget bottleTarget = resolveFilledCaptureBottleSlug(creatureTag, shinyTag, index);
+			if (bottleTarget != null) {
+				return bottleTarget;
+			}
+		}
+
+		if (uniqueKey.startsWith(NEKODRAGON_EGG_KEY_PREFIX)) {
+			return resolveNekodragonEggSlug(uniqueKey.substring(NEKODRAGON_EGG_KEY_PREFIX.length()), index);
+		}
+		if (uniqueKey.startsWith(EMERGENCY_EGG_KEY_PREFIX)) {
+			return resolveEmergencyEggSlug(uniqueKey.substring(EMERGENCY_EGG_KEY_PREFIX.length()), index);
+		}
+		if (uniqueKey.startsWith(BOSS_TRIAL_EGG_KEY_PREFIX)) {
+			return resolveBossTrialEggSlug(uniqueKey.substring(BOSS_TRIAL_EGG_KEY_PREFIX.length()), index);
+		}
+		return null;
+	}
+
+	private static @Nullable ResolvedTarget resolveCreatureTargetFromCustomData(
+			ItemStack stack,
+			String normalizedModelPath,
+			WikiData.WikiIndex index
+	) {
+		CustomData customData = stack.get(DataComponents.CUSTOM_DATA);
+		if (customData == null || customData.isEmpty()) {
+			return null;
+		}
+		CompoundTag pbv = customData.copyTag().getCompoundOrEmpty("PublicBukkitValues");
+		if (pbv.isEmpty()) {
+			return null;
+		}
+		String uniqueKey = pbv.getStringOr("UniqueKey", "");
+		String creature = pbv.getStringOr("Creature", "");
+		boolean shiny = pbv.getBooleanOr("Shiny", false) || pbv.getByteOr("Shiny", (byte) 0) != 0;
+		return resolveCreatureTargetByUniqueKey(uniqueKey, creature, shiny, normalizedModelPath, index);
+	}
+
+	private static boolean isShinyInCustomData(ItemStack stack) {
+		CustomData customData = stack.get(DataComponents.CUSTOM_DATA);
+		if (customData == null || customData.isEmpty()) {
+			return false;
+		}
+		CompoundTag pbv = customData.copyTag().getCompoundOrEmpty("PublicBukkitValues");
+		return !pbv.isEmpty() && (pbv.getBooleanOr("Shiny", false) || pbv.getByteOr("Shiny", (byte) 0) != 0);
+	}
+
+	private static boolean isCaptureBottleModelPath(@Nullable String normalizedModelPath) {
+		return normalizedModelPath != null
+				&& (normalizedModelPath.equals(CAPTURE_BOTTLE_MODEL_EXACT)
+				|| normalizedModelPath.startsWith(CAPTURE_BOTTLE_MODEL_PREFIX));
+	}
+
+	private static @Nullable ResolvedTarget resolveFilledCaptureBottleSlug(
+			String rawSlug,
+			boolean shinyFromTag,
+			WikiData.WikiIndex index
+	) {
+		String slug = rawSlug.trim().toLowerCase(Locale.ROOT);
+		if (slug.isEmpty() || slug.contains("/")) {
+			return null;
+		}
+		boolean shiny = shinyFromTag;
+		if (slug.endsWith(SHINY_SUFFIX) && slug.length() > SHINY_SUFFIX.length()) {
+			shiny = true;
+			slug = slug.substring(0, slug.length() - SHINY_SUFFIX.length());
+		}
+		WikiData.ResolvedEntry creature = index.resolveCreatureByKey("labyrinth.friendly." + slug);
+		if (creature == null) {
+			return null;
+		}
+		return new ResolvedTarget(creature, shiny ? SHINY_VARIANT_LABEL : null);
+	}
+
+	private static @Nullable ResolvedTarget resolveNekodragonEggSlug(String rawSlug, WikiData.WikiIndex index) {
+		String slug = rawSlug.trim().toLowerCase(Locale.ROOT);
+		if (slug.isEmpty() || slug.contains("/")) {
+			return null;
+		}
+		WikiData.ResolvedEntry creature = index.resolveCreatureByKey("creature.nekodragon." + slug);
+		return creature != null ? ResolvedTarget.of(creature) : null;
+	}
+
+	private static @Nullable ResolvedTarget resolveEmergencyEggSlug(String rawSlug, WikiData.WikiIndex index) {
+		String slug = rawSlug.trim().toLowerCase(Locale.ROOT);
+		if (slug.isEmpty() || slug.contains("/")) {
+			return null;
+		}
+		WikiData.ResolvedEntry creature = index.resolveCreatureByKey("emergency_task." + slug);
+		return creature != null ? ResolvedTarget.of(creature) : null;
+	}
+
+	private static @Nullable ResolvedTarget resolveBossTrialEggSlug(String rawSlug, WikiData.WikiIndex index) {
+		String slug = rawSlug.trim().toLowerCase(Locale.ROOT);
+		if (slug.isEmpty() || slug.contains("/")) {
+			return null;
+		}
+		String creatureKey = BOSS_TRIAL_SPAWN_EGG_TARGETS.getOrDefault(slug, "boss_trial." + slug);
+		WikiData.ResolvedEntry creature = index.resolveCreatureByKey(creatureKey);
+		return creature != null ? ResolvedTarget.of(creature) : null;
 	}
 
 	private static WikiData.@Nullable ResolvedEntry resolveKeyOrModelPath(

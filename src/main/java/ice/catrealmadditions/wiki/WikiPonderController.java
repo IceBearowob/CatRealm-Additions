@@ -33,10 +33,10 @@ public final class WikiPonderController {
 	private static boolean extractingScreen;
 	private static @Nullable Screen activeScreen;
 	private static @Nullable ItemStack hoveredStack;
-	private static WikiData.@Nullable ResolvedEntry hoveredEntry;
+	private static WikiItemResolver.@Nullable ResolvedTarget hoveredTarget;
 	private static long lastTooltipSeenMs;
 
-	private static @Nullable String holdingItemKey;
+	private static @Nullable String holdingTargetKey;
 	private static long holdStartMs;
 	private static boolean requireKeyRelease;
 
@@ -74,8 +74,8 @@ public final class WikiPonderController {
 					extractingScreen = false;
 					activeScreen = null;
 					hoveredStack = null;
-					hoveredEntry = null;
-					holdingItemKey = null;
+					hoveredTarget = null;
+					holdingTargetKey = null;
 					holdStartMs = 0L;
 				}
 			});
@@ -93,21 +93,21 @@ public final class WikiPonderController {
 			if (screen == null || screen instanceof CatRealmWikiScreen) {
 				return;
 			}
-			Optional<WikiData.ResolvedEntry> resolvedOpt = WikiItemResolver.resolve(stack);
+			Optional<WikiItemResolver.ResolvedTarget> resolvedOpt = WikiItemResolver.resolveTarget(stack);
 			if (resolvedOpt.isEmpty()) {
 				return;
 			}
 
-			WikiData.ResolvedEntry entry = resolvedOpt.get();
+			WikiItemResolver.ResolvedTarget target = resolvedOpt.get();
 			long now = System.currentTimeMillis();
 			if (hoveredStack == null || !ItemStack.isSameItemSameComponents(hoveredStack, stack)) {
 				hoveredStack = stack.copy();
 			}
-			hoveredEntry = entry;
+			hoveredTarget = target;
 			lastTooltipSeenMs = now;
 
-			double progress = computeCurrentProgress(screen, entry.itemKey(), now);
-			appendTooltipPrompt(lines, entry, progress);
+			double progress = computeCurrentProgress(screen, holdKeyFor(target), now);
+			appendTooltipPrompt(lines, target.entry(), progress);
 		});
 	}
 
@@ -147,60 +147,77 @@ public final class WikiPonderController {
 		boolean keyDown = isPonderKeyDown();
 		if (!keyDown) {
 			requireKeyRelease = false;
-			holdingItemKey = null;
+			holdingTargetKey = null;
 			holdStartMs = 0L;
 			return;
 		}
 		if (requireKeyRelease || isTypingInTextField(screen)) {
-			holdingItemKey = null;
+			holdingTargetKey = null;
 			holdStartMs = 0L;
 			return;
 		}
 
 		long now = System.currentTimeMillis();
-		WikiData.ResolvedEntry entry = hoveredEntry;
+		WikiItemResolver.ResolvedTarget target = hoveredTarget;
 		ItemStack stack = hoveredStack;
-		if (entry == null || stack == null || stack.isEmpty() || now - lastTooltipSeenMs > TOOLTIP_STALE_MS) {
-			holdingItemKey = null;
+		if (target == null || stack == null || stack.isEmpty() || now - lastTooltipSeenMs > TOOLTIP_STALE_MS) {
+			holdingTargetKey = null;
 			holdStartMs = 0L;
 			return;
 		}
 
 		if (wikiCfg.skipPonderAnimation) {
-			openWikiScreen(client, screen, entry, stack);
+			openWikiScreen(client, screen, target, stack);
 			return;
 		}
 
-		if (!entry.itemKey().equals(holdingItemKey)) {
-			holdingItemKey = entry.itemKey();
+		String targetKey = holdKeyFor(target);
+		if (!targetKey.equals(holdingTargetKey)) {
+			holdingTargetKey = targetKey;
 			holdStartMs = now;
 			return;
 		}
 
 		if (now - holdStartMs >= HOLD_DURATION_MS) {
-			openWikiScreen(client, screen, entry, stack);
+			openWikiScreen(client, screen, target, stack);
 		}
 	}
 
-	private static void openWikiScreen(Minecraft client, Screen parentScreen, WikiData.ResolvedEntry entry, ItemStack stack) {
+	private static void openWikiScreen(
+			Minecraft client,
+			Screen parentScreen,
+			WikiItemResolver.ResolvedTarget target,
+			ItemStack stack
+	) {
 		ItemStack targetStack = stack.copy();
 		resetHoldState();
 		requireKeyRelease = true;
 		client.execute(() -> {
 			if (client.gui.screen() == parentScreen) {
-				client.gui.setScreen(new CatRealmWikiScreen(parentScreen, entry, targetStack));
+				client.gui.setScreen(new CatRealmWikiScreen(
+						parentScreen,
+						target.entry(),
+						targetStack,
+						target.preferredVariant()
+				));
 			}
 		});
 	}
 
-	private static double computeCurrentProgress(Screen screen, String itemKey, long now) {
+	private static String holdKeyFor(WikiItemResolver.ResolvedTarget target) {
+		return target.preferredVariant() != null
+				? target.entry().itemKey() + "|" + target.preferredVariant()
+				: target.entry().itemKey();
+	}
+
+	private static double computeCurrentProgress(Screen screen, String targetKey, long now) {
 		if (CatRealmConfig.get().wiki.skipPonderAnimation
 				|| requireKeyRelease
 				|| isTypingInTextField(screen)
 				|| !isPonderKeyDown()) {
 			return 0.0;
 		}
-		if (!itemKey.equals(holdingItemKey) || holdStartMs <= 0L) {
+		if (!targetKey.equals(holdingTargetKey) || holdStartMs <= 0L) {
 			return 0.0;
 		}
 		return computeHoldProgress(now - holdStartMs, HOLD_DURATION_MS);
@@ -267,8 +284,8 @@ public final class WikiPonderController {
 
 	private static void resetHoldState() {
 		hoveredStack = null;
-		hoveredEntry = null;
-		holdingItemKey = null;
+		hoveredTarget = null;
+		holdingTargetKey = null;
 		holdStartMs = 0L;
 	}
 }
