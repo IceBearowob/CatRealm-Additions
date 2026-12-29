@@ -1,7 +1,10 @@
 package ice.catrealmadditions.sound;
 
+import net.minecraft.resources.Identifier;
 import net.minecraft.sounds.SoundSource;
 import org.junit.jupiter.api.Test;
+
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -76,5 +79,19 @@ class CatRealmSoundRouterTest {
 		assertEquals(1.0, CatRealmSoundRouter.clampVolume(Double.POSITIVE_INFINITY));
 		assertEquals(0.0, CatRealmSoundRouter.clampVolume(-0.2));
 		assertEquals(1.0, CatRealmSoundRouter.clampVolume(1.5));
+	}
+
+	@Test
+	void findsMatchingCatRealmMusicTracks() {
+		Identifier twoGods = Identifier.withDefaultNamespace("plugins.armageddon_war.music.two_gods");
+		Identifier warBoss = Identifier.withDefaultNamespace("plugins.armageddon_war.music.boss");
+		Identifier labBoss = Identifier.withDefaultNamespace("plugins.infinite_labyrinth.music.boss");
+		List<Identifier> tracks = List.of(twoGods, warBoss, labBoss);
+
+		assertEquals(List.of(twoGods), CatRealmSoundRouter.findMatchingTracks("minecraft:plugins.armageddon_war.music.two_gods", tracks));
+		assertEquals(List.of(twoGods), CatRealmSoundRouter.findMatchingTracks("plugins.armageddon_war.music.two_gods", tracks));
+		assertEquals(List.of(twoGods), CatRealmSoundRouter.findMatchingTracks("two_gods", tracks));
+		assertEquals(List.of(warBoss, labBoss), CatRealmSoundRouter.findMatchingTracks("boss", tracks));
+		assertEquals(List.of(), CatRealmSoundRouter.findMatchingTracks("nonexistent", tracks));
 	}
 }

@@ -6,6 +6,9 @@ import cat.realm.gateway.api.MobLook;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
+import com.mojang.brigadier.context.CommandContext;
+import com.mojang.brigadier.suggestion.Suggestions;
+import com.mojang.brigadier.suggestion.SuggestionsBuilder;
 import ice.catrealmadditions.CatRealmAdditionsClient;
 import ice.catrealmadditions.chat.ChatLinkService;
 import ice.catrealmadditions.chat.GatewayPlayerIndex;
@@ -20,6 +23,7 @@ import ice.catrealmadditions.mobhud.CatRealmMobLookService;
 import ice.catrealmadditions.mobhud.CatRealmRadarMobService;
 import ice.catrealmadditions.mobhud.MobLookCache;
 import ice.catrealmadditions.server.CatRealmServerTracker;
+import ice.catrealmadditions.sound.CatRealmSoundRouter;
 import ice.catrealmadditions.special.SpecialSyncManager;
 import ice.catrealmadditions.wiki.WikiData;
 import ice.catrealmadditions.wiki.WikiDataManager;
@@ -28,11 +32,15 @@ import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.sounds.SoundManager;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.resources.Identifier;
+import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.entity.Display;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.player.Player;
@@ -47,9 +55,11 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 
 /**
@@ -94,7 +104,14 @@ public final class CatRealmCommands {
 						.then(ClientCommands.literal("near")
 								.executes(ctx -> inspectNearbyRadarEntities(ctx.getSource()))))
 				.then(ClientCommands.literal("block")
-						.executes(ctx -> inspectAimedBlock(ctx.getSource())));
+						.executes(ctx -> inspectAimedBlock(ctx.getSource())))
+				.then(ClientCommands.literal("music")
+						.executes(ctx -> listCatRealmMusic(ctx.getSource()))
+						.then(ClientCommands.literal("stop")
+								.executes(ctx -> stopCatRealmMusic(ctx.getSource())))
+						.then(ClientCommands.argument("track", StringArgumentType.greedyString())
+								.suggests(CatRealmCommands::suggestCatRealmMusic)
+								.executes(ctx -> playCatRealmMusic(ctx.getSource(), StringArgumentType.getString(ctx, "track")))));
 
 		dispatcher.register(root);
 	}
@@ -110,6 +127,7 @@ public final class CatRealmCommands {
 		source.sendFeedback(Component.literal(" - /cradd chat debug : 切換聊天元件結構除錯紀錄（輸出至 latest.log）").withStyle(ChatFormatting.GRAY));
 		source.sendFeedback(Component.literal(" - /cradd mob : 查詢目前準心對準實體的 CatrealmGateway lookMob 結果（/cradd mob near 列出附近小地圖可見實體）").withStyle(ChatFormatting.GRAY));
 		source.sendFeedback(Component.literal(" - /cradd block : 查詢目前準心對準方塊的貓域自訂方塊對應").withStyle(ChatFormatting.GRAY));
+		source.sendFeedback(Component.literal(" - /cradd music [曲目|stop] : 列出、播放或停止資源包內的貓域音樂").withStyle(ChatFormatting.GRAY));
 		return 1;
 	}
 
@@ -245,6 +263,103 @@ public final class CatRealmCommands {
 				enabled ? "已開啟聊天元件結構除錯紀錄（輸出至 latest.log）。" : "已關閉聊天元件結構除錯紀錄。"
 		).withStyle(enabled ? ChatFormatting.YELLOW : ChatFormatting.GRAY)));
 		return 1;
+	}
+
+	private static CompletableFuture<Suggestions> suggestCatRealmMusic(
+			CommandContext<FabricClientCommandSource> ctx,
+			SuggestionsBuilder builder
+	) {
+		String remaining = builder.getRemaining().toLowerCase(Locale.ROOT);
+		if ("stop".startsWith(remaining)) {
+			builder.suggest("stop");
+		}
+		for (Identifier track : CatRealmSoundRouter.listAvailableMusic(Minecraft.getInstance().getSoundManager())) {
+			String path = track.getPath();
+			if (path.toLowerCase(Locale.ROOT).contains(remaining)
+					|| track.toString().toLowerCase(Locale.ROOT).contains(remaining)) {
+				builder.suggest(path);
+			}
+		}
+		return builder.buildFuture();
+	}
+
+	private static int listCatRealmMusic(FabricClientCommandSource source) {
+		List<Identifier> tracks = CatRealmSoundRouter.listAvailableMusic(Minecraft.getInstance().getSoundManager());
+		if (tracks.isEmpty()) {
+			source.sendFeedback(prefix().append(Component.literal("目前資源包內未找到貓域音樂（plugins.*）。").withStyle(ChatFormatting.YELLOW)));
+			return 0;
+		}
+		source.sendFeedback(prefix().append(Component.literal(
+				"已載入 " + tracks.size() + " 首貓域音樂（點擊曲目播放，/cradd music stop 停止）："
+		).withStyle(ChatFormatting.WHITE)));
+		for (Identifier track : tracks) {
+			source.sendFeedback(clickableMusicLine(track));
+		}
+		return 1;
+	}
+
+	private static int playCatRealmMusic(FabricClientCommandSource source, String query) {
+		Minecraft client = Minecraft.getInstance();
+		SoundManager soundManager = client.getSoundManager();
+		List<Identifier> available = CatRealmSoundRouter.listAvailableMusic(soundManager);
+		List<Identifier> matches = CatRealmSoundRouter.findMatchingTracks(query, available);
+
+		Identifier target = null;
+		if (matches.size() == 1) {
+			target = matches.get(0);
+		} else if (matches.size() > 1) {
+			int shown = Math.min(matches.size(), 15);
+			source.sendFeedback(prefix().append(Component.literal(
+					"找到 " + matches.size() + " 首符合「" + query + "」的曲目（顯示前 " + shown + " 首，點擊播放）："
+			).withStyle(ChatFormatting.YELLOW)));
+			for (int i = 0; i < shown; i++) {
+				source.sendFeedback(clickableMusicLine(matches.get(i)));
+			}
+			return 0;
+		} else {
+			Identifier parsed = Identifier.tryParse(query.trim());
+			if (parsed != null
+					&& CatRealmSoundRouter.isPluginIdentifier(parsed)
+					&& soundManager.getSoundEvent(parsed) != null) {
+				target = parsed;
+			}
+		}
+
+		if (target == null) {
+			source.sendFeedback(prefix().append(Component.literal(
+					"找不到符合「" + query + "」的貓域音樂（可用 /cradd music 查看清單）。"
+			).withStyle(ChatFormatting.RED)));
+			return 0;
+		}
+
+		CatRealmSoundRouter.playManualMusic(soundManager, target);
+		MutableComponent feedback = prefix()
+				.append(Component.literal("正在播放貓域音樂: ").withStyle(ChatFormatting.GREEN))
+				.append(Component.literal(target.getPath()).withStyle(ChatFormatting.AQUA));
+		if (client.options.getSoundSourceVolume(SoundSource.MASTER) <= 0.0F
+				|| CatRealmSoundRouter.getCategoryVolume(CatRealmSoundRouter.Category.MUSIC) <= 0.0F) {
+			feedback.append(Component.literal("（目前主音量或貓域音樂為 0%）").withStyle(ChatFormatting.YELLOW));
+		}
+		source.sendFeedback(feedback);
+		return 1;
+	}
+
+	private static int stopCatRealmMusic(FabricClientCommandSource source) {
+		boolean stopped = CatRealmSoundRouter.stopManualMusic(Minecraft.getInstance().getSoundManager());
+		source.sendFeedback(prefix().append(Component.literal(
+				stopped ? "已停止手動播放的貓域音樂。" : "目前沒有透過指令播放中的貓域音樂。"
+		).withStyle(stopped ? ChatFormatting.GREEN : ChatFormatting.GRAY)));
+		return stopped ? 1 : 0;
+	}
+
+	private static MutableComponent clickableMusicLine(Identifier track) {
+		String path = track.getPath();
+		return Component.literal(" - ")
+				.withStyle(ChatFormatting.DARK_GRAY)
+				.append(Component.literal(path).withStyle(style -> style
+						.withColor(ChatFormatting.AQUA)
+						.withClickEvent(new ClickEvent.RunCommand("/cradd music " + path))
+						.withHoverEvent(new HoverEvent.ShowText(Component.literal("點擊播放 " + path)))));
 	}
 
 	private static int inspectNearbyRadarEntities(FabricClientCommandSource source) {

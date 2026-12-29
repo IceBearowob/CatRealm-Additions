@@ -5,14 +5,21 @@ import ice.catrealmadditions.server.CatRealmServerTracker;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.OptionInstance;
 import net.minecraft.client.Options;
+import net.minecraft.client.resources.sounds.SimpleSoundInstance;
 import net.minecraft.client.resources.sounds.Sound;
 import net.minecraft.client.resources.sounds.SoundInstance;
+import net.minecraft.client.sounds.SoundManager;
+import net.minecraft.client.sounds.WeighedSoundEvents;
 import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
+import net.minecraft.sounds.SoundEvent;
 import net.minecraft.sounds.SoundSource;
 import org.jspecify.annotations.Nullable;
 
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
 import java.util.Locale;
 import java.util.function.DoubleConsumer;
 
@@ -24,6 +31,8 @@ public final class CatRealmSoundRouter {
 	public static final String MUSIC_OPTION_KEY = "soundCategory.catrealm-additions.music";
 	public static final String SFX_OPTION_KEY = "soundCategory.catrealm-additions.sfx";
 
+	private static volatile @Nullable SoundInstance manualMusicInstance;
+
 	public enum Category {
 		NONE,
 		MUSIC,
@@ -34,7 +43,13 @@ public final class CatRealmSoundRouter {
 	}
 
 	public static Category classify(@Nullable SoundInstance soundInstance) {
-		if (soundInstance == null || !CatRealmServerTracker.isOnCatRealm()) {
+		if (soundInstance == null) {
+			return Category.NONE;
+		}
+		if (soundInstance == manualMusicInstance) {
+			return Category.MUSIC;
+		}
+		if (!CatRealmServerTracker.isOnCatRealm()) {
 			return Category.NONE;
 		}
 		Identifier eventId = soundInstance.getIdentifier();
@@ -108,6 +123,75 @@ public final class CatRealmSoundRouter {
 		if (client != null && client.getSoundManager() != null) {
 			client.getSoundManager().refreshCategoryVolume(SoundSource.MASTER);
 		}
+	}
+
+	public static List<Identifier> listAvailableMusic(@Nullable SoundManager soundManager) {
+		if (soundManager == null) {
+			return List.of();
+		}
+		List<Identifier> result = new ArrayList<>();
+		for (Identifier id : soundManager.getAvailableSounds()) {
+			String eventPath = normalizePath(id.getPath());
+			if (!isPluginPath(eventPath)) {
+				continue;
+			}
+			if (hasMusicSegment(eventPath)) {
+				result.add(id);
+				continue;
+			}
+			WeighedSoundEvents events = soundManager.getSoundEvent(id);
+			if (events != null) {
+				Sound sample = events.getSound(SoundInstance.createUnseededRandom());
+				if (sample != null && (sample.shouldStream() || hasMusicSegment(normalizePath(sample.getLocation().getPath())))) {
+					result.add(id);
+				}
+			}
+		}
+		result.sort(Comparator.comparing(Identifier::getPath));
+		return result;
+	}
+
+	public static List<Identifier> findMatchingTracks(@Nullable String query, List<Identifier> available) {
+		if (query == null || query.isBlank() || available.isEmpty()) {
+			return List.of();
+		}
+		String normalized = query.trim().toLowerCase(Locale.ROOT);
+		for (Identifier id : available) {
+			if (id.toString().toLowerCase(Locale.ROOT).equals(normalized)
+					|| id.getPath().toLowerCase(Locale.ROOT).equals(normalized)) {
+				return List.of(id);
+			}
+		}
+		List<Identifier> matches = new ArrayList<>();
+		for (Identifier id : available) {
+			if (id.getPath().toLowerCase(Locale.ROOT).contains(normalized)
+					|| id.toString().toLowerCase(Locale.ROOT).contains(normalized)) {
+				matches.add(id);
+			}
+		}
+		return matches;
+	}
+
+	public static boolean isPluginIdentifier(@Nullable Identifier id) {
+		return id != null && isPluginPath(normalizePath(id.getPath()));
+	}
+
+	public static void playManualMusic(SoundManager soundManager, Identifier id) {
+		stopManualMusic(soundManager);
+		SimpleSoundInstance instance = SimpleSoundInstance.forMusic(SoundEvent.createVariableRangeEvent(id));
+		manualMusicInstance = instance;
+		soundManager.play(instance);
+	}
+
+	public static boolean stopManualMusic(@Nullable SoundManager soundManager) {
+		SoundInstance current = manualMusicInstance;
+		manualMusicInstance = null;
+		if (current == null || soundManager == null) {
+			return false;
+		}
+		boolean wasActive = soundManager.isActive(current);
+		soundManager.stop(current);
+		return wasActive;
 	}
 
 	public static OptionInstance<Double> createMusicOption(Runnable onChanged) {
