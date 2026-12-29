@@ -197,6 +197,7 @@ public final class CatRealmCommands {
 		source.sendFeedback(Component.literal(
 				" - ChatLinks: " + (chatCfg.enabled ? "啟用" : "停用")
 						+ "（指令 " + (chatCfg.commandLinks ? "開" : "關")
+						+ " / 連結 " + (chatCfg.webLinks ? "開" : "關")
 						+ " / 玩家 " + (chatCfg.playerLinks ? "開" : "關")
 						+ " / 頭像 " + (chatCfg.showPlayerHeads ? "開" : "關")
 						+ " / 郵件 " + mailStatus

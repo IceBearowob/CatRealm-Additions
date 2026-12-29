@@ -69,6 +69,7 @@ public final class CatRealmConfigScreen extends Screen {
 	private @Nullable IntSlider splitIntervalSlider;
 	private @Nullable CycleButton<Boolean> chatLinksEnabledBtn;
 	private @Nullable CycleButton<Boolean> chatCommandLinksBtn;
+	private @Nullable CycleButton<Boolean> chatWebLinksBtn;
 	private @Nullable CycleButton<Boolean> chatPlayerLinksBtn;
 	private @Nullable CycleButton<Boolean> chatPlayerUuidBtn;
 	private @Nullable CycleButton<Boolean> chatPlayerHeadsBtn;
@@ -445,11 +446,17 @@ public final class CatRealmConfigScreen extends Screen {
 				this.draft.chatLinks.showPlayerHeads,
 				val -> this.draft.chatLinks.showPlayerHeads = val
 		);
+		this.chatWebLinksBtn = toggle(
+				"gui.catrealm-additions.config.chat_links.web_links",
+				"gui.catrealm-additions.config.chat_links.web_links.tooltip",
+				this.draft.chatLinks.webLinks,
+				val -> this.draft.chatLinks.webLinks = val
+		);
 
 		list.addRow(new PairRow(this.chatLinksEnabledBtn, this.chatCommandLinksBtn));
 		list.addRow(new PairRow(this.chatPlayerLinksBtn, this.chatPlayerUuidBtn));
 		list.addRow(new PairRow(this.chatMailLinksBtn, this.chatWhisperReplyBtn));
-		list.addRow(new PairRow(this.chatPlayerHeadsBtn, null));
+		list.addRow(new PairRow(this.chatPlayerHeadsBtn, this.chatWebLinksBtn));
 	}
 
 	private void populateJadeTab(ConfigList list) {
@@ -619,6 +626,9 @@ public final class CatRealmConfigScreen extends Screen {
 		}
 		if (this.chatPlayerHeadsBtn != null) {
 			this.chatPlayerHeadsBtn.active = chatLinksActive;
+		}
+		if (this.chatWebLinksBtn != null) {
+			this.chatWebLinksBtn.active = chatLinksActive;
 		}
 		if (this.mobHudEnabledBtn != null) {
 			this.mobHudEnabledBtn.active = !mobHudSkipped;

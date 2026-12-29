@@ -2,6 +2,7 @@ package ice.catrealmadditions.chat;
 
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.FontDescription;
 import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.chat.Style;
@@ -10,6 +11,7 @@ import net.minecraft.network.chat.contents.ObjectContents;
 import net.minecraft.network.chat.contents.PlainTextContents;
 import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.network.chat.contents.objects.PlayerSprite;
+import net.minecraft.resources.Identifier;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
@@ -23,7 +25,10 @@ import java.util.Set;
  * to plain-text spans while preserving all existing colors, fonts, and server click events.
  */
 public final class ChatComponentTransformer {
+	private static final Identifier MINECRAFT_IMAGE_FONT_ID = Identifier.withDefaultNamespace("image");
+
 	private static final List<ChatLinkRule> DEFAULT_RULES = List.of(
+			new WebLinkRule(),
 			new CommandLinkRule(),
 			new PlayerLinkRule(),
 			new MailLinkRule()
@@ -75,11 +80,30 @@ public final class ChatComponentTransformer {
 				? CommandLinkRule.isCodeSpanColor(nodeColor, inheritedColor)
 				: (inheritedCodeSpan || CommandLinkRule.isCodeSpanColor(effectiveColor, null));
 
+		// CatRealm renders inline Discord images (emojis, stickers, attachments) as a container
+		// carrying insertion="https://..." over a subtree rendered with font=minecraft:image.
+		// Attach our confirmation click + image-link hover on the container while preserving
+		// pixel colors, font, and insertion untouched, and skip text scanning on the pixel glyphs.
+		List<Component> originalSiblings = node.getSiblings();
+		if (!hasClickEvent && context.config().webLinks && isClickableInlineImageNode(node, style)) {
+			String imageUrl = WebLinkRule.normalizeHttpsUrl(style.getInsertion());
+			if (imageUrl != null) {
+				Style updatedStyle = style.withClickEvent(ChatLinkService.createConfirmUrlClickEvent(imageUrl));
+				if (style.getHoverEvent() == null) {
+					updatedStyle = updatedStyle.withHoverEvent(WebLinkRule.buildImageLinkHover(imageUrl));
+				}
+				MutableComponent copy = node.plainCopy().withStyle(updatedStyle);
+				for (Component sibling : originalSiblings) {
+					copy.append(sibling);
+				}
+				return copy;
+			}
+		}
+
 		// If a dimmed backtick code-span container wraps multiple plain-text siblings
 		// (e.g. {"text":"","color":"#BF3F3F","extra":[{"text":"/mail msg "},{"text":"Ice_CatBear 12"}]}),
 		// treat the entire code-span subtree as one slash command when it starts with '/' —
 		// including when the server injects an inline PlayerSprite before a player-name argument.
-		List<Component> originalSiblings = node.getSiblings();
 		if (!hasClickEvent && isCodeSpan && context.config().commandLinks && !originalSiblings.isEmpty()
 				&& isPurePlainCodeSpanSubtree(node, effectiveColor)) {
 			String combined = extractPlainCodeSpanText(node);
@@ -184,6 +208,27 @@ public final class ChatComponentTransformer {
 			}
 		}
 		return copy;
+	}
+
+	private static boolean isClickableInlineImageNode(Component node, Style style) {
+		String insertion = style.getInsertion();
+		if (insertion == null || WebLinkRule.parseValidHttpsUri(insertion) == null) {
+			return false;
+		}
+		return containsImageFont(node);
+	}
+
+	private static boolean containsImageFont(Component node) {
+		FontDescription font = node.getStyle().getFont();
+		if (font instanceof FontDescription.Resource resource && MINECRAFT_IMAGE_FONT_ID.equals(resource.id())) {
+			return true;
+		}
+		for (Component sibling : node.getSiblings()) {
+			if (containsImageFont(sibling)) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	private static boolean isPurePlainCodeSpanSubtree(Component node, @Nullable TextColor expectedColor) {

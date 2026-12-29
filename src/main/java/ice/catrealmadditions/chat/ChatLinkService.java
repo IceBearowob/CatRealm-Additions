@@ -7,7 +7,9 @@ import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.ConfirmLinkScreen;
 import net.minecraft.client.gui.screens.ConfirmScreen;
+import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.multiplayer.ClientPacketListener;
 import net.minecraft.client.multiplayer.PlayerInfo;
 import net.minecraft.nbt.StringTag;
@@ -17,8 +19,12 @@ import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.FontDescription;
 import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.network.chat.Style;
+import net.minecraft.network.chat.TextColor;
 import net.minecraft.resources.Identifier;
 import org.jspecify.annotations.Nullable;
+
+import java.net.URI;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -41,6 +47,10 @@ public final class ChatLinkService {
 	public static final Identifier CONFIRM_COMMAND_ID = Identifier.fromNamespaceAndPath(
 			CatRealmAdditionsClient.MOD_ID,
 			"confirm_command"
+	);
+	public static final Identifier CONFIRM_URL_ID = Identifier.fromNamespaceAndPath(
+			CatRealmAdditionsClient.MOD_ID,
+			"confirm_url"
 	);
 
 	private static final ChatComponentTransformer TRANSFORMER = ChatComponentTransformer.createDefault();
@@ -124,6 +134,10 @@ public final class ChatLinkService {
 		return new ClickEvent.Custom(CONFIRM_COMMAND_ID, Optional.of(StringTag.valueOf(normalizedCommand)));
 	}
 
+	public static ClickEvent.Custom createConfirmUrlClickEvent(String normalizedUrl) {
+		return new ClickEvent.Custom(CONFIRM_URL_ID, Optional.of(StringTag.valueOf(normalizedUrl)));
+	}
+
 	public static Component transformIncoming(Component message) {
 		CatRealmConfig.ChatLinksConfig config = CatRealmConfig.get().chatLinks;
 		if (!config.enabled || !CatRealmServerTracker.isOnCatRealm()) {
@@ -187,10 +201,13 @@ public final class ChatLinkService {
 	}
 
 	/**
-	 * Intercepts {@link #CONFIRM_COMMAND_ID} custom click events in {@code ChatScreen}
-	 * and opens a native confirmation screen before executing the command.
+	 * Intercepts {@link #CONFIRM_COMMAND_ID} and {@link #CONFIRM_URL_ID} custom click events
+	 * in {@code ChatScreen} and opens a native confirmation screen before executing or opening.
 	 */
-	public static boolean handleCustomClick(ClickEvent.Custom custom, Minecraft client) {
+	public static boolean handleCustomClick(ClickEvent.Custom custom, Minecraft client, @Nullable Screen parentScreen) {
+		if (CONFIRM_URL_ID.equals(custom.id())) {
+			return handleConfirmUrlClick(custom, parentScreen);
+		}
 		if (!CONFIRM_COMMAND_ID.equals(custom.id())) {
 			return false;
 		}
@@ -230,6 +247,20 @@ public final class ChatLinkService {
 				CommonComponents.GUI_CANCEL
 		);
 		client.gui.setScreen(confirmScreen);
+		return true;
+	}
+
+	private static boolean handleConfirmUrlClick(ClickEvent.Custom custom, @Nullable Screen parentScreen) {
+		Optional<Tag> payload = custom.payload();
+		if (payload.isEmpty() || !(payload.get() instanceof StringTag stringTag)) {
+			return true;
+		}
+		URI uri = WebLinkRule.parseValidHttpsUri(stringTag.value());
+		if (uri == null) {
+			CatRealmAdditionsClient.LOGGER.warn("[CRAdd] Rejected invalid URL in confirmation click: {}", stringTag.value());
+			return true;
+		}
+		ConfirmLinkScreen.confirmLinkNow(parentScreen, uri, false);
 		return true;
 	}
 
@@ -315,6 +346,17 @@ public final class ChatLinkService {
 		Component sample5 = Component.literal("[M] ").withStyle(ChatFormatting.LIGHT_PURPLE)
 				.append(Component.literal("<MohDragon> → <我> 哈囉！").withStyle(ChatFormatting.WHITE));
 
+		Component sample6 = Component.literal("<MohDragon> 連結測試 ")
+				.append(Component.literal("https://discord.gg/XdGzTBvED7"))
+				.append(Component.literal(" 與 https://www.youtube.com/watch?v=wPUbv26AnMw"));
+
+		Component sample7 = Component.literal("<MohDragon> DC 圖片測試 ")
+				.append(Component.empty()
+						.withStyle(Style.EMPTY.withInsertion("https://cdn.discordapp.com/emojis/1560982860687740959.png?size=48"))
+						.append(Component.empty()
+								.withStyle(Style.EMPTY.withFont(new FontDescription.Resource(Identifier.withDefaultNamespace("image"))))
+								.append(Component.literal("ĕ").withStyle(Style.EMPTY.withColor(TextColor.fromRgb(0xE20215))))));
+
 		source.sendFeedback(Component.literal("[CatRealmAdditions] ").withStyle(ChatFormatting.GOLD)
 				.append(Component.literal("聊天點擊測試訊息（本地預覽，不送往伺服器）：").withStyle(ChatFormatting.WHITE)));
 		source.sendFeedback(transformWithCurrentPlayers(sample1, config, samplePlayers));
@@ -322,6 +364,8 @@ public final class ChatLinkService {
 		source.sendFeedback(transformWithCurrentPlayers(sample3, config, samplePlayers));
 		source.sendFeedback(transformWithCurrentPlayers(sample4, config, samplePlayers));
 		source.sendFeedback(transformWithCurrentPlayers(sample5, config, samplePlayers));
+		source.sendFeedback(transformWithCurrentPlayers(sample6, config, samplePlayers));
+		source.sendFeedback(transformWithCurrentPlayers(sample7, config, samplePlayers));
 	}
 
 	private static Component transformWithCurrentPlayers(

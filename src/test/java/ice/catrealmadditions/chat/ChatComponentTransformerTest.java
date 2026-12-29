@@ -177,13 +177,22 @@ class ChatComponentTransformerTest {
 	}
 
 	@Test
-	void unknownCommandAndUrlAreNotMatchedAsCommands() {
+	void unknownCommandIsIgnoredAndHttpsUrlMatchesWebLinkNotCommand() {
 		CatRealmConfig.ChatLinksConfig cfg = new CatRealmConfig.ChatLinksConfig();
-		Component ignored = Component.literal("不要亂打 /notacatrealmcmd arg 和 https://catrealm.net/menu");
-		Component output = TRANSFORMER.transform(ignored, ChatLinkContext.create(cfg, ignored.getString(), GatewayPlayerIndex.Snapshot.EMPTY));
+		Component input = Component.literal("不要亂打 /notacatrealmcmd arg 和 https://catrealm.net/menu");
+		Component output = TRANSFORMER.transform(input, ChatLinkContext.create(cfg, input.getString(), GatewayPlayerIndex.Snapshot.EMPTY));
 
 		List<LeafSpan> leaves = collectLeaves(output, Style.EMPTY);
-		assertTrue(leaves.stream().noneMatch(s -> s.style().getClickEvent() != null));
+		assertTrue(leaves.stream().noneMatch(s -> s.text().contains("/notacatrealmcmd") && s.style().getClickEvent() != null));
+
+		LeafSpan urlLeaf = leaves.stream()
+				.filter(s -> s.text().equals("https://catrealm.net/menu"))
+				.findFirst()
+				.orElseThrow();
+		ClickEvent.Custom urlClick = assertInstanceOf(ClickEvent.Custom.class, urlLeaf.style().getClickEvent());
+		assertEquals(ChatLinkService.CONFIRM_URL_ID, urlClick.id());
+		assertEquals("https://catrealm.net/menu", assertInstanceOf(StringTag.class, urlClick.payload().orElseThrow()).value());
+		assertEquals(TextColor.fromLegacyFormat(ChatFormatting.BLUE), urlLeaf.style().getColor());
 	}
 
 	@Test
@@ -750,6 +759,78 @@ class ChatComponentTransformerTest {
 				.append(Component.literal("Ice_CatBear").withStyle(Style.EMPTY.withColor(TextColor.fromRgb(0xBFBFBF))));
 		Component nonCmdOut = TRANSFORMER.transform(nonCmdCodeSpan, ChatLinkContext.create(cfg, nonCmdCodeSpan.getString(), samplePlayers()));
 		assertEquals(1, countPlayerSprites(nonCmdOut));
+	}
+
+	@Test
+	void inlineDiscordImageWithInsertionUrlBecomesClickableWhilePreservingPixelColors() {
+		CatRealmConfig.ChatLinksConfig cfg = new CatRealmConfig.ChatLinksConfig();
+		String imageUrl = "https://cdn.discordapp.com/emojis/1560982860687740959.png?size=48";
+		FontDescription imageFont = new FontDescription.Resource(Identifier.withDefaultNamespace("image"));
+		TextColor pixelRed = TextColor.fromRgb(0xE20215);
+
+		Component inlineImage = Component.empty()
+				.withStyle(Style.EMPTY.withInsertion(imageUrl))
+				.append(Component.empty()
+						.append(Component.empty()
+								.withStyle(Style.EMPTY.withFont(imageFont))
+								.append(Component.literal("ĕ").withStyle(Style.EMPTY.withColor(pixelRed)))
+								.append(Component.literal("ē"))));
+
+		Component message = Component.empty()
+				.append(Component.literal("<Ice_CatBear> "))
+				.append(inlineImage);
+
+		Component output = TRANSFORMER.transform(message, ChatLinkContext.create(cfg, message.getString(), samplePlayers()));
+		List<LeafSpan> leaves = collectLeaves(output, Style.EMPTY);
+
+		LeafSpan redPixel = leaves.stream()
+				.filter(s -> s.text().equals("ĕ"))
+				.findFirst()
+				.orElseThrow();
+		ClickEvent.Custom click = assertInstanceOf(ClickEvent.Custom.class, redPixel.style().getClickEvent());
+		assertEquals(ChatLinkService.CONFIRM_URL_ID, click.id());
+		assertEquals(imageUrl, assertInstanceOf(StringTag.class, click.payload().orElseThrow()).value());
+		assertEquals(pixelRed, redPixel.style().getColor(), "Inline image pixel colors must not be overwritten");
+		assertEquals(imageUrl, redPixel.style().getInsertion(), "Original insertion URL must remain intact");
+		assertEquals(imageFont, redPixel.style().getFont());
+		HoverEvent.ShowText hover = assertInstanceOf(HoverEvent.ShowText.class, redPixel.style().getHoverEvent());
+		assertTrue(hover.value().getString().contains(imageUrl));
+
+		// When webLinks is disabled, inline image stays non-clickable.
+		cfg.webLinks = false;
+		Component disabledOut = TRANSFORMER.transform(message, ChatLinkContext.create(cfg, message.getString(), samplePlayers()));
+		LeafSpan disabledPixel = collectLeaves(disabledOut, Style.EMPTY).stream()
+				.filter(s -> s.text().equals("ĕ"))
+				.findFirst()
+				.orElseThrow();
+		assertEquals(null, disabledPixel.style().getClickEvent());
+	}
+
+	@Test
+	void inlineDiscordImageInsideMyCompassWrapperStillBecomesClickable() {
+		CatRealmConfig.ChatLinksConfig cfg = new CatRealmConfig.ChatLinksConfig();
+		String attachmentUrl = "https://cdn.discordapp.com/attachments/111/222/cat.png";
+		FontDescription imageFont = new FontDescription.Resource(Identifier.withDefaultNamespace("image"));
+
+		Component wrapped = Component.empty()
+				.withStyle(Style.EMPTY
+						.withClickEvent(new ClickEvent.SuggestCommand("/msg MohDragon "))
+						.withHoverEvent(new HoverEvent.ShowText(Component.translatable("myfriends.chat.whisper"))))
+				.append(Component.literal("<MohDragon> "))
+				.append(Component.empty()
+						.withStyle(Style.EMPTY.withInsertion(attachmentUrl))
+						.append(Component.empty()
+								.withStyle(Style.EMPTY.withFont(imageFont))
+								.append(Component.literal("ĕ").withStyle(Style.EMPTY.withColor(TextColor.fromRgb(0xFFFFFF))))));
+
+		Component output = TRANSFORMER.transform(wrapped, ChatLinkContext.create(cfg, wrapped.getString(), samplePlayers()));
+		LeafSpan pixel = collectLeaves(output, Style.EMPTY).stream()
+				.filter(s -> s.text().equals("ĕ"))
+				.findFirst()
+				.orElseThrow();
+		ClickEvent.Custom click = assertInstanceOf(ClickEvent.Custom.class, pixel.style().getClickEvent());
+		assertEquals(ChatLinkService.CONFIRM_URL_ID, click.id());
+		assertEquals(attachmentUrl, assertInstanceOf(StringTag.class, click.payload().orElseThrow()).value());
 	}
 
 	private static int countPlayerSprites(Component component) {

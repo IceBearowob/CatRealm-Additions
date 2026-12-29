@@ -21,6 +21,7 @@ class CatRealmConfigTest {
 		assertEquals(24, config.emojiSync.maxRecentEmojis);
 		assertTrue(config.chatLinks.enabled);
 		assertTrue(config.chatLinks.commandLinks);
+		assertTrue(config.chatLinks.webLinks);
 		assertTrue(config.chatLinks.playerLinks);
 		assertTrue(config.chatLinks.showPlayerUuid);
 		assertTrue(config.chatLinks.showPlayerHeads);
@@ -58,6 +59,7 @@ class CatRealmConfigTest {
 		assertTrue(config.specialSync.enabled);
 		assertTrue(config.specialSync.addToVanillaTabs);
 		assertTrue(config.chatLinks.enabled);
+		assertTrue(config.chatLinks.webLinks);
 		assertTrue(config.chatLinks.showPlayerHeads);
 		assertTrue(config.chatLinks.mailLinks);
 		assertTrue(config.chatLinks.whisperReply);
@@ -142,6 +144,7 @@ class CatRealmConfigTest {
 		draft.specialSync.enabled = false;
 		draft.emojiSync.maxRecentEmojis = 8;
 		draft.chatLinks.commandLinks = false;
+		draft.chatLinks.webLinks = false;
 		draft.chatLinks.showPlayerHeads = false;
 		draft.chatLinks.whisperReply = false;
 		draft.mobHud.enabled = false;
@@ -162,6 +165,7 @@ class CatRealmConfigTest {
 		assertTrue(original.specialSync.enabled);
 		assertEquals(24, original.emojiSync.maxRecentEmojis);
 		assertTrue(original.chatLinks.commandLinks);
+		assertTrue(original.chatLinks.webLinks);
 		assertTrue(original.chatLinks.showPlayerHeads);
 		assertTrue(original.chatLinks.whisperReply);
 		assertTrue(original.mobHud.enabled);

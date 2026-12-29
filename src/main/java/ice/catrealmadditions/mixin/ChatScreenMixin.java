@@ -294,7 +294,7 @@ public abstract class ChatScreenMixin extends Screen {
 			return;
 		}
 		if (style.getClickEvent() instanceof ClickEvent.Custom custom
-				&& ChatLinkService.handleCustomClick(custom, this.minecraft)) {
+				&& ChatLinkService.handleCustomClick(custom, this.minecraft, this)) {
 			cir.setReturnValue(true);
 			return;
 		}

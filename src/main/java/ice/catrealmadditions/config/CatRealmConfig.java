@@ -75,6 +75,7 @@ public final class CatRealmConfig {
 	public static final class ChatLinksConfig {
 		public boolean enabled = true;
 		public boolean commandLinks = true;
+		public boolean webLinks = true;
 		public boolean playerLinks = true;
 		public boolean showPlayerUuid = true;
 		public boolean showPlayerHeads = true;
@@ -85,6 +86,7 @@ public final class CatRealmConfig {
 			ChatLinksConfig copy = new ChatLinksConfig();
 			copy.enabled = enabled;
 			copy.commandLinks = commandLinks;
+			copy.webLinks = webLinks;
 			copy.playerLinks = playerLinks;
 			copy.showPlayerUuid = showPlayerUuid;
 			copy.showPlayerHeads = showPlayerHeads;
