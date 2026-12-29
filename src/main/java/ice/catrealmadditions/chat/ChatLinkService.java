@@ -18,6 +18,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.FontDescription;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.resources.Identifier;
+import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -29,6 +30,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Coordinates incoming chat message enhancement, command confirmation screen handling,
@@ -41,6 +44,9 @@ public final class ChatLinkService {
 	);
 
 	private static final ChatComponentTransformer TRANSFORMER = ChatComponentTransformer.createDefault();
+	private static final Pattern DIRECT_PLAYER_SHOW_PATTERN = Pattern.compile(
+			"^/?(?i)player\\s+show\\s+(\\.?[A-Za-z0-9_]{1,16})$"
+	);
 	private static final int MAX_PENDING_HEAD_PATCHES = 32;
 	private static final long PENDING_HEAD_TTL_MS = 15_000L;
 	private static final Deque<PendingHeadPatch> PENDING_HEAD_PATCHES = new ArrayDeque<>();
@@ -225,6 +231,32 @@ public final class ChatLinkService {
 		);
 		client.gui.setScreen(confirmScreen);
 		return true;
+	}
+
+	/**
+	 * Executes safe {@code /player show <name>} click events directly via
+	 * {@link ClientPacketListener#sendCommand(String)} so vanilla's unattended command check
+	 * does not pop up a confirmation prompt for server-side plugin or Bedrock dot-prefix names.
+	 */
+	public static boolean handleDirectCommandClick(ClickEvent.RunCommand run, Minecraft client) {
+		if (!CatRealmServerTracker.isOnCatRealm() || !CatRealmConfig.get().chatLinks.enabled || client.player == null) {
+			return false;
+		}
+		String playerName = extractDirectPlayerShowTarget(run.command());
+		if (playerName == null) {
+			return false;
+		}
+		client.gui.setScreen(null);
+		client.player.connection.sendCommand("player show " + playerName);
+		return true;
+	}
+
+	static @Nullable String extractDirectPlayerShowTarget(@Nullable String command) {
+		if (command == null) {
+			return null;
+		}
+		Matcher matcher = DIRECT_PLAYER_SHOW_PATTERN.matcher(command.trim());
+		return matcher.matches() ? matcher.group(1) : null;
 	}
 
 	public static void sendTestMessages(FabricClientCommandSource source) {

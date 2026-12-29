@@ -481,6 +481,185 @@ class ChatComponentTransformerTest {
 				s.style().getClickEvent() instanceof ClickEvent.RunCommand run && "/mail".equals(run.command())));
 	}
 
+	@Test
+	void playerHoverShowsOnlyActionHintAndCommandPreview() {
+		CatRealmConfig.ChatLinksConfig cfg = new CatRealmConfig.ChatLinksConfig();
+		GatewayPlayerIndex.Snapshot players = GatewayPlayerIndex.fromEntries(List.of(
+				new GatewayPlayerIndex.PlayerEntry(
+						"Ice_CatBear",
+						UUID.fromString("dc21480e-91c4-4228-a4d3-8b01e7604080"),
+						"IceBear",
+						GatewayPlayerIndex.Relation.ROOM_MEMBER,
+						true,
+						false,
+						false,
+						""
+				)
+		));
+
+		Component msg = Component.literal("<IceBear(Ice_CatBear)> hi");
+		Component out = TRANSFORMER.transform(msg, ChatLinkContext.create(cfg, msg.getString(), players));
+		List<LeafSpan> leaves = collectLeaves(out, Style.EMPTY);
+
+		LeafSpan nickLeaf = leaves.stream().filter(s -> s.text().equals("IceBear")).findFirst().orElseThrow();
+		assertEquals("/player show Ice_CatBear", assertInstanceOf(ClickEvent.RunCommand.class, nickLeaf.style().getClickEvent()).command());
+		HoverEvent.ShowText hover = assertInstanceOf(HoverEvent.ShowText.class, nickLeaf.style().getHoverEvent());
+		String[] lines = hover.value().getString().split("\\R");
+		assertEquals(2, lines.length);
+		assertEquals(ChatLinkIcons.LEFT_CLICK_GLYPH + " gui.catrealm-additions.chat_links.hover.player_action", lines[0]);
+		assertEquals(ChatLinkIcons.COMMAND_GLYPH + " /player show Ice_CatBear", lines[1]);
+
+		// Direct player-show click extractor accepts safe /player show targets only
+		assertEquals("Ice_CatBear", ChatLinkService.extractDirectPlayerShowTarget("/player show Ice_CatBear"));
+		assertEquals(".catniplive", ChatLinkService.extractDirectPlayerShowTarget("player show .catniplive"));
+		assertEquals(null, ChatLinkService.extractDirectPlayerShowTarget("/mail"));
+		assertEquals(null, ChatLinkService.extractDirectPlayerShowTarget("/player show Ice_CatBear extra"));
+		assertEquals(null, ChatLinkService.extractDirectPlayerShowTarget("/player rank Ice_CatBear"));
+	}
+
+	@Test
+	void whisperPartyPlayersAreClickableEvenWhenOfflineOrNotInGatewayIndex() {
+		CatRealmConfig.ChatLinksConfig cfg = new CatRealmConfig.ChatLinksConfig();
+		FontDescription serverBadgeFont = new FontDescription.Resource(Identifier.fromNamespaceAndPath("catrealm", "badges"));
+		FontDescription serverRankFont = new FontDescription.Resource(Identifier.fromNamespaceAndPath("catrealm", "ranks"));
+
+		// 1. Outgoing whisper to 系統貓(system_cat) with empty GatewayPlayerIndex
+		Component systemCatWhisper = Component.empty()
+				.append(Component.empty().withStyle(Style.EMPTY.withColor(TextColor.fromRgb(0xBFBFBF)))
+						.append(Component.literal("\uE003").withStyle(Style.EMPTY.withFont(serverBadgeFont)))
+						.append(Component.literal(" <"))
+						.append(Component.translatable("plugins.chat_manager.me"))
+						.append(Component.literal("> → <"))
+						.append(Component.literal("7").withStyle(Style.EMPTY.withFont(serverRankFont)))
+						.append(Component.literal("系統貓").withStyle(Style.EMPTY.withColor(TextColor.fromRgb(0x5B9632))))
+						.append(Component.literal("(system_cat)"))
+						.append(Component.literal("> a")));
+
+		Component sysOut = TRANSFORMER.transform(
+				systemCatWhisper,
+				ChatLinkContext.create(cfg, systemCatWhisper.getString(), GatewayPlayerIndex.Snapshot.EMPTY)
+		);
+		List<LeafSpan> sysLeaves = collectLeaves(sysOut, Style.EMPTY);
+		assertRunCommand(sysLeaves, "系統貓", "/player show system_cat");
+		assertRunCommand(sysLeaves, "(system_cat)", "/player show system_cat");
+		LeafSpan sysLeaf = sysLeaves.stream().filter(s -> s.text().equals("系統貓")).findFirst().orElseThrow();
+		String[] sysHoverLines = assertInstanceOf(HoverEvent.ShowText.class, sysLeaf.style().getHoverEvent())
+				.value().getString().split("\\R");
+		assertEquals(2, sysHoverLines.length);
+		assertEquals(ChatLinkIcons.LEFT_CLICK_GLYPH + " gui.catrealm-additions.chat_links.hover.player_action", sysHoverLines[0]);
+		assertEquals(ChatLinkIcons.COMMAND_GLYPH + " /player show system_cat", sysHoverLines[1]);
+		// Body text outside <...> must not inherit the player click event
+		LeafSpan bodyLeaf = sysLeaves.stream().filter(s -> s.text().equals("> a")).findFirst().orElseThrow();
+		assertEquals(null, bodyLeaf.style().getClickEvent());
+
+		// 2. Outgoing whisper to offline Bedrock player <.catniplive> even when whisperReply button is disabled
+		cfg.whisperReply = false;
+		Component bedrockWhisper = Component.literal("[M] <我> → <.catniplive> a");
+		Component bedrockOut = TRANSFORMER.transform(
+				bedrockWhisper,
+				ChatLinkContext.create(cfg, bedrockWhisper.getString(), GatewayPlayerIndex.Snapshot.EMPTY)
+		);
+		List<LeafSpan> bedrockLeaves = collectLeaves(bedrockOut, Style.EMPTY);
+		assertRunCommand(bedrockLeaves, ".catniplive", "/player show .catniplive");
+		assertTrue(bedrockLeaves.stream().filter(s -> s.text().contains("我")).allMatch(s -> s.style().getClickEvent() == null));
+
+		// 3. Incoming whisper with Tab display nickname resolved to real username
+		Component incomingNick = Component.literal("[M] <小貓咪> → <我> 哈囉");
+		Component incomingOut = TRANSFORMER.transform(
+				incomingNick,
+				ChatLinkContext.create(cfg, incomingNick.getString(), GatewayPlayerIndex.Snapshot.EMPTY, Map.of("小貓咪", "TabCatPlayer"))
+		);
+		assertRunCommand(collectLeaves(incomingOut, Style.EMPTY), "小貓咪", "/player show TabCatPlayer");
+	}
+
+	@Test
+	void commandsSplitByServerInjectedPlayerSpriteAreParsedInFullAndNonCommandSpritesPreserved() {
+		CatRealmConfig.ChatLinksConfig cfg = new CatRealmConfig.ChatLinksConfig();
+		FontDescription imageFont = new FontDescription.Resource(Identifier.fromNamespaceAndPath("minecraft", "image"));
+
+		// 1. Exact structure from CatRealm /cradd chat debug:
+		//    {extra=[literal("/mail pay ", #BFBFBF), ObjectContents[PlayerSprite](white), literal("Ice_CatBear 1", #BFBFBF)]}
+		Component exactBugMsg = Component.empty()
+				.append(Component.literal("\u0088").withStyle(Style.EMPTY.withColor(ChatFormatting.WHITE).withFont(imageFont)))
+				.append(Component.literal(" "))
+				.append(Component.literal("<"))
+				.append(Component.literal("C").withStyle(Style.EMPTY.withColor(ChatFormatting.WHITE).withFont(imageFont)))
+				.append(Component.literal("Ice_CatBear").withStyle(Style.EMPTY.withColor(TextColor.fromRgb(0xFF4848))))
+				.append(Component.literal(">"))
+				.append(Component.literal(" "))
+				.append(Component.empty()
+						.append(Component.literal("/mail pay ").withStyle(Style.EMPTY.withColor(TextColor.fromRgb(0xBFBFBF))))
+						.append(Component.object(new PlayerSprite(ResolvableProfile.createUnresolved("Ice_CatBear"), true))
+								.withStyle(ChatFormatting.WHITE))
+						.append(Component.literal("Ice_CatBear 1").withStyle(Style.EMPTY.withColor(TextColor.fromRgb(0xBFBFBF)))));
+
+		Component exactOut = TRANSFORMER.transform(exactBugMsg, ChatLinkContext.create(cfg, exactBugMsg.getString(), samplePlayers()));
+		List<LeafSpan> exactLeaves = collectLeaves(exactOut, Style.EMPTY);
+		LeafSpan cmdLeaf = exactLeaves.stream()
+				.filter(s -> s.text().equals(" /mail pay Ice_CatBear 1"))
+				.findFirst()
+				.orElseThrow(() -> new AssertionError("Expected full /mail pay Ice_CatBear 1 chip, got: " + exactOut.getString()));
+		ClickEvent.Custom cmdClick = assertInstanceOf(ClickEvent.Custom.class, cmdLeaf.style().getClickEvent());
+		assertEquals("/mail pay Ice_CatBear 1", assertInstanceOf(StringTag.class, cmdClick.payload().orElseThrow()).value());
+
+		// 2. Parent-colored code-span container wrapping PlayerSprite
+		Component parentColoredCodeSpan = Component.empty()
+				.withStyle(Style.EMPTY.withColor(TextColor.fromRgb(0xBFBFBF)))
+				.append(Component.literal("/mail pay "))
+				.append(Component.object(new PlayerSprite(ResolvableProfile.createUnresolved("Ice_CatBear"), true))
+						.withStyle(ChatFormatting.WHITE))
+				.append(Component.literal("Ice_CatBear 1"));
+		Component parentColoredOut = TRANSFORMER.transform(
+				parentColoredCodeSpan,
+				ChatLinkContext.create(cfg, parentColoredCodeSpan.getString(), samplePlayers())
+		);
+		LeafSpan parentCmdLeaf = collectLeaves(parentColoredOut, Style.EMPTY).stream()
+				.filter(s -> s.text().equals(" /mail pay Ice_CatBear 1"))
+				.findFirst()
+				.orElseThrow();
+		assertEquals("/mail pay Ice_CatBear 1",
+				assertInstanceOf(StringTag.class,
+						assertInstanceOf(ClickEvent.Custom.class, parentCmdLeaf.style().getClickEvent()).payload().orElseThrow()).value());
+
+		// 3. Bare (non-code-span) command split by PlayerSprite, with an unrelated PlayerSprite preserved earlier
+		Component bareSplit = Component.empty()
+				.append(Component.literal("找 "))
+				.append(Component.object(new PlayerSprite(ResolvableProfile.createUnresolved("MohDragon"), true))
+						.withStyle(ChatFormatting.WHITE))
+				.append(Component.literal("MohDragon 輸入 /mail pay "))
+				.append(Component.object(new PlayerSprite(ResolvableProfile.createUnresolved("Ice_CatBear"), true))
+						.withStyle(ChatFormatting.WHITE))
+				.append(Component.literal("Ice_CatBear 1 謝謝"));
+		Component bareOut = TRANSFORMER.transform(bareSplit, ChatLinkContext.create(cfg, bareSplit.getString(), samplePlayers()));
+		List<LeafSpan> bareLeaves = collectLeaves(bareOut, Style.EMPTY);
+		LeafSpan bareCmdLeaf = bareLeaves.stream()
+				.filter(s -> s.text().equals(" /mail pay Ice_CatBear 1"))
+				.findFirst()
+				.orElseThrow(() -> new AssertionError("Expected bare /mail pay Ice_CatBear 1 chip, got: " + bareOut.getString()));
+		assertEquals("/mail pay Ice_CatBear 1",
+				assertInstanceOf(StringTag.class,
+						assertInstanceOf(ClickEvent.Custom.class, bareCmdLeaf.style().getClickEvent()).payload().orElseThrow()).value());
+		assertEquals(1, countPlayerSprites(bareOut), "Unrelated PlayerSprite before MohDragon must be preserved");
+
+		// 4. Non-command dimmed code span with PlayerSprite must preserve the PlayerSprite
+		Component nonCmdCodeSpan = Component.empty()
+				.append(Component.literal("hello ").withStyle(Style.EMPTY.withColor(TextColor.fromRgb(0xBFBFBF))))
+				.append(Component.object(new PlayerSprite(ResolvableProfile.createUnresolved("Ice_CatBear"), true))
+						.withStyle(ChatFormatting.WHITE))
+				.append(Component.literal("Ice_CatBear").withStyle(Style.EMPTY.withColor(TextColor.fromRgb(0xBFBFBF))));
+		Component nonCmdOut = TRANSFORMER.transform(nonCmdCodeSpan, ChatLinkContext.create(cfg, nonCmdCodeSpan.getString(), samplePlayers()));
+		assertEquals(1, countPlayerSprites(nonCmdOut));
+	}
+
+	private static int countPlayerSprites(Component component) {
+		int count = (component.getContents() instanceof net.minecraft.network.chat.contents.ObjectContents obj
+				&& obj.contents() instanceof PlayerSprite) ? 1 : 0;
+		for (Component sibling : component.getSiblings()) {
+			count += countPlayerSprites(sibling);
+		}
+		return count;
+	}
+
 	private static LeafSpan findGlyphLeaf(Component component, String glyph) {
 		return collectLeaves(component, Style.EMPTY).stream()
 				.filter(s -> s.text().equals(glyph))

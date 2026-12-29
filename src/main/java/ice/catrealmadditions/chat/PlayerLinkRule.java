@@ -56,7 +56,7 @@ public final class PlayerLinkRule implements ChatLinkRule {
 				continue;
 			}
 
-			matches.add(createMatch(start, end, entry, context.config().showPlayerUuid));
+			matches.add(createMatch(start, end, entry));
 		}
 
 		// 2. Scan known Gateway nicknames (longest first) for friends/members
@@ -75,7 +75,7 @@ public final class PlayerLinkRule implements ChatLinkRule {
 					if (hasValidNickBoundary(text, found, end)) {
 						GatewayPlayerIndex.PlayerEntry entry = players.findByNick(nick);
 						if (entry != null) {
-							matches.add(createMatch(found, end, entry, context.config().showPlayerUuid));
+							matches.add(createMatch(found, end, entry));
 						}
 					}
 					searchFrom = end;
@@ -113,12 +113,10 @@ public final class PlayerLinkRule implements ChatLinkRule {
 	private static ChatLinkMatch createMatch(
 			int start,
 			int end,
-			GatewayPlayerIndex.PlayerEntry entry,
-			boolean showUuid
+			GatewayPlayerIndex.PlayerEntry entry
 	) {
-		String command = "/player show " + entry.name();
-		ClickEvent clickEvent = new ClickEvent.RunCommand(command);
-		HoverEvent hoverEvent = buildHover(entry, command, showUuid);
+		ClickEvent clickEvent = createPlayerClickEvent(entry.name());
+		HoverEvent hoverEvent = buildPlayerHover(entry.name());
 		return new ChatLinkMatch(
 				start,
 				end,
@@ -129,71 +127,18 @@ public final class PlayerLinkRule implements ChatLinkRule {
 		);
 	}
 
-	private static HoverEvent buildHover(
-			GatewayPlayerIndex.PlayerEntry entry,
-			String command,
-			boolean showUuid
-	) {
-		MutableComponent tooltip = Component.empty();
+	static ClickEvent createPlayerClickEvent(String playerName) {
+		return new ClickEvent.RunCommand("/player show " + playerName);
+	}
 
-		// Line 1: Relation badge + player name (with nickname if present)
-		tooltip.append(relationBadge(entry));
-		tooltip.append(Component.literal(" "));
-		if (entry.nick() != null) {
-			tooltip.append(Component.literal(entry.nick()).withStyle(ChatFormatting.WHITE))
-					.append(Component.literal(" (" + entry.name() + ")").withStyle(ChatFormatting.GRAY));
-		} else {
-			tooltip.append(Component.literal(entry.name()).withStyle(ChatFormatting.WHITE));
-		}
-
-		// Line 2: UUID (optional via config)
-		if (showUuid && entry.uuid() != null) {
-			tooltip.append(Component.literal("\n"))
-					.append(Component.literal(entry.uuid().toString()).withStyle(ChatFormatting.GRAY));
-		}
-
-		// Optional note line for friends/shields
-		if (!entry.note().isBlank()) {
-			tooltip.append(Component.literal("\n"))
-					.append(Component.translatable("gui.catrealm-additions.chat_links.note", entry.note())
-							.withStyle(ChatFormatting.YELLOW));
-		}
-
-		// Action + command preview
-		tooltip.append(Component.literal("\n\n"))
-				.append(ChatLinkIcons.actionHint(
+	static HoverEvent buildPlayerHover(String playerName) {
+		String command = "/player show " + playerName;
+		MutableComponent tooltip = ChatLinkIcons.actionHint(
 						Component.translatable("gui.catrealm-additions.chat_links.hover.player_action")
-								.withStyle(ChatFormatting.WHITE)))
+								.withStyle(ChatFormatting.WHITE))
 				.append(Component.literal("\n"))
 				.append(ChatLinkIcons.commandPreview(command));
 
 		return new HoverEvent.ShowText(tooltip);
-	}
-
-	private static Component relationBadge(GatewayPlayerIndex.PlayerEntry entry) {
-		return switch (entry.relation()) {
-			case FRIEND -> {
-				if (entry.banned()) {
-					yield Component.translatable("gui.catrealm-additions.chat_links.badge.friend_banned")
-							.withStyle(ChatFormatting.RED);
-				}
-				if (entry.doNotDisturb()) {
-					yield Component.translatable("gui.catrealm-additions.chat_links.badge.friend_dnd")
-							.withStyle(ChatFormatting.GOLD);
-				}
-				if (entry.online()) {
-					yield Component.translatable("gui.catrealm-additions.chat_links.badge.friend_online")
-							.withStyle(ChatFormatting.GREEN);
-				}
-				yield Component.translatable("gui.catrealm-additions.chat_links.badge.friend_offline")
-						.withStyle(ChatFormatting.GRAY);
-			}
-			case ROOM_MEMBER -> Component.translatable("gui.catrealm-additions.chat_links.badge.room_member")
-					.withStyle(ChatFormatting.AQUA);
-			case SHIELDED -> Component.translatable("gui.catrealm-additions.chat_links.badge.shielded")
-					.withStyle(ChatFormatting.RED);
-			case LAND_MEMBER, ONLINE -> Component.translatable("gui.catrealm-additions.chat_links.badge.online")
-					.withStyle(ChatFormatting.GREEN);
-		};
 	}
 }

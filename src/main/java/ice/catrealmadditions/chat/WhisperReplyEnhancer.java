@@ -9,10 +9,12 @@ import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.chat.Style;
 import net.minecraft.network.chat.contents.ObjectContents;
+import net.minecraft.network.chat.contents.PlainTextContents;
 import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.network.chat.contents.objects.PlayerSprite;
 import org.jspecify.annotations.Nullable;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -64,10 +66,15 @@ public final class WhisperReplyEnhancer {
 	}
 
 	public static Component enhance(Component original, Component transformed, ChatLinkContext context) {
-		if (!context.config().enabled || !context.config().whisperReply || ModCompat.shouldSkipWhisperReply()) {
+		if (!context.config().enabled) {
 			return transformed;
 		}
-		if (alreadyHasWhisperReplyButton(original) || alreadyHasWhisperReplyButton(transformed)) {
+		boolean wantPlayerLink = context.config().playerLinks;
+		boolean wantReplyButton = context.config().whisperReply
+				&& !ModCompat.shouldSkipWhisperReply()
+				&& !alreadyHasWhisperReplyButton(original)
+				&& !alreadyHasWhisperReplyButton(transformed);
+		if (!wantPlayerLink && !wantReplyButton) {
 			return transformed;
 		}
 
@@ -86,8 +93,157 @@ public final class WhisperReplyEnhancer {
 			WhisperTargetTracker.rememberAlias(cleanedParty, targetName);
 		}
 
-		MutableComponent button = buildReplyButton(parsed.direction(), targetName);
-		return Component.empty().append(transformed).append(button);
+		Component result = transformed;
+		if (wantPlayerLink) {
+			ClickEvent clickEvent = PlayerLinkRule.createPlayerClickEvent(targetName);
+			HoverEvent hoverEvent = PlayerLinkRule.buildPlayerHover(targetName);
+			result = attachPlayerLinkToSpan(
+					result,
+					parsed.partyStart(),
+					parsed.partyEnd(),
+					clickEvent,
+					hoverEvent,
+					targetName
+			);
+		}
+
+		if (wantReplyButton) {
+			MutableComponent button = buildReplyButton(parsed.direction(), targetName);
+			return Component.empty().append(result).append(button);
+		}
+		return result;
+	}
+
+	private static Component attachPlayerLinkToSpan(
+			Component root,
+			int spanStart,
+			int spanEnd,
+			ClickEvent clickEvent,
+			HoverEvent hoverEvent,
+			String insertion
+	) {
+		if (spanEnd <= spanStart) {
+			return root;
+		}
+		return attachPlayerLinkRecursive(
+				root,
+				Style.EMPTY,
+				false,
+				false,
+				new int[]{0},
+				spanStart,
+				spanEnd,
+				clickEvent,
+				hoverEvent,
+				insertion
+		);
+	}
+
+	private static Component attachPlayerLinkRecursive(
+			Component node,
+			Style parentStyle,
+			boolean inheritedClickEvent,
+			boolean inheritedRealHover,
+			int[] cursor,
+			int spanStart,
+			int spanEnd,
+			ClickEvent clickEvent,
+			HoverEvent hoverEvent,
+			String insertion
+	) {
+		Style nodeStyle = node.getStyle();
+		boolean isMyCompassWrapper = ChatComponentTransformer.isMyCompassChatClickWrapper(node);
+		boolean hasClickEvent = inheritedClickEvent || (!isMyCompassWrapper && nodeStyle.getClickEvent() != null);
+		boolean hasRealHover = inheritedRealHover || (!isMyCompassWrapper && nodeStyle.getHoverEvent() != null);
+		Style effectiveStyle = nodeStyle.applyTo(parentStyle);
+
+		int start = cursor[0];
+		String selfText = node.plainCopy().getString();
+		int end = start + selfText.length();
+		cursor[0] = end;
+
+		List<Component> originalSiblings = node.getSiblings();
+		boolean siblingsChanged = false;
+		List<Component> updatedSiblings = null;
+		if (!originalSiblings.isEmpty()) {
+			updatedSiblings = new ArrayList<>(originalSiblings.size());
+			for (Component sibling : originalSiblings) {
+				Component updated = attachPlayerLinkRecursive(
+						sibling,
+						effectiveStyle,
+						hasClickEvent,
+						hasRealHover,
+						cursor,
+						spanStart,
+						spanEnd,
+						clickEvent,
+						hoverEvent,
+						insertion
+				);
+				if (updated != sibling) {
+					siblingsChanged = true;
+				}
+				updatedSiblings.add(updated);
+			}
+		}
+
+		boolean overlapsSelf = !selfText.isEmpty()
+				? (start < spanEnd && end > spanStart)
+				: (node.getContents() instanceof ObjectContents && start >= spanStart && start < spanEnd);
+
+		if (!hasClickEvent && overlapsSelf) {
+			Style linkStyle = Style.EMPTY.withClickEvent(clickEvent);
+			if (!hasRealHover) {
+				linkStyle = linkStyle.withHoverEvent(hoverEvent);
+			}
+			if (effectiveStyle.getInsertion() == null) {
+				linkStyle = linkStyle.withInsertion(insertion);
+			}
+			final Style appliedLink = linkStyle;
+
+			if (node.getContents() instanceof PlainTextContents plain) {
+				String text = plain.text();
+				int localStart = Math.max(0, spanStart - start);
+				int localEnd = Math.min(text.length(), spanEnd - start);
+				if (localStart > 0 || localEnd < text.length()) {
+					MutableComponent split = Component.empty().withStyle(nodeStyle);
+					if (localStart > 0) {
+						split.append(Component.literal(text.substring(0, localStart)));
+					}
+					split.append(Component.literal(text.substring(localStart, localEnd)).withStyle(appliedLink));
+					if (localEnd < text.length()) {
+						split.append(Component.literal(text.substring(localEnd)));
+					}
+					if (updatedSiblings != null) {
+						for (Component sibling : updatedSiblings) {
+							split.append(sibling);
+						}
+					}
+					return split;
+				}
+			}
+
+			if (updatedSiblings != null) {
+				MutableComponent container = Component.empty().withStyle(nodeStyle);
+				container.append(node.plainCopy().withStyle(appliedLink));
+				for (Component sibling : updatedSiblings) {
+					container.append(sibling);
+				}
+				return container;
+			}
+			return node.plainCopy().withStyle(existing -> appliedLink.applyTo(nodeStyle));
+		}
+
+		if (!siblingsChanged) {
+			return node;
+		}
+		MutableComponent copy = node.plainCopy().withStyle(nodeStyle);
+		if (updatedSiblings != null) {
+			for (Component sibling : updatedSiblings) {
+				copy.append(sibling);
+			}
+		}
+		return copy;
 	}
 
 	public static @Nullable ParsedWhisper parseHeader(String fullMessageText) {
