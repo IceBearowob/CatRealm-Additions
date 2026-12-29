@@ -23,7 +23,7 @@ import java.util.Set;
 public final class WikiData {
 	public static final String DEFAULT_BASE_URL = "https://icebearowob.github.io/CatRealm-Wiki";
 	public static final String ALLOWED_HOST = "icebearowob.github.io";
-	public static final int MIN_SCHEMA_VERSION = 8;
+	public static final int MIN_SCHEMA_VERSION = 9;
 	private static final String MANA_ORB_KEY_PREFIX = "magic_system.orb.";
 	private static final Set<String> DEFAULT_ELEMENT_KEYS = Set.of("fire", "ice", "storm", "thunder", "earth", "void");
 
@@ -75,14 +75,26 @@ public final class WikiData {
 		}
 	}
 
+	public record RecipeSlot(String name, @Nullable String icon, int count) {
+		public String displayLabel() {
+			return count > 1 ? name + " × " + count : name;
+		}
+	}
+
+	public record CraftingRecipe(boolean shapeless, List<@Nullable RecipeSlot> slots, RecipeSlot output) {
+		public static final int GRID_SIZE = 9;
+	}
+
 	public record PageDoc(
 			String title,
 			String what,
 			List<KeyValue> infobox,
 			List<String> obtain,
 			@Nullable Table obtainTable,
+			@Nullable CraftingRecipe obtainRecipe,
 			List<String> usage,
-			@Nullable Table usageTable
+			@Nullable Table usageTable,
+			@Nullable CraftingRecipe usageRecipe
 	) {
 	}
 
@@ -367,12 +379,30 @@ public final class WikiData {
 					: null;
 		}
 
+		public @Nullable CraftingRecipe itemObtainRecipe() {
+			if (creature != null) {
+				return null;
+			}
+			return page != null ? page.obtainRecipe() : null;
+		}
+
+		public @Nullable CraftingRecipe itemUsageRecipe() {
+			if (creature != null) {
+				return null;
+			}
+			return page != null ? page.usageRecipe() : null;
+		}
+
+		public boolean hasRecipes() {
+			return itemObtainRecipe() != null || itemUsageRecipe() != null;
+		}
+
 		public boolean hasTables() {
 			return itemObtainTable() != null || itemUsageTable() != null;
 		}
 
 		public boolean hasItemOverview() {
-			return !itemWhat().isBlank() || !itemObtainLines().isEmpty() || !itemUsageLines().isEmpty();
+			return !itemWhat().isBlank() || !itemObtainLines().isEmpty() || !itemUsageLines().isEmpty() || hasRecipes();
 		}
 	}
 
@@ -597,17 +627,23 @@ public final class WikiData {
 			List<String> obtain = parseStringList(p.getAsJsonArray("obtain"));
 			Table obtainTable = parseTable(p.has("obtainTable") && p.get("obtainTable").isJsonObject()
 					? p.getAsJsonObject("obtainTable") : null);
+			CraftingRecipe obtainRecipe = parseRecipe(p.has("obtainRecipe") && p.get("obtainRecipe").isJsonObject()
+					? p.getAsJsonObject("obtainRecipe") : null);
 			List<String> usage = parseStringList(p.getAsJsonArray("usage"));
 			Table usageTable = parseTable(p.has("usageTable") && p.get("usageTable").isJsonObject()
 					? p.getAsJsonObject("usageTable") : null);
+			CraftingRecipe usageRecipe = parseRecipe(p.has("usageRecipe") && p.get("usageRecipe").isJsonObject()
+					? p.getAsJsonObject("usageRecipe") : null);
 			map.put(entry.getKey(), new PageDoc(
 					title,
 					what,
 					List.copyOf(infobox),
 					List.copyOf(obtain),
 					obtainTable,
+					obtainRecipe,
 					List.copyOf(usage),
-					usageTable
+					usageTable,
+					usageRecipe
 			));
 		}
 		return map;
@@ -751,6 +787,52 @@ public final class WikiData {
 			}
 		}
 		return list;
+	}
+
+	private static @Nullable CraftingRecipe parseRecipe(@Nullable JsonObject obj) {
+		if (obj == null) {
+			return null;
+		}
+		RecipeSlot output = parseRecipeSlot(obj.has("output") && obj.get("output").isJsonObject()
+				? obj.getAsJsonObject("output") : null);
+		if (output == null) {
+			return null;
+		}
+		JsonArray slotsArr = obj.has("slots") && obj.get("slots").isJsonArray() ? obj.getAsJsonArray("slots") : null;
+		if (slotsArr == null || slotsArr.isEmpty()) {
+			return null;
+		}
+		List<@Nullable RecipeSlot> slots = new ArrayList<>(CraftingRecipe.GRID_SIZE);
+		boolean hasAnySlot = false;
+		for (int i = 0; i < CraftingRecipe.GRID_SIZE; i++) {
+			RecipeSlot parsed = null;
+			if (i < slotsArr.size() && slotsArr.get(i).isJsonObject()) {
+				parsed = parseRecipeSlot(slotsArr.get(i).getAsJsonObject());
+			}
+			if (parsed != null) {
+				hasAnySlot = true;
+			}
+			slots.add(parsed);
+		}
+		if (!hasAnySlot) {
+			return null;
+		}
+		boolean shapeless = obj.has("shapeless") && obj.get("shapeless").isJsonPrimitive()
+				&& obj.get("shapeless").getAsBoolean();
+		return new CraftingRecipe(shapeless, Collections.unmodifiableList(slots), output);
+	}
+
+	private static @Nullable RecipeSlot parseRecipeSlot(@Nullable JsonObject obj) {
+		if (obj == null) {
+			return null;
+		}
+		String name = getString(obj, "name", "").trim();
+		if (name.isEmpty()) {
+			return null;
+		}
+		String icon = getNullableString(obj, "icon");
+		int count = Math.max(1, getInt(obj, "count", 1));
+		return new RecipeSlot(name, icon, count);
 	}
 
 	private static @Nullable Table parseTable(@Nullable JsonObject obj) {

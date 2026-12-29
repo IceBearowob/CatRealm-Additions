@@ -116,7 +116,7 @@ public final class CatRealmWikiScreen extends Screen {
 
 	@Override
 	protected void init() {
-		boolean wideItem = !entry.isMagicWeapon() && (entry.hasTables() || !entry.itemInfobox().isEmpty());
+		boolean wideItem = !entry.isMagicWeapon() && (entry.hasTables() || entry.hasRecipes() || !entry.itemInfobox().isEmpty());
 		boolean hasItemElements = !entry.isMagicWeapon() && (!entry.elements().isEmpty() || entry.imageVariants().size() > 1);
 		this.panelW = entry.isMagicWeapon()
 				? Math.min(500, Math.max(280, this.width - 24))
@@ -332,7 +332,7 @@ public final class CatRealmWikiScreen extends Screen {
 
 	@Override
 	public void extractRenderState(GuiGraphicsExtractor guiGraphics) {
-		if (entry.image() != null) {
+		if (entry.image() != null || entry.hasRecipes()) {
 			WikiDataManager.get().processPendingImageUploads();
 		}
 		double openProgress = computeOpenAnimProgress(System.currentTimeMillis() - openedAtMs, OPEN_ANIM_DURATION_MS);
@@ -846,9 +846,12 @@ public final class CatRealmWikiScreen extends Screen {
 		}
 		record DividerLine(int yOffset) {
 		}
+		record RenderedRecipe(WikiData.CraftingRecipe recipe, int yOffset, int boxWidth, int boxHeight) {
+		}
 
 		List<RenderedLine> renderedLines = new ArrayList<>();
 		List<LaidOutTable> renderedTables = new ArrayList<>();
+		List<RenderedRecipe> renderedRecipes = new ArrayList<>();
 		List<DividerLine> dividers = new ArrayList<>();
 		int cursorY = 8;
 
@@ -917,11 +920,12 @@ public final class CatRealmWikiScreen extends Screen {
 		// 2. How to obtain (獲取方式)
 		List<String> obtain = entry.itemObtainLines();
 		WikiData.Table obtainTable = entry.itemObtainTable();
-		if ((!obtain.isEmpty() || obtainTable != null) && cursorY > 10) {
+		WikiData.CraftingRecipe obtainRecipe = entry.itemObtainRecipe();
+		if ((!obtain.isEmpty() || obtainTable != null || obtainRecipe != null) && cursorY > 10) {
 			dividers.add(new DividerLine(cursorY));
 			cursorY += 7;
 		}
-		if (!obtain.isEmpty() || obtainTable != null) {
+		if (!obtain.isEmpty() || obtainTable != null || obtainRecipe != null) {
 			String obtainTitleKey = entry.isCreature()
 					? "gui.catrealm-additions.wiki.creature.obtain"
 					: "gui.catrealm-additions.wiki.field.obtain";
@@ -945,6 +949,12 @@ public final class CatRealmWikiScreen extends Screen {
 				}
 				cursorY += 2;
 			}
+			if (obtainRecipe != null) {
+				cursorY += 2;
+				int recipeH = 70;
+				renderedRecipes.add(new RenderedRecipe(obtainRecipe, cursorY, innerW, recipeH));
+				cursorY += recipeH + 6;
+			}
 			if (obtainTable != null) {
 				cursorY += 2;
 				LaidOutTable laid = layoutTable(obtainTable.headers(), obtainTable.rows(), innerW, 0, cursorY);
@@ -957,7 +967,8 @@ public final class CatRealmWikiScreen extends Screen {
 		// 3. How to use (使用方法)
 		List<String> usage = entry.itemUsageLines();
 		WikiData.Table usageTable = entry.itemUsageTable();
-		if (!usage.isEmpty() || usageTable != null) {
+		WikiData.CraftingRecipe usageRecipe = entry.itemUsageRecipe();
+		if (!usage.isEmpty() || usageTable != null || usageRecipe != null) {
 			String usageTitleKey = entry.isCreature()
 					? "gui.catrealm-additions.wiki.creature.usage"
 					: "gui.catrealm-additions.wiki.field.usage";
@@ -981,6 +992,12 @@ public final class CatRealmWikiScreen extends Screen {
 				}
 				cursorY += 2;
 			}
+			if (usageRecipe != null) {
+				cursorY += 2;
+				int recipeH = 70;
+				renderedRecipes.add(new RenderedRecipe(usageRecipe, cursorY, innerW, recipeH));
+				cursorY += recipeH + 6;
+			}
 			if (usageTable != null) {
 				cursorY += 2;
 				LaidOutTable laid = layoutTable(usageTable.headers(), usageTable.rows(), innerW, 0, cursorY);
@@ -995,6 +1012,11 @@ public final class CatRealmWikiScreen extends Screen {
 		this.scrollOffset = Math.clamp(this.scrollOffset, 0, this.maxScroll);
 
 		int contentX = viewX + 8;
+		int mouseX = guiGraphics.mouseX();
+		int mouseY = guiGraphics.mouseY();
+		boolean pointerInView = isInside(mouseX, mouseY, viewX + 1, viewY + 1, viewW - 2, viewH - 2);
+		WikiData.RecipeSlot hoveredRecipeSlot = null;
+
 		guiGraphics.enableScissor(viewX + 1, viewY + 1, viewX + viewW - 1, viewY + viewH - 1);
 		try {
 			if (hasCreatureImageSlot) {
@@ -1070,8 +1092,38 @@ public final class CatRealmWikiScreen extends Screen {
 				}
 				drawBorder(guiGraphics, tableLeft, tableTop, tableW, table.totalHeight(), BORDER_COLOR);
 			}
+
+			for (RenderedRecipe item : renderedRecipes) {
+				int boxTop = viewY + item.yOffset() - scrollOffset;
+				int boxBottom = boxTop + item.boxHeight();
+				if (boxBottom < viewY || boxTop > viewY + viewH) {
+					continue;
+				}
+				WikiData.RecipeSlot hit = renderCraftingRecipeBox(
+						guiGraphics,
+						item.recipe(),
+						contentX,
+						boxTop,
+						item.boxWidth(),
+						item.boxHeight(),
+						pointerInView ? mouseX : -1,
+						pointerInView ? mouseY : -1
+				);
+				if (hit != null) {
+					hoveredRecipeSlot = hit;
+				}
+			}
 		} finally {
 			guiGraphics.disableScissor();
+		}
+
+		if (hoveredRecipeSlot != null) {
+			guiGraphics.setComponentTooltipForNextFrame(
+					this.font,
+					List.of(Component.literal(hoveredRecipeSlot.displayLabel()).withStyle(ChatFormatting.GOLD)),
+					mouseX,
+					mouseY
+			);
 		}
 
 		if (maxScroll > 0) {
@@ -1092,6 +1144,143 @@ public final class CatRealmWikiScreen extends Screen {
 
 		Component tip = Component.translatable("gui.catrealm-additions.wiki.item_footer_tip");
 		guiGraphics.text(this.font, trimToWidth(tip.getString(), viewW), viewX, viewY + viewH + 4, TEXT_MUTED);
+	}
+
+	private WikiData.@Nullable RecipeSlot renderCraftingRecipeBox(
+			GuiGraphicsExtractor guiGraphics,
+			WikiData.CraftingRecipe recipe,
+			int x,
+			int y,
+			int w,
+			int h,
+			int mouseX,
+			int mouseY
+	) {
+		guiGraphics.fill(x, y, x + w, y + h, 0xCC12161E);
+		drawBorder(guiGraphics, x, y, w, h, BORDER_COLOR);
+
+		int slotSize = 18;
+		int slotGap = 2;
+		int gridSize = slotSize * 3 + slotGap * 2;
+		int gridX = x + 7;
+		int gridY = y + (h - gridSize) / 2;
+
+		WikiData.RecipeSlot hoveredSlot = null;
+		for (int i = 0; i < WikiData.CraftingRecipe.GRID_SIZE; i++) {
+			int col = i % 3;
+			int row = i / 3;
+			int sx = gridX + col * (slotSize + slotGap);
+			int sy = gridY + row * (slotSize + slotGap);
+			WikiData.RecipeSlot slot = i < recipe.slots().size() ? recipe.slots().get(i) : null;
+			boolean hovered = slot != null && isInside(mouseX, mouseY, sx, sy, slotSize, slotSize);
+			if (hovered) {
+				hoveredSlot = slot;
+			}
+			renderRecipeSlotCell(guiGraphics, slot, sx, sy, slotSize, false, hovered);
+		}
+
+		int arrowX = gridX + gridSize + 8;
+		int arrowCenterY = y + h / 2;
+		guiGraphics.centeredText(this.font, "→", arrowX + 6, arrowCenterY - 4, TEXT_MUTED);
+
+		int outSize = 22;
+		int outX = arrowX + 18;
+		int outY = y + (h - outSize) / 2;
+		boolean outHovered = isInside(mouseX, mouseY, outX, outY, outSize, outSize);
+		if (outHovered) {
+			hoveredSlot = recipe.output();
+		}
+		renderRecipeSlotCell(guiGraphics, recipe.output(), outX, outY, outSize, true, outHovered);
+
+		int infoX = outX + outSize + 10;
+		int infoW = x + w - infoX - 7;
+		if (infoW >= 72) {
+			int curY = y + 8;
+			String title = Component.translatable(
+					recipe.shapeless()
+							? "gui.catrealm-additions.wiki.recipe.shapeless"
+							: "gui.catrealm-additions.wiki.recipe.shaped"
+			).getString();
+			guiGraphics.text(this.font, trimToWidth(title, infoW), infoX, curY, ACCENT_GOLD);
+			curY += 12;
+
+			String outText = Component.translatable(
+					"gui.catrealm-additions.wiki.recipe.output",
+					recipe.output().displayLabel()
+			).getString();
+			guiGraphics.text(this.font, trimToWidth(outText, infoW), infoX, curY, TEXT_PRIMARY);
+			curY += 12;
+
+			String summary = summarizeRecipeIngredients(recipe);
+			for (String line : wrapText(summary, infoW)) {
+				if (curY + 10 > y + h - 5) {
+					break;
+				}
+				guiGraphics.text(this.font, line, infoX, curY, TEXT_MUTED);
+				curY += 10;
+			}
+		}
+
+		return hoveredSlot;
+	}
+
+	private void renderRecipeSlotCell(
+			GuiGraphicsExtractor guiGraphics,
+			WikiData.@Nullable RecipeSlot slot,
+			int x,
+			int y,
+			int size,
+			boolean output,
+			boolean hovered
+	) {
+		int bg = slot == null ? 0xFF0E1117 : (hovered ? 0xFF283244 : 0xFF171D28);
+		int border = hovered ? ACCENT_GOLD : (output ? 0xAAF5B041 : BORDER_COLOR);
+		guiGraphics.fill(x, y, x + size, y + size, bg);
+		drawBorder(guiGraphics, x, y, size, size, border);
+		if (slot == null) {
+			return;
+		}
+
+		int pad = output ? 3 : 2;
+		int iconBox = size - pad * 2;
+		WikiDataManager.LoadedImage img = slot.icon() != null
+				? WikiDataManager.get().getOrRequestImage(slot.icon(), entry.baseUrl())
+				: null;
+		if (img != null) {
+			blitFittedTexture(guiGraphics, img.resources(), img.width(), img.height(), x + pad, y + pad, iconBox, iconBox);
+		} else {
+			String glyph = slot.name().substring(0, 1);
+			guiGraphics.centeredText(
+					this.font,
+					Component.literal(glyph).withStyle(ChatFormatting.BOLD),
+					x + size / 2,
+					y + (size - 8) / 2,
+					output ? ACCENT_GOLD : TEXT_SECONDARY
+			);
+		}
+
+		if (slot.count() > 1) {
+			String countStr = Integer.toString(slot.count());
+			int cw = this.font.width(countStr);
+			guiGraphics.text(this.font, countStr, x + size - cw - 1, y + size - 9, TEXT_PRIMARY);
+		}
+	}
+
+	static String summarizeRecipeIngredients(WikiData.CraftingRecipe recipe) {
+		Map<String, Integer> counts = new java.util.LinkedHashMap<>();
+		for (WikiData.RecipeSlot slot : recipe.slots()) {
+			if (slot != null) {
+				counts.merge(slot.name(), Math.max(1, slot.count()), Integer::sum);
+			}
+		}
+		StringBuilder sb = new StringBuilder();
+		for (Map.Entry<String, Integer> e : counts.entrySet()) {
+			if (!sb.isEmpty()) {
+				sb.append(" · ");
+			}
+			sb.append(e.getKey()).append(" × ").append(e.getValue());
+		}
+		return sb.toString();
 	}
 
 	private record LaidOutRow(List<List<FormattedCharSequence>> cells, int height, boolean header) {

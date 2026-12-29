@@ -229,5 +229,8 @@
   "gui.catrealm-additions.wiki.table.item_col": "項目",
   "gui.catrealm-additions.wiki.table.value_col": "資料",
   "gui.catrealm-additions.wiki.field.obtain": "獲取方式",
-  "gui.catrealm-additions.wiki.field.usage": "使用方法"
+  "gui.catrealm-additions.wiki.field.usage": "使用方法",
+  "gui.catrealm-additions.wiki.recipe.shaped": "工作台合成",
+  "gui.catrealm-additions.wiki.recipe.shapeless": "無序合成",
+  "gui.catrealm-additions.wiki.recipe.output": "產物：%s"
 }

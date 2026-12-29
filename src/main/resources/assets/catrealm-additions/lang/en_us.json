@@ -229,5 +229,8 @@
   "gui.catrealm-additions.wiki.table.item_col": "Property",
   "gui.catrealm-additions.wiki.table.value_col": "Value",
   "gui.catrealm-additions.wiki.field.obtain": "How to Obtain",
-  "gui.catrealm-additions.wiki.field.usage": "How to Use"
+  "gui.catrealm-additions.wiki.field.usage": "How to Use",
+  "gui.catrealm-additions.wiki.recipe.shaped": "Crafting Recipe",
+  "gui.catrealm-additions.wiki.recipe.shapeless": "Shapeless Recipe",
+  "gui.catrealm-additions.wiki.recipe.output": "Result: %s"
 }

@@ -327,6 +327,40 @@ class WikiIntegrationTest {
 			);
 			assertNotNull(byWhistleModel);
 			assertEquals("龍哨子", byWhistleModel.title());
+			assertNotNull(byWhistleModel.itemObtainRecipe());
+			assertTrue(byWhistleModel.itemObtainRecipe().shapeless());
+			assertEquals("龍蛋殼", byWhistleModel.itemObtainRecipe().slots().getFirst().name());
+
+			// Crafting recipes: shaped 3x3 (網子) & shapeless usage/obtain (魔力塊 / 魔力瓶 / 選單書)
+			WikiData.ResolvedEntry net = index.resolveByNormalizedName(WikiItemResolver.normalizeDisplayName("網子"));
+			assertNotNull(net);
+			WikiData.CraftingRecipe netRecipe = net.itemObtainRecipe();
+			assertNotNull(netRecipe);
+			assertFalse(netRecipe.shapeless());
+			assertEquals(WikiData.CraftingRecipe.GRID_SIZE, netRecipe.slots().size());
+			assertNull(netRecipe.slots().get(0));
+			assertEquals("線", netRecipe.slots().get(1).name());
+			assertEquals("鐵錠", netRecipe.slots().get(2).name());
+			assertEquals("網子", netRecipe.output().displayLabel());
+			assertEquals("線 × 2 · 鐵錠 × 1 · 木棒 × 2", CatRealmWikiScreen.summarizeRecipeIngredients(netRecipe));
+
+			WikiData.ResolvedEntry manaBottle = index.resolveByKey("magic_system.mana_bottle");
+			assertNotNull(manaBottle);
+			WikiData.CraftingRecipe bottleRecipe = manaBottle.itemObtainRecipe();
+			assertNotNull(bottleRecipe);
+			assertTrue(bottleRecipe.shapeless());
+			assertEquals(9, bottleRecipe.output().count());
+			assertEquals("魔力瓶 × 9", bottleRecipe.output().displayLabel());
+
+			WikiData.ResolvedEntry manaBlock = index.resolveByNormalizedName(WikiItemResolver.normalizeDisplayName("魔力塊"));
+			assertNotNull(manaBlock);
+			assertNotNull(manaBlock.itemUsageRecipe());
+			assertEquals(9, manaBlock.itemUsageRecipe().output().count());
+
+			WikiData.ResolvedEntry menuBook = index.resolveByKey("primary_menu.menu_book");
+			assertNotNull(menuBook);
+			assertNotNull(menuBook.itemObtainRecipe());
+			assertTrue(menuBook.itemObtainRecipe().shapeless());
 		}
 	}
 
