@@ -1,8 +1,10 @@
 package ice.catrealmadditions.chat;
 
 import net.minecraft.ChatFormatting;
+import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.FontDescription;
+import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.chat.Style;
 import net.minecraft.network.chat.contents.ObjectContents;
@@ -45,6 +47,9 @@ public final class PlayerHeadEnhancer {
 	}
 
 	public record HeaderTarget(int insertOffset, int tagEnd, String rawTagText, String playerQuery) {
+	}
+
+	record NormalHeaderSpan(int openIdx, int closeIdx, String rawTag) {
 	}
 
 	public static Component enhance(
@@ -100,6 +105,22 @@ public final class PlayerHeadEnhancer {
 		}
 
 		// Case 2: Normal channel chat header ([^] <[rank]sender> msg, [HH:mm] <sender> msg, <sender> msg)
+		NormalHeaderSpan header = findNormalHeaderSpan(original, fullText);
+		if (header == null) {
+			return null;
+		}
+		int tagStart = header.openIdx() + 1;
+		String query = resolveNormalHeaderQuery(original, transformed, tagStart, header.closeIdx(), header.rawTag(), context);
+		if (query == null) {
+			return null;
+		}
+		return new HeaderTarget(tagStart, header.closeIdx(), header.rawTag(), query);
+	}
+
+	static @Nullable NormalHeaderSpan findNormalHeaderSpan(Component original, String fullText) {
+		if (fullText.isEmpty()) {
+			return null;
+		}
 		int openIdx = fullText.indexOf('<');
 		if (openIdx < 0 || openIdx > MAX_PREFIX_CHARS_BEFORE_TAG) {
 			return null;
@@ -120,14 +141,7 @@ public final class PlayerHeadEnhancer {
 		if (!isValidChannelPrefix(original, fullText, openIdx)) {
 			return null;
 		}
-
-		int tagStart = openIdx + 1;
-		String rawTag = fullText.substring(tagStart, closeIdx);
-		String query = resolveNormalHeaderQuery(original, transformed, tagStart, closeIdx, rawTag, context);
-		if (query == null) {
-			return null;
-		}
-		return new HeaderTarget(tagStart, closeIdx, rawTag, query);
+		return new NormalHeaderSpan(openIdx, closeIdx, fullText.substring(openIdx + 1, closeIdx));
 	}
 
 	private static boolean isFollowedByWhisperArrow(String fullText, int afterCloseIdx) {
@@ -171,7 +185,7 @@ public final class PlayerHeadEnhancer {
 		return fallbackNicknameQuery(cleaned);
 	}
 
-	private static @Nullable String resolveNormalHeaderQuery(
+	static @Nullable String resolveNormalHeaderUsername(
 			Component original,
 			Component transformed,
 			int tagStart,
@@ -184,41 +198,60 @@ public final class PlayerHeadEnhancer {
 			return null;
 		}
 
-		// 1. Metadata in the header span (ClickEvent / insertion / HoverEvent / PlayerLinkRule)
+		// 1. Metadata in the header span (PlayerSprite / ClickEvent / insertion / HoverEvent)
 		String fromOrig = WhisperReplyEnhancer.extractTargetFromComponentSpan(original, tagStart, tagEnd, context.players());
 		if (fromOrig != null) {
-			return preferUuidOrName(fromOrig, context.players());
+			return fromOrig;
 		}
 		if (transformed != original) {
 			String fromTransformed = WhisperReplyEnhancer.extractTargetFromComponentSpan(transformed, tagStart, tagEnd, context.players());
 			if (fromTransformed != null) {
-				return preferUuidOrName(fromTransformed, context.players());
+				return fromTransformed;
 			}
 		}
 
-		// 2. GatewayPlayerIndex / Tab display name / parenthesized real ID
+		// 2. Parenthesized real ID (including Bedrock .name), GatewayPlayerIndex, or Tab display name
 		String fromDisplay = WhisperReplyEnhancer.resolveFromDisplayText(cleaned, context);
 		if (fromDisplay != null) {
-			return preferUuidOrName(fromDisplay, context.players());
+			return fromDisplay;
 		}
 		String rawCleaned = WhisperReplyEnhancer.cleanPartyDisplayText(rawTag);
 		if (!rawCleaned.isEmpty() && !rawCleaned.equals(cleaned)) {
 			String fromRaw = WhisperReplyEnhancer.resolveFromDisplayText(rawCleaned, context);
 			if (fromRaw != null) {
-				return preferUuidOrName(fromRaw, context.players());
+				return fromRaw;
 			}
 		}
 
-		// 3. Built-in bot aliases or direct valid username
+		// 3. Built-in bot aliases or direct valid Java/Bedrock username
 		String builtin = WhisperReplyEnhancer.lookupBuiltinAlias(cleaned);
 		if (builtin != null) {
-			return preferUuidOrName(builtin, context.players());
+			return builtin;
 		}
 		if (WhisperReplyEnhancer.isValidPlayerName(cleaned)) {
-			return preferUuidOrName(cleaned, context.players());
+			return cleaned;
+		}
+		if (!rawCleaned.isEmpty() && !rawCleaned.equals(cleaned) && WhisperReplyEnhancer.isValidPlayerName(rawCleaned)) {
+			return rawCleaned;
+		}
+		return null;
+	}
+
+	private static @Nullable String resolveNormalHeaderQuery(
+			Component original,
+			Component transformed,
+			int tagStart,
+			int tagEnd,
+			String rawTag,
+			ChatLinkContext context
+	) {
+		String username = resolveNormalHeaderUsername(original, transformed, tagStart, tagEnd, rawTag, context);
+		if (username != null) {
+			return preferUuidOrName(username, context.players());
 		}
 
 		// 4. Direct nickname lookup via CatRealm web API (/discord/face/{nickname}); non-players return 404 and stay untouched.
+		String cleaned = WhisperReplyEnhancer.extractCleanDisplayTextInSpan(original, tagStart, tagEnd, rawTag);
 		return fallbackNicknameQuery(cleaned);
 	}
 
@@ -247,7 +280,7 @@ public final class PlayerHeadEnhancer {
 		MutableComponent head = createHeadComponent(cacheKey);
 		int[] cursor = new int[]{0};
 		boolean[] inserted = new boolean[]{false};
-		Component updated = insertRecursive(root, targetOffset, head, cursor, inserted);
+		Component updated = insertRecursive(root, Style.EMPTY, targetOffset, head, cursor, inserted);
 		return inserted[0] ? updated : root;
 	}
 
@@ -263,8 +296,31 @@ public final class PlayerHeadEnhancer {
 		return Component.literal(HEAD_GLYPH).withStyle(headStyle);
 	}
 
+	private static MutableComponent applyInteractionFrom(MutableComponent head, Style effectiveStyle) {
+		ClickEvent click = effectiveStyle.getClickEvent();
+		HoverEvent hover = effectiveStyle.getHoverEvent();
+		String insertion = effectiveStyle.getInsertion();
+		if (click == null && hover == null && insertion == null) {
+			return head;
+		}
+		return head.withStyle(style -> {
+			Style updated = style;
+			if (click != null) {
+				updated = updated.withClickEvent(click);
+			}
+			if (hover != null) {
+				updated = updated.withHoverEvent(hover);
+			}
+			if (insertion != null) {
+				updated = updated.withInsertion(insertion);
+			}
+			return updated;
+		});
+	}
+
 	private static Component insertRecursive(
 			Component node,
+			Style parentStyle,
 			int targetOffset,
 			MutableComponent head,
 			int[] cursor,
@@ -274,6 +330,7 @@ public final class PlayerHeadEnhancer {
 			return node;
 		}
 
+		Style effectiveStyle = node.getStyle().applyTo(parentStyle);
 		int start = cursor[0];
 		String selfText = node.plainCopy().getString();
 		int end = start + selfText.length();
@@ -296,12 +353,12 @@ public final class PlayerHeadEnhancer {
 				}
 				if (start == targetOffset) {
 					inserted[0] = true;
-					return Component.empty().append(head.copy()).append(node);
+					return Component.empty().append(applyInteractionFrom(head.copy(), effectiveStyle)).append(node);
 				}
 			}
 		} else if (!selfText.isEmpty() && start == targetOffset) {
 			inserted[0] = true;
-			return Component.empty().append(head.copy()).append(node);
+			return Component.empty().append(applyInteractionFrom(head.copy(), effectiveStyle)).append(node);
 		}
 
 		List<Component> siblings = node.getSiblings();
@@ -311,7 +368,7 @@ public final class PlayerHeadEnhancer {
 		boolean anyChanged = false;
 		List<Component> updatedSiblings = new ArrayList<>(siblings.size());
 		for (Component sibling : siblings) {
-			Component updated = insertRecursive(sibling, targetOffset, head, cursor, inserted);
+			Component updated = insertRecursive(sibling, effectiveStyle, targetOffset, head, cursor, inserted);
 			if (updated != sibling) {
 				anyChanged = true;
 			}

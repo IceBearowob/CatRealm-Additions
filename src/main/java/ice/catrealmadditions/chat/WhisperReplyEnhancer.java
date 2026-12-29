@@ -30,8 +30,8 @@ import java.util.regex.Pattern;
 public final class WhisperReplyEnhancer {
 	private static final String CATREALM_ME_KEY = "plugins.chat_manager.me";
 	private static final Pattern VALID_PLAYER_NAME = Pattern.compile("^\\.?[A-Za-z0-9_]{1,16}$");
-	private static final Pattern TRAILING_PAREN_NAME_PATTERN = Pattern.compile("\\((\\.?[A-Za-z0-9_]{1,16})\\)\\s*$");
-	private static final Pattern PAREN_NAME_PATTERN = Pattern.compile("\\((\\.?[A-Za-z0-9_]{1,16})\\)");
+	private static final Pattern TRAILING_PAREN_NAME_PATTERN = Pattern.compile("\\(\\s*(\\.?[A-Za-z0-9_]{1,16})\\s*\\)\\s*$");
+	private static final Pattern PAREN_NAME_PATTERN = Pattern.compile("\\(\\s*(\\.?[A-Za-z0-9_]{1,16})\\s*\\)");
 	private static final Pattern LEGACY_FORMATTING_PATTERN = Pattern.compile("(?i)§[0-9a-fk-orx]");
 	private static final Pattern PLAYER_HEAD_FALLBACK_PATTERN = Pattern.compile("\\[(?:[^\\[\\]]+\\s+head|unknown player head)]", Pattern.CASE_INSENSITIVE);
 	private static final Pattern PLAYER_SHOW_TARGET = Pattern.compile("^/?(?i)player\\s+show\\s+(\\.?[A-Za-z0-9_]{1,16})(?:\\s|$)");
@@ -65,16 +65,74 @@ public final class WhisperReplyEnhancer {
 	) {
 	}
 
+	/**
+	 * Makes the entire {@code <...>} player header tag (including {@code <}, rank icons,
+	 * nickname, parenthesized Bedrock/Java ID, and {@code >}) clickable to open
+	 * {@code /player show <name>}, for both whisper party tags and normal channel sender tags.
+	 */
+	public static Component linkHeaderPlayer(Component original, ChatLinkContext context) {
+		if (!context.config().enabled || !context.config().playerLinks) {
+			return original;
+		}
+
+		// Case 1: Whisper header (<我> → <party> or <party> → <我>)
+		ParsedWhisper parsed = parseHeader(original, context.fullMessageText());
+		if (parsed != null) {
+			String targetName = resolveTargetUsername(original, original, parsed, context);
+			if (targetName == null || !isValidPlayerName(targetName)) {
+				return original;
+			}
+			String cleanedParty = extractCleanPartyDisplayText(original, parsed);
+			if (!cleanedParty.isEmpty()) {
+				WhisperTargetTracker.rememberAlias(cleanedParty, targetName);
+			}
+			int bracketStart = Math.max(0, parsed.partyStart() - 1);
+			int bracketEnd = Math.min(context.fullMessageText().length(), parsed.partyEnd() + 1);
+			HoverEvent existingHover = findExistingRealHoverInSpan(original, parsed.partyStart(), parsed.partyEnd());
+			return attachPlayerLinkToSpan(
+					original,
+					bracketStart,
+					bracketEnd,
+					PlayerLinkRule.createPlayerClickEvent(targetName),
+					existingHover != null ? existingHover : PlayerLinkRule.buildPlayerHover(targetName),
+					targetName
+			);
+		}
+
+		// Case 2: Normal channel chat header ([^] <[rank]sender> msg, <[rank]Nick(.BedrockID)> msg)
+		PlayerHeadEnhancer.NormalHeaderSpan header = PlayerHeadEnhancer.findNormalHeaderSpan(original, context.fullMessageText());
+		if (header == null) {
+			return original;
+		}
+		int tagStart = header.openIdx() + 1;
+		int tagEnd = header.closeIdx();
+		String targetName = PlayerHeadEnhancer.resolveNormalHeaderUsername(
+				original,
+				original,
+				tagStart,
+				tagEnd,
+				header.rawTag(),
+				context
+		);
+		if (targetName == null || !isValidPlayerName(targetName)) {
+			return original;
+		}
+		HoverEvent existingHover = findExistingRealHoverInSpan(original, tagStart, tagEnd);
+		return attachPlayerLinkToSpan(
+				original,
+				header.openIdx(),
+				header.closeIdx() + 1,
+				PlayerLinkRule.createPlayerClickEvent(targetName),
+				existingHover != null ? existingHover : PlayerLinkRule.buildPlayerHover(targetName),
+				targetName
+		);
+	}
+
 	public static Component enhance(Component original, Component transformed, ChatLinkContext context) {
-		if (!context.config().enabled) {
+		if (!context.config().enabled || !context.config().whisperReply || ModCompat.shouldSkipWhisperReply()) {
 			return transformed;
 		}
-		boolean wantPlayerLink = context.config().playerLinks;
-		boolean wantReplyButton = context.config().whisperReply
-				&& !ModCompat.shouldSkipWhisperReply()
-				&& !alreadyHasWhisperReplyButton(original)
-				&& !alreadyHasWhisperReplyButton(transformed);
-		if (!wantPlayerLink && !wantReplyButton) {
+		if (alreadyHasWhisperReplyButton(original) || alreadyHasWhisperReplyButton(transformed)) {
 			return transformed;
 		}
 
@@ -93,25 +151,23 @@ public final class WhisperReplyEnhancer {
 			WhisperTargetTracker.rememberAlias(cleanedParty, targetName);
 		}
 
-		Component result = transformed;
-		if (wantPlayerLink) {
-			ClickEvent clickEvent = PlayerLinkRule.createPlayerClickEvent(targetName);
-			HoverEvent hoverEvent = PlayerLinkRule.buildPlayerHover(targetName);
-			result = attachPlayerLinkToSpan(
-					result,
-					parsed.partyStart(),
-					parsed.partyEnd(),
-					clickEvent,
-					hoverEvent,
-					targetName
-			);
-		}
+		MutableComponent button = buildReplyButton(parsed.direction(), targetName);
+		return Component.empty().append(transformed).append(button);
+	}
 
-		if (wantReplyButton) {
-			MutableComponent button = buildReplyButton(parsed.direction(), targetName);
-			return Component.empty().append(result).append(button);
-		}
-		return result;
+	private static @Nullable HoverEvent findExistingRealHoverInSpan(Component root, int spanStart, int spanEnd) {
+		@Nullable HoverEvent[] found = new HoverEvent[1];
+		walkComponentSpan(root, spanStart, spanEnd, (node, effectiveStyle, selfText, start) -> {
+			if (!ChatComponentTransformer.isMyCompassChatClickWrapper(node)) {
+				HoverEvent hover = node.getStyle().getHoverEvent();
+				if (hover != null) {
+					found[0] = hover;
+					return true;
+				}
+			}
+			return false;
+		});
+		return found[0];
 	}
 
 	private static Component attachPlayerLinkToSpan(

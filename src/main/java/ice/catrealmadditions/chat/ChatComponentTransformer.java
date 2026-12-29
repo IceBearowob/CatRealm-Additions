@@ -52,7 +52,8 @@ public final class ChatComponentTransformer {
 		if (!context.config().enabled) {
 			return message;
 		}
-		Component transformed = transformNode(message, context, false, null, false);
+		Component withHeaderLinks = WhisperReplyEnhancer.linkHeaderPlayer(message, context);
+		Component transformed = transformNode(withHeaderLinks, context, false, null, false);
 		Component withWhisper = WhisperReplyEnhancer.enhance(message, transformed, context);
 		return PlayerHeadEnhancer.enhance(message, withWhisper, context, faceLookup, onPendingHead);
 	}

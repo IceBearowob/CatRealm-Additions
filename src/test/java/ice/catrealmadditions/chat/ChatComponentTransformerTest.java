@@ -195,7 +195,7 @@ class ChatComponentTransformerTest {
 		assertEquals(msg.getString(), output.getString());
 		List<LeafSpan> leaves = collectLeaves(output, Style.EMPTY);
 
-		assertRunCommand(leaves, "MohDragon", "/player show MohDragon");
+		assertRunCommand(leaves, "<\uE100MohDragon>", "/player show MohDragon");
 		assertRunCommand(leaves, ".JakeMitten4510", "/player show .JakeMitten4510");
 		assertRunCommand(leaves, "AAAAAAAAAA", "/player show Ice_CatBear");
 		assertRunCommand(leaves, "Ice_CatBear", "/player show Ice_CatBear");
@@ -438,8 +438,8 @@ class ChatComponentTransformerTest {
 		Component out = TRANSFORMER.transform(wrappedChat, ChatLinkContext.create(cfg, wrappedChat.getString(), samplePlayers()));
 		List<LeafSpan> leaves = collectLeaves(out, Style.EMPTY);
 
-		// Player name and command inside the wrapped line still get CatRealm Additions click events
-		assertRunCommand(leaves, "MohDragon", "/player show MohDragon");
+		// Player header <> and command inside the wrapped line still get CatRealm Additions click events
+		assertRunCommand(leaves, "<MohDragon>", "/player show MohDragon");
 		LeafSpan cmdSpan = leaves.stream()
 				.filter(s -> s.text().equals(" /to by nekofumi_yuyu"))
 				.findFirst()
@@ -501,9 +501,9 @@ class ChatComponentTransformerTest {
 		Component out = TRANSFORMER.transform(msg, ChatLinkContext.create(cfg, msg.getString(), players));
 		List<LeafSpan> leaves = collectLeaves(out, Style.EMPTY);
 
-		LeafSpan nickLeaf = leaves.stream().filter(s -> s.text().equals("IceBear")).findFirst().orElseThrow();
-		assertEquals("/player show Ice_CatBear", assertInstanceOf(ClickEvent.RunCommand.class, nickLeaf.style().getClickEvent()).command());
-		HoverEvent.ShowText hover = assertInstanceOf(HoverEvent.ShowText.class, nickLeaf.style().getHoverEvent());
+		LeafSpan headerLeaf = leaves.stream().filter(s -> s.text().equals("<IceBear(Ice_CatBear)>")).findFirst().orElseThrow();
+		assertEquals("/player show Ice_CatBear", assertInstanceOf(ClickEvent.RunCommand.class, headerLeaf.style().getClickEvent()).command());
+		HoverEvent.ShowText hover = assertInstanceOf(HoverEvent.ShowText.class, headerLeaf.style().getHoverEvent());
 		String[] lines = hover.value().getString().split("\\R");
 		assertEquals(2, lines.length);
 		assertEquals(ChatLinkIcons.LEFT_CLICK_GLYPH + " gui.catrealm-additions.chat_links.hover.player_action", lines[0]);
@@ -512,13 +512,14 @@ class ChatComponentTransformerTest {
 		// Direct player-show click extractor accepts safe /player show targets only
 		assertEquals("Ice_CatBear", ChatLinkService.extractDirectPlayerShowTarget("/player show Ice_CatBear"));
 		assertEquals(".catniplive", ChatLinkService.extractDirectPlayerShowTarget("player show .catniplive"));
+		assertEquals(".EyedKnot6060", ChatLinkService.extractDirectPlayerShowTarget("/player show .EyedKnot6060"));
 		assertEquals(null, ChatLinkService.extractDirectPlayerShowTarget("/mail"));
 		assertEquals(null, ChatLinkService.extractDirectPlayerShowTarget("/player show Ice_CatBear extra"));
 		assertEquals(null, ChatLinkService.extractDirectPlayerShowTarget("/player rank Ice_CatBear"));
 	}
 
 	@Test
-	void whisperPartyPlayersAreClickableEvenWhenOfflineOrNotInGatewayIndex() {
+	void whisperPartyPlayersAreClickableAcrossEntireAngleBracketsEvenWhenOfflineOrNotInGatewayIndex() {
 		CatRealmConfig.ChatLinksConfig cfg = new CatRealmConfig.ChatLinksConfig();
 		FontDescription serverBadgeFont = new FontDescription.Resource(Identifier.fromNamespaceAndPath("catrealm", "badges"));
 		FontDescription serverRankFont = new FontDescription.Resource(Identifier.fromNamespaceAndPath("catrealm", "ranks"));
@@ -540,8 +541,11 @@ class ChatComponentTransformerTest {
 				ChatLinkContext.create(cfg, systemCatWhisper.getString(), GatewayPlayerIndex.Snapshot.EMPTY)
 		);
 		List<LeafSpan> sysLeaves = collectLeaves(sysOut, Style.EMPTY);
+		assertRunCommand(sysLeaves, "<", "/player show system_cat");
+		assertRunCommand(sysLeaves, "7", "/player show system_cat");
 		assertRunCommand(sysLeaves, "系統貓", "/player show system_cat");
 		assertRunCommand(sysLeaves, "(system_cat)", "/player show system_cat");
+		assertRunCommand(sysLeaves, ">", "/player show system_cat");
 		LeafSpan sysLeaf = sysLeaves.stream().filter(s -> s.text().equals("系統貓")).findFirst().orElseThrow();
 		String[] sysHoverLines = assertInstanceOf(HoverEvent.ShowText.class, sysLeaf.style().getHoverEvent())
 				.value().getString().split("\\R");
@@ -549,7 +553,7 @@ class ChatComponentTransformerTest {
 		assertEquals(ChatLinkIcons.LEFT_CLICK_GLYPH + " gui.catrealm-additions.chat_links.hover.player_action", sysHoverLines[0]);
 		assertEquals(ChatLinkIcons.COMMAND_GLYPH + " /player show system_cat", sysHoverLines[1]);
 		// Body text outside <...> must not inherit the player click event
-		LeafSpan bodyLeaf = sysLeaves.stream().filter(s -> s.text().equals("> a")).findFirst().orElseThrow();
+		LeafSpan bodyLeaf = sysLeaves.stream().filter(s -> s.text().equals(" a")).findFirst().orElseThrow();
 		assertEquals(null, bodyLeaf.style().getClickEvent());
 
 		// 2. Outgoing whisper to offline Bedrock player <.catniplive> even when whisperReply button is disabled
@@ -560,7 +564,7 @@ class ChatComponentTransformerTest {
 				ChatLinkContext.create(cfg, bedrockWhisper.getString(), GatewayPlayerIndex.Snapshot.EMPTY)
 		);
 		List<LeafSpan> bedrockLeaves = collectLeaves(bedrockOut, Style.EMPTY);
-		assertRunCommand(bedrockLeaves, ".catniplive", "/player show .catniplive");
+		assertRunCommand(bedrockLeaves, "<.catniplive>", "/player show .catniplive");
 		assertTrue(bedrockLeaves.stream().filter(s -> s.text().contains("我")).allMatch(s -> s.style().getClickEvent() == null));
 
 		// 3. Incoming whisper with Tab display nickname resolved to real username
@@ -569,7 +573,92 @@ class ChatComponentTransformerTest {
 				incomingNick,
 				ChatLinkContext.create(cfg, incomingNick.getString(), GatewayPlayerIndex.Snapshot.EMPTY, Map.of("小貓咪", "TabCatPlayer"))
 		);
-		assertRunCommand(collectLeaves(incomingOut, Style.EMPTY), "小貓咪", "/player show TabCatPlayer");
+		assertRunCommand(collectLeaves(incomingOut, Style.EMPTY), "<小貓咪>", "/player show TabCatPlayer");
+	}
+
+	@Test
+	void normalChatBedrockAndJavaHeadersLinkEntireAngleBracketsIncludingInsertedPlayerHead() {
+		CatRealmConfig.ChatLinksConfig cfg = new CatRealmConfig.ChatLinksConfig();
+		FontDescription rankFont = new FontDescription.Resource(Identifier.fromNamespaceAndPath("catrealm", "ranks"));
+		PlayerHeadEnhancer.FaceLookup readyFaces = query -> new PlayerFaceCache.LookupResult(
+				PlayerFaceCache.LookupState.READY,
+				PlayerFaceCache.computeCacheKey(query)
+		);
+
+		// 1. Cross-server global chat Bedrock player: <[head][flame]PizzaOvO(.EyedKnot6060)> [sticker]
+		//    Not present in GatewayPlayerIndex / local Tab list.
+		Component bedrockChat = Component.empty()
+				.append(Component.literal("<"))
+				.append(Component.literal("\uE020").withStyle(Style.EMPTY.withFont(rankFont)))
+				.append(Component.literal("PizzaOvO").withStyle(Style.EMPTY.withColor(TextColor.fromRgb(0xFF55FF))))
+				.append(Component.literal("(.EyedKnot6060)").withStyle(ChatFormatting.GRAY))
+				.append(Component.literal("> 貼圖"));
+
+		Component bedrockOut = TRANSFORMER.transform(
+				bedrockChat,
+				ChatLinkContext.create(cfg, bedrockChat.getString(), GatewayPlayerIndex.Snapshot.EMPTY),
+				readyFaces,
+				null
+		);
+		List<LeafSpan> bedrockLeaves = collectLeaves(bedrockOut, Style.EMPTY);
+		assertRunCommand(bedrockLeaves, "<", "/player show .EyedKnot6060");
+		assertRunCommand(bedrockLeaves, PlayerHeadEnhancer.HEAD_GLYPH, "/player show .EyedKnot6060");
+		assertRunCommand(bedrockLeaves, "\uE020", "/player show .EyedKnot6060");
+		assertRunCommand(bedrockLeaves, "PizzaOvO", "/player show .EyedKnot6060");
+		assertRunCommand(bedrockLeaves, "(.EyedKnot6060)", "/player show .EyedKnot6060");
+		assertRunCommand(bedrockLeaves, ">", "/player show .EyedKnot6060");
+		LeafSpan bodyAfterHeader = bedrockLeaves.stream().filter(s -> s.text().equals(" 貼圖")).findFirst().orElseThrow();
+		assertEquals(null, bodyAfterHeader.style().getClickEvent());
+
+		// 2. Bedrock ID split across separate siblings inside <...> still resolves with leading dot
+		Component splitBedrockChat = Component.empty()
+				.append(Component.literal("<"))
+				.append(Component.literal("PizzaOvO"))
+				.append(Component.literal("("))
+				.append(Component.literal("."))
+				.append(Component.literal("EyedKnot6060"))
+				.append(Component.literal(")"))
+				.append(Component.literal("> hi"));
+		Component splitBedrockOut = TRANSFORMER.transform(
+				splitBedrockChat,
+				ChatLinkContext.create(cfg, splitBedrockChat.getString(), GatewayPlayerIndex.Snapshot.EMPTY)
+		);
+		List<LeafSpan> splitLeaves = collectLeaves(splitBedrockOut, Style.EMPTY);
+		assertRunCommand(splitLeaves, "<", "/player show .EyedKnot6060");
+		assertRunCommand(splitLeaves, "PizzaOvO", "/player show .EyedKnot6060");
+		assertRunCommand(splitLeaves, ".", "/player show .EyedKnot6060");
+		assertRunCommand(splitLeaves, "EyedKnot6060", "/player show .EyedKnot6060");
+		assertRunCommand(splitLeaves, ">", "/player show .EyedKnot6060");
+
+		// 3. Cross-server Java player header <[icon]Ghost_Sister> + async head backfill inherits click & hover
+		Component javaChat = Component.empty()
+				.append(Component.literal("<"))
+				.append(Component.literal("\uE021").withStyle(Style.EMPTY.withFont(rankFont)))
+				.append(Component.literal("Ghost_Sister"))
+				.append(Component.literal("> 撤離前又出了一個3星"));
+		Component[] pendingTarget = new Component[1];
+		String[] pendingKey = new String[1];
+		int[] pendingOffset = new int[]{-1};
+		Component javaOut = TRANSFORMER.transform(
+				javaChat,
+				ChatLinkContext.create(cfg, javaChat.getString(), GatewayPlayerIndex.Snapshot.EMPTY),
+				q -> new PlayerFaceCache.LookupResult(PlayerFaceCache.LookupState.PENDING, PlayerFaceCache.computeCacheKey(q)),
+				(target, key, offset) -> {
+					pendingTarget[0] = target;
+					pendingKey[0] = key;
+					pendingOffset[0] = offset;
+				}
+		);
+		assertFalse(javaOut.getString().contains(PlayerHeadEnhancer.HEAD_GLYPH));
+		assertEquals(javaOut, pendingTarget[0]);
+		Component backfilled = PlayerHeadEnhancer.insertHeadAtOffset(pendingTarget[0], pendingOffset[0], pendingKey[0]);
+		List<LeafSpan> backfilledLeaves = collectLeaves(backfilled, Style.EMPTY);
+		assertRunCommand(backfilledLeaves, "<", "/player show Ghost_Sister");
+		assertRunCommand(backfilledLeaves, PlayerHeadEnhancer.HEAD_GLYPH, "/player show Ghost_Sister");
+		assertRunCommand(backfilledLeaves, "\uE021", "/player show Ghost_Sister");
+		assertRunCommand(backfilledLeaves, "Ghost_Sister", "/player show Ghost_Sister");
+		assertRunCommand(backfilledLeaves, ">", "/player show Ghost_Sister");
+		assertEquals(null, backfilledLeaves.stream().filter(s -> s.text().equals(" 撤離前又出了一個3星")).findFirst().orElseThrow().style().getClickEvent());
 	}
 
 	@Test
