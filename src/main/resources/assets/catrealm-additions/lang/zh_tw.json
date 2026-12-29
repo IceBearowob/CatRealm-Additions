@@ -98,6 +98,8 @@
   "gui.catrealm-additions.config.chat_links.mail.tooltip": "點擊新郵件通知本體直接開啟信箱介面（/mail），寄件者名稱仍可點擊查看玩家狀態。",
   "gui.catrealm-additions.config.chat_links.whisper_reply": "私訊快捷回覆按鈕",
   "gui.catrealm-additions.config.chat_links.whisper_reply.tooltip": "在貓域私訊訊息尾端加上快捷回覆按鈕，點擊即可在輸入框帶入 /msg <玩家> 。",
+  "gui.catrealm-additions.config.chat_links.player_heads": "聊天玩家頭像",
+  "gui.catrealm-additions.config.chat_links.player_heads.tooltip": "在頻道發言與私訊的 <玩家> 標籤前方顯示貓域網頁 API 的玩家頭像（查無頭像時維持原樣）。",
 
   "gui.catrealm-additions.chat_links.confirm.title": "確認執行指令",
   "gui.catrealm-additions.chat_links.confirm.message": "確定要執行以下指令嗎？",

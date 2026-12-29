@@ -36,11 +36,21 @@ public final class ChatComponentTransformer {
 	}
 
 	public Component transform(Component message, ChatLinkContext context) {
+		return transform(message, context, PlayerFaceCache.get()::requestFace, null);
+	}
+
+	public Component transform(
+			Component message,
+			ChatLinkContext context,
+			PlayerHeadEnhancer.FaceLookup faceLookup,
+			PlayerHeadEnhancer.@Nullable PendingConsumer onPendingHead
+	) {
 		if (!context.config().enabled) {
 			return message;
 		}
 		Component transformed = transformNode(message, context, false, null, false);
-		return WhisperReplyEnhancer.enhance(message, transformed, context);
+		Component withWhisper = WhisperReplyEnhancer.enhance(message, transformed, context);
+		return PlayerHeadEnhancer.enhance(message, withWhisper, context, faceLookup, onPendingHead);
 	}
 
 	private Component transformNode(

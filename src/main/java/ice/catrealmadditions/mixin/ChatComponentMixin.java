@@ -1,13 +1,18 @@
 package ice.catrealmadditions.mixin;
 
 import ice.catrealmadditions.chat.ChatLinkService;
+import ice.catrealmadditions.chat.PlayerHeadEnhancer;
 import net.minecraft.client.gui.components.ChatComponent;
 import net.minecraft.client.multiplayer.chat.GuiMessage;
 import net.minecraft.client.multiplayer.chat.GuiMessageSource;
 import net.minecraft.network.chat.Component;
+import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.ModifyVariable;
+
+import java.util.List;
 
 /**
  * Enhances incoming server system and player chat messages with CatRealm clickable shortcuts
@@ -15,7 +20,15 @@ import org.spongepowered.asm.mixin.injection.ModifyVariable;
  * always keep the original clean server text without custom PUA icon glyphs.
  */
 @Mixin(ChatComponent.class)
-public abstract class ChatComponentMixin {
+public abstract class ChatComponentMixin implements ChatLinkService.ChatHeadBackfill {
+	@Shadow
+	@Final
+	private List<GuiMessage> allMessages;
+
+	@Shadow
+	private void refreshTrimmedMessages() {
+	}
+
 	@ModifyVariable(
 			method = "addMessage(Lnet/minecraft/network/chat/Component;Lnet/minecraft/network/chat/MessageSignature;Lnet/minecraft/client/multiplayer/chat/GuiMessageSource;Lnet/minecraft/client/multiplayer/chat/GuiMessageTag;)V",
 			at = @At(
@@ -42,5 +55,30 @@ public abstract class ChatComponentMixin {
 				source,
 				guiMessage.tag()
 		);
+	}
+
+	@Override
+	public boolean catrealmadditions$applyPendingHead(Component targetContent, String cacheKey, int insertOffset) {
+		boolean updated = false;
+		for (int i = 0; i < this.allMessages.size(); i++) {
+			GuiMessage existing = this.allMessages.get(i);
+			if (existing.content() == targetContent) {
+				Component patched = PlayerHeadEnhancer.insertHeadAtOffset(existing.content(), insertOffset, cacheKey);
+				if (patched != existing.content()) {
+					this.allMessages.set(i, new GuiMessage(
+							existing.addedTime(),
+							patched,
+							existing.signature(),
+							existing.source(),
+							existing.tag()
+					));
+					updated = true;
+				}
+			}
+		}
+		if (updated) {
+			this.refreshTrimmedMessages();
+		}
+		return updated;
 	}
 }

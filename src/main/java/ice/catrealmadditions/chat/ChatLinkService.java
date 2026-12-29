@@ -4,6 +4,7 @@ import ice.catrealmadditions.CatRealmAdditionsClient;
 import ice.catrealmadditions.config.CatRealmConfig;
 import ice.catrealmadditions.server.CatRealmServerTracker;
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.ConfirmScreen;
@@ -18,8 +19,11 @@ import net.minecraft.network.chat.FontDescription;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.resources.Identifier;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.HashMap;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -37,8 +41,18 @@ public final class ChatLinkService {
 	);
 
 	private static final ChatComponentTransformer TRANSFORMER = ChatComponentTransformer.createDefault();
+	private static final int MAX_PENDING_HEAD_PATCHES = 32;
+	private static final long PENDING_HEAD_TTL_MS = 15_000L;
+	private static final Deque<PendingHeadPatch> PENDING_HEAD_PATCHES = new ArrayDeque<>();
 	private static boolean initialized;
 	private static volatile boolean debugLogging;
+
+	public interface ChatHeadBackfill {
+		boolean catrealmadditions$applyPendingHead(Component targetContent, String cacheKey, int insertOffset);
+	}
+
+	private record PendingHeadPatch(Component targetContent, String cacheKey, int insertOffset, long createdAtMs) {
+	}
 
 	private ChatLinkService() {
 	}
@@ -52,14 +66,52 @@ public final class ChatLinkService {
 		if (initialized) {
 			return;
 		}
+		PlayerFaceCache.get().init();
 		// Incoming system and player messages are enhanced via ChatComponentMixin so
 		// ChatListener logs the original server text to latest.log without PUA icon glyphs.
 		CatRealmServerTracker.registerListener(onCatRealm -> {
 			if (!onCatRealm) {
 				WhisperTargetTracker.clear();
+				PENDING_HEAD_PATCHES.clear();
 			}
 		});
+		ClientTickEvents.END_CLIENT_TICK.register(client -> PlayerFaceCache.get().drainUploads(ChatLinkService::onPlayerFaceReady));
 		initialized = true;
+	}
+
+	private static void recordPendingHeadPatch(Component targetContent, String cacheKey, int insertOffset) {
+		long now = System.currentTimeMillis();
+		pruneExpiredPendingPatches(now);
+		while (PENDING_HEAD_PATCHES.size() >= MAX_PENDING_HEAD_PATCHES) {
+			PENDING_HEAD_PATCHES.pollFirst();
+		}
+		PENDING_HEAD_PATCHES.addLast(new PendingHeadPatch(targetContent, cacheKey, insertOffset, now));
+	}
+
+	private static void onPlayerFaceReady(String cacheKey) {
+		long now = System.currentTimeMillis();
+		pruneExpiredPendingPatches(now);
+		if (PENDING_HEAD_PATCHES.isEmpty()) {
+			return;
+		}
+		Minecraft client = Minecraft.getInstance();
+		if (client.gui == null || client.gui.hud == null || !(client.gui.hud.getChat() instanceof ChatHeadBackfill backfill)) {
+			return;
+		}
+		Iterator<PendingHeadPatch> it = PENDING_HEAD_PATCHES.iterator();
+		while (it.hasNext()) {
+			PendingHeadPatch patch = it.next();
+			if (patch.cacheKey().equals(cacheKey)) {
+				backfill.catrealmadditions$applyPendingHead(patch.targetContent(), cacheKey, patch.insertOffset());
+				it.remove();
+			}
+		}
+	}
+
+	private static void pruneExpiredPendingPatches(long now) {
+		while (!PENDING_HEAD_PATCHES.isEmpty() && now - PENDING_HEAD_PATCHES.peekFirst().createdAtMs() > PENDING_HEAD_TTL_MS) {
+			PENDING_HEAD_PATCHES.pollFirst();
+		}
 	}
 
 	public static ClickEvent.Custom createConfirmCommandClickEvent(String normalizedCommand) {
@@ -256,7 +308,7 @@ public final class ChatLinkService {
 				onlineEntries
 		);
 		ChatLinkContext context = ChatLinkContext.create(config, message.getString(), merged, onlineData.tabDisplayNames());
-		return TRANSFORMER.transform(message, context);
+		return TRANSFORMER.transform(message, context, PlayerFaceCache.get()::requestFace, ChatLinkService::recordPendingHeadPatch);
 	}
 
 	private static OnlinePlayerData collectOnlinePlayers() {

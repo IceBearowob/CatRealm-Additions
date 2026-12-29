@@ -9,6 +9,7 @@
 		"ClientPacketListenerMixin",
 		"CreativeModeTabAccessor",
 		"CreativeModeTabsAccessor",
+		"FontManagerCachedFontProviderMixin",
 		"SoundEngineMixin",
 		"SoundOptionsScreenMixin",
 		"compat.jade.JadeCanBeTargetMixin",

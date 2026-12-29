@@ -138,7 +138,7 @@ public final class WhisperReplyEnhancer {
 		return sb.toString().trim();
 	}
 
-	private static boolean isSelfLabel(String cleaned) {
+	static boolean isSelfLabel(String cleaned) {
 		return cleaned.equals("我")
 				|| cleaned.equals(CATREALM_ME_KEY)
 				|| cleaned.equalsIgnoreCase("me")
@@ -170,16 +170,20 @@ public final class WhisperReplyEnhancer {
 						&& CATREALM_ME_KEY.equals(translatable.getKey()));
 	}
 
-	private static String extractCleanPartyDisplayText(Component original, ParsedWhisper parsed) {
-		String defaultFontText = extractDefaultFontTextInSpan(original, parsed.partyStart(), parsed.partyEnd());
+	static String extractCleanPartyDisplayText(Component original, ParsedWhisper parsed) {
+		return extractCleanDisplayTextInSpan(original, parsed.partyStart(), parsed.partyEnd(), parsed.rawPartyText());
+	}
+
+	static String extractCleanDisplayTextInSpan(Component original, int spanStart, int spanEnd, String rawFallback) {
+		String defaultFontText = extractDefaultFontTextInSpan(original, spanStart, spanEnd);
 		String cleaned = cleanPartyDisplayText(defaultFontText);
 		if (!cleaned.isEmpty()) {
 			return cleaned;
 		}
-		return cleanPartyDisplayText(parsed.rawPartyText());
+		return cleanPartyDisplayText(rawFallback);
 	}
 
-	private static String extractDefaultFontTextInSpan(Component root, int spanStart, int spanEnd) {
+	static String extractDefaultFontTextInSpan(Component root, int spanStart, int spanEnd) {
 		StringBuilder sb = new StringBuilder();
 		walkComponentSpan(root, spanStart, spanEnd, (node, effectiveStyle, selfText, start) -> {
 			if (!selfText.isEmpty()
@@ -234,7 +238,7 @@ public final class WhisperReplyEnhancer {
 		return false;
 	}
 
-	private static @Nullable String resolveTargetUsername(
+	static @Nullable String resolveTargetUsername(
 			Component original,
 			Component transformed,
 			ParsedWhisper parsed,
@@ -296,7 +300,7 @@ public final class WhisperReplyEnhancer {
 		return null;
 	}
 
-	private static @Nullable String resolveFromDisplayText(String cleaned, ChatLinkContext context) {
+	static @Nullable String resolveFromDisplayText(String cleaned, ChatLinkContext context) {
 		// Format: "Nickname (RealName)" or "Nickname(RealName)" (prefer trailing real-ID suffix)
 		Matcher trailingParen = TRAILING_PAREN_NAME_PATTERN.matcher(cleaned);
 		if (trailingParen.find()) {
@@ -358,7 +362,7 @@ public final class WhisperReplyEnhancer {
 		return null;
 	}
 
-	private static @Nullable String extractTargetFromComponentSpan(
+	static @Nullable String extractTargetFromComponentSpan(
 			Component root,
 			int partyStart,
 			int partyEnd,
@@ -584,6 +588,10 @@ public final class WhisperReplyEnhancer {
 						.withStyle(style -> style
 								.withClickEvent(clickEvent)
 								.withHoverEvent(hoverEvent)));
+	}
+
+	static @Nullable String lookupBuiltinAlias(String cleaned) {
+		return BUILTIN_ALIASES.get(cleaned);
 	}
 
 	static boolean isValidPlayerName(String candidate) {

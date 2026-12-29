@@ -98,6 +98,8 @@
   "gui.catrealm-additions.config.chat_links.mail.tooltip": "Click new mail notifications to open the mailbox GUI (/mail); sender names still open player status.",
   "gui.catrealm-additions.config.chat_links.whisper_reply": "Whisper Quick-Reply Button",
   "gui.catrealm-additions.config.chat_links.whisper_reply.tooltip": "Append a quick-reply icon button to CatRealm whisper messages to prefill /msg <player> in chat.",
+  "gui.catrealm-additions.config.chat_links.player_heads": "Chat Player Heads",
+  "gui.catrealm-additions.config.chat_links.player_heads.tooltip": "Show CatRealm web API player faces before <player> tags in channel chat and whispers (left untouched on 404).",
 
   "gui.catrealm-additions.chat_links.confirm.title": "Confirm Command Execution",
   "gui.catrealm-additions.chat_links.confirm.message": "Run the following command?",

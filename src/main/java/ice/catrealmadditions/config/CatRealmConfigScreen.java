@@ -1,6 +1,7 @@
 package ice.catrealmadditions.config;
 
 import com.mojang.blaze3d.platform.InputConstants;
+import ice.catrealmadditions.chat.PlayerFaceCache;
 import ice.catrealmadditions.compat.ModCompat;
 import ice.catrealmadditions.emoji.EmojiImageCache;
 import ice.catrealmadditions.gateway.CatRealmGatewayBridge;
@@ -70,6 +71,7 @@ public final class CatRealmConfigScreen extends Screen {
 	private @Nullable CycleButton<Boolean> chatCommandLinksBtn;
 	private @Nullable CycleButton<Boolean> chatPlayerLinksBtn;
 	private @Nullable CycleButton<Boolean> chatPlayerUuidBtn;
+	private @Nullable CycleButton<Boolean> chatPlayerHeadsBtn;
 	private @Nullable CycleButton<Boolean> chatMailLinksBtn;
 	private @Nullable CycleButton<Boolean> chatWhisperReplyBtn;
 	private @Nullable CycleButton<Boolean> mobHudEnabledBtn;
@@ -437,10 +439,17 @@ public final class CatRealmConfigScreen extends Screen {
 				this.draft.chatLinks.whisperReply,
 				val -> this.draft.chatLinks.whisperReply = val
 		);
+		this.chatPlayerHeadsBtn = toggle(
+				"gui.catrealm-additions.config.chat_links.player_heads",
+				"gui.catrealm-additions.config.chat_links.player_heads.tooltip",
+				this.draft.chatLinks.showPlayerHeads,
+				val -> this.draft.chatLinks.showPlayerHeads = val
+		);
 
 		list.addRow(new PairRow(this.chatLinksEnabledBtn, this.chatCommandLinksBtn));
 		list.addRow(new PairRow(this.chatPlayerLinksBtn, this.chatPlayerUuidBtn));
 		list.addRow(new PairRow(this.chatMailLinksBtn, this.chatWhisperReplyBtn));
+		list.addRow(new PairRow(this.chatPlayerHeadsBtn, null));
 	}
 
 	private void populateJadeTab(ConfigList list) {
@@ -608,6 +617,9 @@ public final class CatRealmConfigScreen extends Screen {
 		if (this.chatWhisperReplyBtn != null) {
 			this.chatWhisperReplyBtn.active = chatLinksActive && !whisperSkipped;
 		}
+		if (this.chatPlayerHeadsBtn != null) {
+			this.chatPlayerHeadsBtn.active = chatLinksActive;
+		}
 		if (this.mobHudEnabledBtn != null) {
 			this.mobHudEnabledBtn.active = !mobHudSkipped;
 		}
@@ -657,7 +669,7 @@ public final class CatRealmConfigScreen extends Screen {
 			this.syncNowBtn.active = canSyncGateway || this.draft.wiki.enabled;
 		}
 		if (this.clearCacheBtn != null) {
-			this.clearCacheBtn.active = !emojisSkipped || this.draft.wiki.enabled;
+			this.clearCacheBtn.active = !emojisSkipped || this.draft.wiki.enabled || this.draft.chatLinks.showPlayerHeads;
 		}
 	}
 
@@ -685,7 +697,8 @@ public final class CatRealmConfigScreen extends Screen {
 
 	private void handleClearCache() {
 		int deleted = (!CatRealmGatewayBridge.isEmojisSkipped() ? EmojiImageCache.get().clearAllCaches() : 0)
-				+ WikiDataManager.get().clearCaches();
+				+ WikiDataManager.get().clearCaches()
+				+ PlayerFaceCache.get().clearAllCaches();
 		setFeedback(Component.translatable("gui.catrealm-additions.config.feedback.cache_cleared", deleted)
 				.withStyle(ChatFormatting.GREEN));
 	}

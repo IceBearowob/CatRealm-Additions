@@ -12,6 +12,7 @@ import com.mojang.brigadier.suggestion.SuggestionsBuilder;
 import ice.catrealmadditions.CatRealmAdditionsClient;
 import ice.catrealmadditions.chat.ChatLinkService;
 import ice.catrealmadditions.chat.GatewayPlayerIndex;
+import ice.catrealmadditions.chat.PlayerFaceCache;
 import ice.catrealmadditions.compat.ModCompat;
 import ice.catrealmadditions.config.CatRealmConfig;
 import ice.catrealmadditions.emoji.EmojiImageCache;
@@ -197,6 +198,7 @@ public final class CatRealmCommands {
 				" - ChatLinks: " + (chatCfg.enabled ? "啟用" : "停用")
 						+ "（指令 " + (chatCfg.commandLinks ? "開" : "關")
 						+ " / 玩家 " + (chatCfg.playerLinks ? "開" : "關")
+						+ " / 頭像 " + (chatCfg.showPlayerHeads ? "開" : "關")
 						+ " / 郵件 " + mailStatus
 						+ " / 私訊 " + whisperStatus
 						+ " / Gateway 玩家索引 " + playerSnap.playerCount() + " 人）"
@@ -266,8 +268,9 @@ public final class CatRealmCommands {
 	private static int clearLocalCache(FabricClientCommandSource source) {
 		int deletedEmoji = EmojiImageCache.get().clearAllCaches();
 		int deletedWiki = WikiDataManager.get().clearCaches();
+		int deletedFaces = PlayerFaceCache.get().clearAllCaches();
 		source.sendFeedback(prefix().append(Component.literal(
-				"已清除本機快取（表情 " + deletedEmoji + " 個 / Wiki " + deletedWiki + " 個檔案）。"
+				"已清除本機快取（表情 " + deletedEmoji + " 個 / Wiki " + deletedWiki + " 個 / 頭像 " + deletedFaces + " 個檔案）。"
 		).withStyle(ChatFormatting.GREEN)));
 		return 1;
 	}
