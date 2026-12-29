@@ -130,6 +130,28 @@ class WikiIntegrationTest {
 					catalog, CatRealmWikiIndexScreen.Tab.ALL, "", "星界羅盤"
 			);
 			assertTrue(allSearch.stream().anyMatch(e -> e.key().equals("magic_system.weapon.astral_compass")));
+
+			// Option 1 category grouping & weapon element/rarity filters
+			var creatureCats = CatRealmWikiIndexScreen.buildCategories(catalog, CatRealmWikiIndexScreen.Tab.CREATURES, index);
+			assertEquals(7, creatureCats.size());
+			var weaponCats = CatRealmWikiIndexScreen.buildCategories(catalog, CatRealmWikiIndexScreen.Tab.WEAPONS, index);
+			assertEquals(6, weaponCats.size());
+			var itemCats = CatRealmWikiIndexScreen.buildCategories(catalog, CatRealmWikiIndexScreen.Tab.ITEMS, index);
+			assertTrue(itemCats.size() >= 10 && itemCats.size() <= 20, "Small item groups should merge cleanly: " + itemCats.size());
+			assertEquals(CatRealmWikiIndexScreen.OTHER_SMALL_ITEMS_KEY, itemCats.getLast().key());
+			assertTrue(CatRealmWikiIndexScreen.buildCategories(catalog, CatRealmWikiIndexScreen.Tab.ALL, index).isEmpty());
+
+			var fireMythicWeapons = CatRealmWikiIndexScreen.filterEntries(
+					catalog, CatRealmWikiIndexScreen.Tab.WEAPONS, "fire", "mythic", ""
+			);
+			assertFalse(fireMythicWeapons.isEmpty());
+			assertTrue(fireMythicWeapons.stream().allMatch(e -> e.elements().contains("fire") && "mythic".equals(e.rarity())));
+
+			var mergedSmallItems = CatRealmWikiIndexScreen.filterEntries(
+					catalog, CatRealmWikiIndexScreen.Tab.ITEMS, CatRealmWikiIndexScreen.OTHER_SMALL_ITEMS_KEY, "", ""
+			);
+			assertEquals(itemCats.getLast().count(), mergedSmallItems.size());
+			assertTrue(mergedSmallItems.stream().anyMatch(e -> e.key().equals("magic_system.mana_bottle")));
 			int baselineMp4Skills = 0;
 			for (WikiData.MagicWeapon w : index.magicWeapons().values()) {
 				for (WikiData.MagicSkill sk : w.skills()) {

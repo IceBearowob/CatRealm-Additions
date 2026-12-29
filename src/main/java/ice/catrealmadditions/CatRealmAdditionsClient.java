@@ -18,6 +18,7 @@ import ice.catrealmadditions.mobhud.CatRealmRadarMobService;
 import ice.catrealmadditions.server.CatRealmServerTracker;
 import ice.catrealmadditions.special.SpecialSyncManager;
 import ice.catrealmadditions.wiki.CatRealmWikiIndexScreen;
+import ice.catrealmadditions.wiki.CatRealmWikiScreen;
 import ice.catrealmadditions.wiki.WikiDataManager;
 import ice.catrealmadditions.wiki.WikiItemResolver;
 import ice.catrealmadditions.wiki.WikiPonderController;
@@ -90,7 +91,7 @@ public final class CatRealmAdditionsClient implements ClientModInitializer {
 					CatRealmWikiIndexScreen.Tab tab = (wikiQuery != null && !wikiQuery.isBlank())
 							? CatRealmWikiIndexScreen.Tab.ALL
 							: CatRealmWikiIndexScreen.Tab.CREATURES;
-					client.gui.setScreen(new CatRealmWikiIndexScreen(null, tab, wikiQuery));
+					client.gui.setScreen(CatRealmWikiScreen.forCatalog(null, tab, wikiQuery));
 				}
 			}
 		});
