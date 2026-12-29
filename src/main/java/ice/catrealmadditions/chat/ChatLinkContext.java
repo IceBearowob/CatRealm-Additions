@@ -16,6 +16,8 @@ public record ChatLinkContext(
 		String fullMessageText,
 		boolean mailNotification,
 		@Nullable String mailSubject,
+		int mailSubjectStart,
+		int mailSubjectEnd,
 		GatewayPlayerIndex.Snapshot players,
 		Map<String, String> tabDisplayNames,
 		boolean codeSpanNode
@@ -23,7 +25,7 @@ public record ChatLinkContext(
 	private static final String MAIL_PREFIX_MARKER = "收到了由";
 	private static final String MAIL_BODY_MARKER = "發送來的新郵件";
 	private static final Pattern MAIL_SUBJECT_PATTERN = Pattern.compile(
-			"發送來的新郵件\\s*(?:\\[([^\\]]+)\\]|【([^】]+)】)"
+			"發送來的新郵件\\s*(\\[([^\\]]+)]|【([^】]+)】)"
 	);
 
 	public static ChatLinkContext create(
@@ -41,15 +43,48 @@ public record ChatLinkContext(
 			Map<String, String> tabDisplayNames
 	) {
 		boolean isMail = isMailNotificationText(fullMessageText);
-		String subject = isMail ? extractMailSubject(fullMessageText) : null;
-		return new ChatLinkContext(config, fullMessageText, isMail, subject, players, tabDisplayNames, false);
+		String subject = null;
+		int subjectStart = -1;
+		int subjectEnd = -1;
+		if (isMail) {
+			Matcher matcher = MAIL_SUBJECT_PATTERN.matcher(fullMessageText);
+			if (matcher.find()) {
+				String raw = matcher.group(2) != null ? matcher.group(2) : matcher.group(3);
+				if (raw != null && !raw.trim().isEmpty()) {
+					subject = raw.trim();
+					subjectStart = matcher.start(1);
+					subjectEnd = matcher.end(1);
+				}
+			}
+		}
+		return new ChatLinkContext(
+				config,
+				fullMessageText,
+				isMail,
+				subject,
+				subjectStart,
+				subjectEnd,
+				players,
+				tabDisplayNames,
+				false
+		);
 	}
 
 	public ChatLinkContext withCodeSpan(boolean codeSpan) {
 		if (this.codeSpanNode == codeSpan) {
 			return this;
 		}
-		return new ChatLinkContext(config, fullMessageText, mailNotification, mailSubject, players, tabDisplayNames, codeSpan);
+		return new ChatLinkContext(
+				config,
+				fullMessageText,
+				mailNotification,
+				mailSubject,
+				mailSubjectStart,
+				mailSubjectEnd,
+				players,
+				tabDisplayNames,
+				codeSpan
+		);
 	}
 
 	public @Nullable String findByTabDisplayName(String cleanedDisplayName) {
@@ -68,7 +103,7 @@ public record ChatLinkContext(
 		if (!matcher.find()) {
 			return null;
 		}
-		String subject = matcher.group(1) != null ? matcher.group(1) : matcher.group(2);
+		String subject = matcher.group(2) != null ? matcher.group(2) : matcher.group(3);
 		if (subject == null) {
 			return null;
 		}

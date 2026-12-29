@@ -95,7 +95,7 @@
   "gui.catrealm-additions.config.chat_links.player_uuid": "Show Player UUID on Hover",
   "gui.catrealm-additions.config.chat_links.player_uuid.tooltip": "Include the player's UUID in the hover tooltip when hovering over a player name.",
   "gui.catrealm-additions.config.chat_links.mail": "Clickable Mail Alerts",
-  "gui.catrealm-additions.config.chat_links.mail.tooltip": "Click new mail notifications to open the mailbox GUI (/mail); sender names still open player status.",
+  "gui.catrealm-additions.config.chat_links.mail.tooltip": "Click the mail subject in new mail notifications to open the mailbox GUI (/mail).",
   "gui.catrealm-additions.config.chat_links.whisper_reply": "Whisper Quick-Reply Button",
   "gui.catrealm-additions.config.chat_links.whisper_reply.tooltip": "Append a quick-reply icon button to CatRealm whisper messages to prefill /msg <player> in chat.",
   "gui.catrealm-additions.config.chat_links.player_heads": "Chat Player Heads",

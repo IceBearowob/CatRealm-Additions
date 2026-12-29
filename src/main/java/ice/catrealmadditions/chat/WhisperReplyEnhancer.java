@@ -89,7 +89,7 @@ public final class WhisperReplyEnhancer {
 			int bracketStart = Math.max(0, parsed.partyStart() - 1);
 			int bracketEnd = Math.min(context.fullMessageText().length(), parsed.partyEnd() + 1);
 			HoverEvent existingHover = findExistingRealHoverInSpan(original, parsed.partyStart(), parsed.partyEnd());
-			return attachPlayerLinkToSpan(
+			return attachLinkToSpan(
 					original,
 					bracketStart,
 					bracketEnd,
@@ -118,7 +118,7 @@ public final class WhisperReplyEnhancer {
 			return original;
 		}
 		HoverEvent existingHover = findExistingRealHoverInSpan(original, tagStart, tagEnd);
-		return attachPlayerLinkToSpan(
+		return attachLinkToSpan(
 				original,
 				header.openIdx(),
 				header.closeIdx() + 1,
@@ -170,18 +170,18 @@ public final class WhisperReplyEnhancer {
 		return found[0];
 	}
 
-	private static Component attachPlayerLinkToSpan(
+	static Component attachLinkToSpan(
 			Component root,
 			int spanStart,
 			int spanEnd,
 			ClickEvent clickEvent,
 			HoverEvent hoverEvent,
-			String insertion
+			@Nullable String insertion
 	) {
 		if (spanEnd <= spanStart) {
 			return root;
 		}
-		return attachPlayerLinkRecursive(
+		return attachLinkRecursive(
 				root,
 				Style.EMPTY,
 				false,
@@ -195,7 +195,7 @@ public final class WhisperReplyEnhancer {
 		);
 	}
 
-	private static Component attachPlayerLinkRecursive(
+	private static Component attachLinkRecursive(
 			Component node,
 			Style parentStyle,
 			boolean inheritedClickEvent,
@@ -205,7 +205,7 @@ public final class WhisperReplyEnhancer {
 			int spanEnd,
 			ClickEvent clickEvent,
 			HoverEvent hoverEvent,
-			String insertion
+			@Nullable String insertion
 	) {
 		Style nodeStyle = node.getStyle();
 		boolean isMyCompassWrapper = ChatComponentTransformer.isMyCompassChatClickWrapper(node);
@@ -224,7 +224,7 @@ public final class WhisperReplyEnhancer {
 		if (!originalSiblings.isEmpty()) {
 			updatedSiblings = new ArrayList<>(originalSiblings.size());
 			for (Component sibling : originalSiblings) {
-				Component updated = attachPlayerLinkRecursive(
+				Component updated = attachLinkRecursive(
 						sibling,
 						effectiveStyle,
 						hasClickEvent,
@@ -252,7 +252,7 @@ public final class WhisperReplyEnhancer {
 			if (!hasRealHover) {
 				linkStyle = linkStyle.withHoverEvent(hoverEvent);
 			}
-			if (effectiveStyle.getInsertion() == null) {
+			if (insertion != null && effectiveStyle.getInsertion() == null) {
 				linkStyle = linkStyle.withInsertion(insertion);
 			}
 			final Style appliedLink = linkStyle;

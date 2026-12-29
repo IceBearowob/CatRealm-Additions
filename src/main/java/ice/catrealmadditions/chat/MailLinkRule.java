@@ -9,50 +9,43 @@ import net.minecraft.network.chat.MutableComponent;
 import org.jspecify.annotations.Nullable;
 
 import java.util.List;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /**
- * Turns CatRealm new-mail notification segments into clickable {@code /mail} shortcuts
- * while yielding sender player-name spans to {@link PlayerLinkRule} via lower priority.
+ * Turns only the bracketed subject (e.g. {@code [希望和你成為朋友]}) of CatRealm
+ * new-mail notifications into a clickable {@code /mail} shortcut.
  */
 public final class MailLinkRule implements ChatLinkRule {
 	private static final String MAIL_COMMAND = "/mail";
-	private static final Pattern LEADING_TIMESTAMP_PATTERN = Pattern.compile("^\\s*\\[\\d{2}:\\d{2}(?::\\d{2})?]\\s*");
 
 	@Override
 	public List<ChatLinkMatch> findMatches(String text, ChatLinkContext context) {
-		if (!context.config().mailLinks || !context.mailNotification() || ModCompat.shouldSkipMailLinks()) {
-			return List.of();
-		}
+		return List.of();
+	}
 
-		int start = 0;
-		Matcher tsMatcher = LEADING_TIMESTAMP_PATTERN.matcher(text);
-		if (tsMatcher.find()) {
-			start = tsMatcher.end();
+	/**
+	 * Links only the bracketed mail subject span ({@code [subject]} / {@code 【subject】})
+	 * across the component tree without overwriting any existing server click event.
+	 */
+	public static Component linkMailSubject(Component root, ChatLinkContext context) {
+		if (!context.config().enabled
+				|| !context.config().mailLinks
+				|| !context.mailNotification()
+				|| ModCompat.shouldSkipMailLinks()) {
+			return root;
 		}
-
-		int end = text.length();
-		while (start < end && Character.isWhitespace(text.charAt(start))) {
-			start++;
+		int start = context.mailSubjectStart();
+		int end = context.mailSubjectEnd();
+		if (start < 0 || end <= start) {
+			return root;
 		}
-		while (end > start && Character.isWhitespace(text.charAt(end - 1))) {
-			end--;
-		}
-		if (end <= start) {
-			return List.of();
-		}
-
-		ClickEvent clickEvent = new ClickEvent.RunCommand(MAIL_COMMAND);
-		HoverEvent hoverEvent = buildHover(context.mailSubject());
-		return List.of(new ChatLinkMatch(
+		return WhisperReplyEnhancer.attachLinkToSpan(
+				root,
 				start,
 				end,
-				ChatLinkMatch.PRIORITY_MAIL,
-				clickEvent,
-				hoverEvent,
+				new ClickEvent.RunCommand(MAIL_COMMAND),
+				buildHover(context.mailSubject()),
 				null
-		));
+		);
 	}
 
 	private static HoverEvent buildHover(@Nullable String subject) {

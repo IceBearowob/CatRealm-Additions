@@ -202,7 +202,7 @@ class ChatComponentTransformerTest {
 	}
 
 	@Test
-	void mailNotificationSplitsSenderToPlayerShowAndMailBodyToMail() {
+	void mailNotificationLinksOnlySubjectAndDoesNotLinkSenderOrBody() {
 		CatRealmConfig.ChatLinksConfig cfg = new CatRealmConfig.ChatLinksConfig();
 		Component msg = Component.literal("[00:10:44] ")
 				.append(Component.literal("收到了由 '\uE101 \uE102.JakeMitten4510 \uE103' 發送來的新郵件 [希望和你成為朋友]")
@@ -216,14 +216,28 @@ class ChatComponentTransformerTest {
 		assertEquals(msg.getString(), output.getString());
 
 		List<LeafSpan> leaves = collectLeaves(output, Style.EMPTY);
-		assertRunCommand(leaves, ".JakeMitten4510", "/player show .JakeMitten4510");
+		// Only [希望和你成為朋友] should be clickable (/mail); sender and prefix text must not be clickable
+		assertRunCommand(leaves, "[希望和你成為朋友]", "/mail");
+		for (LeafSpan leaf : leaves) {
+			if (!leaf.text().equals("[希望和你成為朋友]")) {
+				assertEquals(null, leaf.style().getClickEvent(), "Unexpected click on non-subject leaf: " + leaf.text());
+			}
+		}
 
-		LeafSpan mailTail = leaves.stream()
-				.filter(s -> s.text().contains("發送來的新郵件 [希望和你成為朋友]"))
-				.findFirst()
-				.orElseThrow();
-		ClickEvent.RunCommand mailClick = assertInstanceOf(ClickEvent.RunCommand.class, mailTail.style().getClickEvent());
-		assertEquals("/mail", mailClick.command());
+		// Split siblings for mail subject and full-width brackets
+		Component splitMail = Component.literal("收到了由 '").withStyle(ChatFormatting.GOLD)
+				.append(Component.literal(".JakeMitten4510").withStyle(ChatFormatting.WHITE))
+				.append(Component.literal("' 發送來的新郵件 ").withStyle(ChatFormatting.GOLD))
+				.append(Component.literal("【").withStyle(ChatFormatting.GOLD))
+				.append(Component.literal("測試信件").withStyle(ChatFormatting.YELLOW))
+				.append(Component.literal("】").withStyle(ChatFormatting.GOLD));
+		Component splitOut = TRANSFORMER.transform(splitMail, ChatLinkContext.create(cfg, splitMail.getString(), samplePlayers()));
+		List<LeafSpan> splitLeaves = collectLeaves(splitOut, Style.EMPTY);
+		assertRunCommand(splitLeaves, "【", "/mail");
+		assertRunCommand(splitLeaves, "測試信件", "/mail");
+		assertRunCommand(splitLeaves, "】", "/mail");
+		assertEquals(null, splitLeaves.stream().filter(s -> s.text().equals(".JakeMitten4510")).findFirst().orElseThrow().style().getClickEvent());
+		assertEquals(null, splitLeaves.stream().filter(s -> s.text().equals("' 發送來的新郵件 ")).findFirst().orElseThrow().style().getClickEvent());
 
 		// Full-width bracket subject extraction
 		assertEquals("測試信件", ChatLinkContext.extractMailSubject("收到了由 'Steve' 發送來的新郵件 【測試信件】"));
@@ -472,13 +486,11 @@ class ChatComponentTransformerTest {
 		assertTrue(collectLeaves(inviteOut, Style.EMPTY).stream()
 				.allMatch(s -> inviteClick.equals(s.style().getClickEvent())));
 
-		// 4. Plain mail notification skips built-in /mail click under MyCompass while keeping sender player link
+		// 4. Plain mail notification skips built-in /mail click under MyCompass and does not link sender player
 		Component plainMail = Component.literal("收到了由 'MohDragon' 發送來的新郵件 [哈囉]");
 		Component plainMailOut = TRANSFORMER.transform(plainMail, ChatLinkContext.create(cfg, plainMail.getString(), samplePlayers()));
 		List<LeafSpan> plainMailLeaves = collectLeaves(plainMailOut, Style.EMPTY);
-		assertRunCommand(plainMailLeaves, "MohDragon", "/player show MohDragon");
-		assertTrue(plainMailLeaves.stream().noneMatch(s ->
-				s.style().getClickEvent() instanceof ClickEvent.RunCommand run && "/mail".equals(run.command())));
+		assertTrue(plainMailLeaves.stream().allMatch(s -> s.style().getClickEvent() == null));
 	}
 
 	@Test

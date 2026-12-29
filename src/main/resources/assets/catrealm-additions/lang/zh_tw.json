@@ -95,7 +95,7 @@
   "gui.catrealm-additions.config.chat_links.player_uuid": "懸停顯示玩家 UUID",
   "gui.catrealm-additions.config.chat_links.player_uuid.tooltip": "滑鼠懸停在玩家名稱上時於提示框顯示其 UUID。",
   "gui.catrealm-additions.config.chat_links.mail": "新郵件通知點擊",
-  "gui.catrealm-additions.config.chat_links.mail.tooltip": "點擊新郵件通知本體直接開啟信箱介面（/mail），寄件者名稱仍可點擊查看玩家狀態。",
+  "gui.catrealm-additions.config.chat_links.mail.tooltip": "點擊新郵件通知中的郵件標題直接開啟信箱介面（/mail）。",
   "gui.catrealm-additions.config.chat_links.whisper_reply": "私訊快捷回覆按鈕",
   "gui.catrealm-additions.config.chat_links.whisper_reply.tooltip": "在貓域私訊訊息尾端加上快捷回覆按鈕，點擊即可在輸入框帶入 /msg <玩家> 。",
   "gui.catrealm-additions.config.chat_links.player_heads": "聊天玩家頭像",

@@ -21,7 +21,7 @@ public final class PlayerLinkRule implements ChatLinkRule {
 
 	@Override
 	public List<ChatLinkMatch> findMatches(String text, ChatLinkContext context) {
-		if (!context.config().playerLinks || context.players().playerCount() == 0) {
+		if (!context.config().playerLinks || context.mailNotification() || context.players().playerCount() == 0) {
 			return List.of();
 		}
 
