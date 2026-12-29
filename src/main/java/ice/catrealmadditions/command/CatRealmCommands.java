@@ -4,6 +4,7 @@ import cat.realm.gateway.api.CatrealmGateway;
 import cat.realm.gateway.api.CustomBlock;
 import cat.realm.gateway.api.MobLook;
 import com.mojang.brigadier.CommandDispatcher;
+import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import ice.catrealmadditions.CatRealmAdditionsClient;
 import ice.catrealmadditions.chat.ChatLinkService;
@@ -72,6 +73,10 @@ public final class CatRealmCommands {
 						.executes(ctx -> openConfigScreen())
 						.then(ClientCommands.literal("reload")
 								.executes(ctx -> reloadConfig(ctx.getSource()))))
+				.then(ClientCommands.literal("wiki")
+						.executes(ctx -> openWikiIndex(null))
+						.then(ClientCommands.argument("query", StringArgumentType.greedyString())
+								.executes(ctx -> openWikiIndex(StringArgumentType.getString(ctx, "query")))))
 				.then(ClientCommands.literal("status")
 						.executes(ctx -> sendStatus(ctx.getSource())))
 				.then(ClientCommands.literal("sync")
@@ -97,6 +102,7 @@ public final class CatRealmCommands {
 	private static int sendHelp(FabricClientCommandSource source) {
 		source.sendFeedback(prefix().append(Component.literal("可用指令（亦可使用 /cradd，一般設定建議透過 Mod Menu 或快捷鍵）：").withStyle(ChatFormatting.WHITE)));
 		source.sendFeedback(Component.literal(" - /cradd config : 開啟設定畫面（/cradd config reload 重載設定檔）").withStyle(ChatFormatting.GRAY));
+		source.sendFeedback(Component.literal(" - /cradd wiki [關鍵字] : 開啟貓域 Wiki 總目錄（生物、魔法武器與物品）").withStyle(ChatFormatting.GRAY));
 		source.sendFeedback(Component.literal(" - /cradd status : 查看貓域伺服器連線、Gateway 與同步狀態").withStyle(ChatFormatting.GRAY));
 		source.sendFeedback(Component.literal(" - /cradd sync : 重新向 CatrealmGateway 請求貓域物品與表情資料").withStyle(ChatFormatting.GRAY));
 		source.sendFeedback(Component.literal(" - /cradd cache clear : 清除本機表情與貼圖快取").withStyle(ChatFormatting.GRAY));
@@ -109,6 +115,11 @@ public final class CatRealmCommands {
 
 	private static int openConfigScreen() {
 		CatRealmAdditionsClient.requestOpenConfigScreen();
+		return 1;
+	}
+
+	private static int openWikiIndex(String query) {
+		CatRealmAdditionsClient.requestOpenWikiIndexScreen(query);
 		return 1;
 	}
 
@@ -191,7 +202,8 @@ public final class CatRealmCommands {
 		source.sendFeedback(Component.literal(
 				" - Wiki: " + (wikiCfg.enabled ? "啟用" : "停用")
 						+ "（來源 " + WikiDataManager.get().getIndexSource()
-						+ " / 魔法武器 " + wikiIdx.magicWeapons().size()
+						+ " / 生物 " + wikiIdx.creatures().size()
+						+ " 種 / 魔法武器 " + wikiIdx.magicWeapons().size()
 						+ " 把 / 貓域物品 " + wikiIdx.items().size() + " 項）"
 		).withStyle(ChatFormatting.GRAY));
 		return 1;

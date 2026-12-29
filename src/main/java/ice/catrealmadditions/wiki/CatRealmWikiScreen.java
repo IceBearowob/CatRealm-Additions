@@ -60,10 +60,12 @@ public final class CatRealmWikiScreen extends Screen {
 	private int panelH;
 
 	private int selectedSkillIndex;
+	private int selectedVariantIndex;
 	private boolean showWeaponOverview;
 	private @Nullable Button previewModeButton;
 	private @Nullable Button overviewModeButton;
 	private final List<Button> skillButtons = new ArrayList<>();
+	private final List<Button> variantButtons = new ArrayList<>();
 
 	private @Nullable Mp4SkillPlayer mp4Player;
 	private boolean preservedSlowMotion;
@@ -93,6 +95,13 @@ public final class CatRealmWikiScreen extends Screen {
 
 	private int scrollOffset;
 	private int maxScroll;
+	private boolean draggingDocScrollbar;
+	private double docScrollGrabOffsetY;
+	private int docScrollTrackX;
+	private int docScrollTrackY;
+	private int docScrollTrackH;
+	private int docScrollThumbY;
+	private int docScrollThumbH;
 
 	public CatRealmWikiScreen(
 			@Nullable Screen parent,
@@ -108,7 +117,7 @@ public final class CatRealmWikiScreen extends Screen {
 	@Override
 	protected void init() {
 		boolean wideItem = !entry.isMagicWeapon() && (entry.hasTables() || !entry.itemInfobox().isEmpty());
-		boolean hasItemElements = !entry.isMagicWeapon() && !entry.elements().isEmpty();
+		boolean hasItemElements = !entry.isMagicWeapon() && (!entry.elements().isEmpty() || entry.imageVariants().size() > 1);
 		this.panelW = entry.isMagicWeapon()
 				? Math.min(500, Math.max(280, this.width - 24))
 				: (wideItem
@@ -129,19 +138,31 @@ public final class CatRealmWikiScreen extends Screen {
 				.bounds(closeX, btnY, closeW, 20)
 				.build());
 
+		int nextRightX = closeX;
 		URI wikiUri = entry.buildPageUri();
 		if (wikiUri != null) {
-			int openW = 92;
-			int openX = closeX - openW - 6;
+			int openW = 88;
+			int openX = nextRightX - openW - 5;
 			this.addRenderableWidget(Button.builder(
 							Component.translatable("gui.catrealm-additions.wiki.open_browser"),
 							btn -> ConfirmLinkScreen.confirmLinkNow(this, wikiUri, true)
 					)
 					.bounds(openX, btnY, openW, 20)
 					.build());
+			nextRightX = openX;
 		}
 
+		int indexW = 48;
+		int indexX = nextRightX - indexW - 5;
+		this.addRenderableWidget(Button.builder(
+						Component.translatable("gui.catrealm-additions.wiki.open_index"),
+						btn -> openWikiIndex()
+				)
+				.bounds(indexX, btnY, indexW, 20)
+				.build());
+
 		this.skillButtons.clear();
+		this.variantButtons.clear();
 		this.previewModeButton = null;
 		this.overviewModeButton = null;
 		if (entry.isMagicWeapon() && entry.weapon() != null) {
@@ -191,11 +212,75 @@ public final class CatRealmWikiScreen extends Screen {
 		}
 
 		if (!entry.isMagicWeapon()) {
-			int footerBtnW = 80;
-			this.addRenderableWidget(Button.builder(CommonComponents.GUI_DONE, btn -> onClose())
+			List<WikiData.KeyValue> variants = entry.imageVariants();
+			if (variants.size() > 1) {
+				selectedVariantIndex = Math.clamp(selectedVariantIndex, 0, variants.size() - 1);
+				int modeY = panelY + HEADER_HEIGHT + 5;
+				int modeGap = 4;
+				int curRight = panelX + panelW - PADDING;
+				Button[] created = new Button[variants.size()];
+				for (int i = variants.size() - 1; i >= 0; i--) {
+					final int idx = i;
+					String label = variants.get(i).key();
+					int btnW = Math.max(42, this.font.width(label) + 14);
+					curRight -= btnW;
+					Button vBtn = Button.builder(Component.literal(label), btn -> selectVariant(idx))
+							.bounds(curRight, modeY, btnW, 16)
+							.build();
+					vBtn.active = (idx != selectedVariantIndex);
+					created[i] = vBtn;
+					curRight -= modeGap;
+				}
+				for (Button vBtn : created) {
+					this.addRenderableWidget(vBtn);
+					this.variantButtons.add(vBtn);
+				}
+			}
+
+			int footerBtnW = 86;
+			Component doneLabel = this.parent instanceof CatRealmWikiIndexScreen
+					? Component.translatable("gui.catrealm-additions.wiki.back_index")
+					: CommonComponents.GUI_DONE;
+			this.addRenderableWidget(Button.builder(doneLabel, btn -> onClose())
 					.bounds(panelX + (panelW - footerBtnW) / 2, panelY + panelH - 26, footerBtnW, 18)
 					.build());
 		}
+	}
+
+	private void selectVariant(int index) {
+		List<WikiData.KeyValue> variants = entry.imageVariants();
+		if (variants.size() <= 1) {
+			return;
+		}
+		int clamped = Math.clamp(index, 0, variants.size() - 1);
+		if (clamped == selectedVariantIndex) {
+			return;
+		}
+		selectedVariantIndex = clamped;
+		for (int i = 0; i < variantButtons.size(); i++) {
+			variantButtons.get(i).active = (i != selectedVariantIndex);
+		}
+	}
+
+	private @Nullable String activeImagePath() {
+		List<WikiData.KeyValue> variants = entry.imageVariants();
+		if (!variants.isEmpty()) {
+			return variants.get(Math.clamp(selectedVariantIndex, 0, variants.size() - 1)).value();
+		}
+		return entry.image();
+	}
+
+	private void openWikiIndex() {
+		closeMp4Player();
+		if (this.parent instanceof CatRealmWikiIndexScreen) {
+			this.minecraft.gui.setScreen(this.parent);
+			return;
+		}
+		this.minecraft.gui.setScreen(new CatRealmWikiIndexScreen(
+				this.parent,
+				CatRealmWikiIndexScreen.defaultTabFor(entry),
+				""
+		));
 	}
 
 	private void setWeaponOverview(boolean overview) {
@@ -247,6 +332,9 @@ public final class CatRealmWikiScreen extends Screen {
 
 	@Override
 	public void extractRenderState(GuiGraphicsExtractor guiGraphics) {
+		if (entry.image() != null) {
+			WikiDataManager.get().processPendingImageUploads();
+		}
 		double openProgress = computeOpenAnimProgress(System.currentTimeMillis() - openedAtMs, OPEN_ANIM_DURATION_MS);
 		double eased = easeOutCubic(openProgress);
 		boolean animating = openProgress < 1.0;
@@ -290,15 +378,31 @@ public final class CatRealmWikiScreen extends Screen {
 	private void renderHeader(GuiGraphicsExtractor guiGraphics) {
 		int iconX = panelX + PADDING;
 		int iconY = panelY + 11;
+		WikiDataManager.LoadedImage headerImage = displayStack.isEmpty()
+				? WikiDataManager.get().getOrRequestImage(activeImagePath(), entry.baseUrl())
+				: null;
 		if (!displayStack.isEmpty()) {
 			guiGraphics.fakeItem(displayStack, iconX, iconY);
+		} else if (headerImage != null) {
+			guiGraphics.fill(iconX - 1, iconY - 1, iconX + 17, iconY + 17, 0xFF10131A);
+			drawBorder(guiGraphics, iconX - 1, iconY - 1, 18, 18, BORDER_COLOR);
+			blitFittedTexture(guiGraphics, headerImage.resources(), headerImage.width(), headerImage.height(), iconX - 1, iconY - 1, 18, 18);
+		} else {
+			int accent = entry.creature() != null
+					? CatRealmWikiIndexScreen.creatureAccentColor(entry.creature().category())
+					: ACCENT_GOLD;
+			guiGraphics.fill(iconX, iconY, iconX + 16, iconY + 16, (accent & 0x00FFFFFF) | 0x2B000000);
+			drawBorder(guiGraphics, iconX, iconY, 16, 16, accent);
+			String glyph = entry.title().isEmpty() ? "?" : entry.title().substring(0, 1);
+			guiGraphics.centeredText(this.font, Component.literal(glyph).withStyle(ChatFormatting.BOLD), iconX + 8, iconY + 4, accent);
 		}
 		int textX = iconX + 22;
-		int rightLimit = entry.buildPageUri() != null ? panelX + panelW - 138 : panelX + panelW - 40;
+		int rightLimit = entry.buildPageUri() != null ? panelX + panelW - 186 : panelX + panelW - 92;
 		int maxHeaderW = Math.max(60, rightLimit - textX);
 		int titleY = panelY + 8;
 
 		WikiData.MagicWeapon weapon = entry.isMagicWeapon() ? entry.weapon() : null;
+		WikiData.CreatureDoc creature = entry.creature();
 		if (weapon != null) {
 			int rarityColor = rarityColor(weapon.rarity());
 			String rarityText = rarityLabel(weapon.rarity());
@@ -311,14 +415,31 @@ public final class CatRealmWikiScreen extends Screen {
 			guiGraphics.fill(badgeX, titleY - 2, badgeX + rarityW, titleY + 11, (rarityColor & 0x00FFFFFF) | 0x33000000);
 			drawBorder(guiGraphics, badgeX, titleY - 2, rarityW, 13, rarityColor);
 			guiGraphics.text(this.font, rarityText, badgeX + 5, titleY, rarityColor);
+		} else if (creature != null && !creature.badge().isBlank()) {
+			int badgeColor = CatRealmWikiIndexScreen.creatureAccentColor(creature.category());
+			String badgeText = creature.badge();
+			int badgeW = this.font.width(badgeText) + 10;
+			int maxTitleW = Math.max(40, maxHeaderW - badgeW - 6);
+			Component titleComp = trimBoldToWidth(entry.title(), maxTitleW);
+			guiGraphics.text(this.font, titleComp, textX, titleY, ACCENT_GOLD);
+
+			int badgeX = textX + this.font.width(titleComp) + 6;
+			guiGraphics.fill(badgeX, titleY - 2, badgeX + badgeW, titleY + 11, (badgeColor & 0x00FFFFFF) | 0x33000000);
+			drawBorder(guiGraphics, badgeX, titleY - 2, badgeW, 13, badgeColor);
+			guiGraphics.text(this.font, badgeText, badgeX + 5, titleY, badgeColor);
 		} else {
 			Component titleComp = trimBoldToWidth(entry.title(), maxHeaderW);
 			guiGraphics.text(this.font, titleComp, textX, titleY, ACCENT_GOLD);
 		}
 
-		String subtitle = weapon != null && !weapon.enName().isBlank()
-				? weapon.enName() + " · " + entry.itemKey()
-				: entry.itemKey();
+		String subtitle;
+		if (weapon != null && !weapon.enName().isBlank()) {
+			subtitle = weapon.enName() + " · " + entry.itemKey();
+		} else if (creature != null) {
+			subtitle = creature.categoryLabel() + " · " + creature.key();
+		} else {
+			subtitle = entry.itemKey();
+		}
 		guiGraphics.text(this.font, trimToWidth(subtitle, maxHeaderW), textX, panelY + 22, TEXT_MUTED);
 	}
 
@@ -471,7 +592,7 @@ public final class CatRealmWikiScreen extends Screen {
 		renderCenteredPreviewStatus(guiGraphics, loadingMessageForSkill(skill), x, y, w, h);
 	}
 
-	private void blitFittedTexture(
+	static void blitFittedTexture(
 			GuiGraphicsExtractor guiGraphics,
 			net.minecraft.client.renderer.texture.TextureResources resources,
 			int srcW,
@@ -691,9 +812,22 @@ public final class CatRealmWikiScreen extends Screen {
 
 	private void renderItemDocBody(GuiGraphicsExtractor guiGraphics) {
 		List<String> elements = entry.elements();
+		boolean hasVariantBar = entry.imageVariants().size() > 1;
 		if (!elements.isEmpty()) {
 			WikiData.WikiIndex index = WikiDataManager.get().getIndex();
 			renderElementPills(guiGraphics, elements, index, panelX + PADDING, panelY + HEADER_HEIGHT + 8);
+			renderItemDocBody(guiGraphics, panelY + HEADER_HEIGHT + 26, panelH - HEADER_HEIGHT - 68);
+			return;
+		}
+		if (hasVariantBar) {
+			String activeLabel = entry.imageVariants().get(Math.clamp(selectedVariantIndex, 0, entry.imageVariants().size() - 1)).key();
+			guiGraphics.text(
+					this.font,
+					Component.translatable("gui.catrealm-additions.wiki.variant_current", activeLabel),
+					panelX + PADDING,
+					panelY + HEADER_HEIGHT + 9,
+					TEXT_MUTED
+			);
 			renderItemDocBody(guiGraphics, panelY + HEADER_HEIGHT + 26, panelH - HEADER_HEIGHT - 68);
 			return;
 		}
@@ -718,18 +852,28 @@ public final class CatRealmWikiScreen extends Screen {
 		List<DividerLine> dividers = new ArrayList<>();
 		int cursorY = 8;
 
-		// 1. Overview row (matches Wiki layout: left intro text without heading + right infobox table)
+		// 1. Overview row (for creatures: optional framed 2D portrait + intro + infobox; avoids clipped 3D boss models)
 		String what = entry.itemWhat();
 		List<WikiData.KeyValue> infobox = entry.itemInfobox();
-		boolean sideBySide = !what.isBlank() && !infobox.isEmpty() && innerW >= 290;
+		String activePortraitPath = activeImagePath();
+		WikiDataManager.LoadedImage portrait = entry.creature() != null
+				? WikiDataManager.get().getOrRequestImage(activePortraitPath, entry.baseUrl())
+				: null;
+		boolean hasCreatureImageSlot = entry.creature() != null && activePortraitPath != null && innerW >= 260;
+		int portraitSize = hasCreatureImageSlot ? 72 : 0;
+		int portraitXOffset = 0;
+		int portraitYOffset = cursorY;
+		int textStartX = hasCreatureImageSlot ? portraitSize + 10 : 0;
+		int overviewW = innerW - textStartX;
+		boolean sideBySide = !what.isBlank() && !infobox.isEmpty() && overviewW >= 260;
 		if (sideBySide) {
 			int gap = 10;
-			int leftW = (int) Math.round(innerW * 0.50);
-			int rightW = innerW - leftW - gap;
+			int leftW = (int) Math.round(overviewW * 0.48);
+			int rightW = overviewW - leftW - gap;
 
 			int leftY = cursorY + 2;
 			for (String line : wrapText(what, leftW)) {
-				renderedLines.add(new RenderedLine(Component.literal(line).getVisualOrderText(), TEXT_PRIMARY, 0, leftY));
+				renderedLines.add(new RenderedLine(Component.literal(line).getVisualOrderText(), TEXT_PRIMARY, textStartX, leftY));
 				leftY += 11;
 			}
 
@@ -741,18 +885,20 @@ public final class CatRealmWikiScreen extends Screen {
 					Component.translatable("gui.catrealm-additions.wiki.table.item_col").getString(),
 					Component.translatable("gui.catrealm-additions.wiki.table.value_col").getString()
 			);
-			LaidOutTable infoTable = layoutTable(infoHeaders, rows, rightW, leftW + gap, cursorY);
+			LaidOutTable infoTable = layoutTable(infoHeaders, rows, rightW, textStartX + leftW + gap, cursorY);
 			renderedTables.add(infoTable);
 
-			cursorY = Math.max(leftY, cursorY + infoTable.totalHeight()) + 6;
+			cursorY = Math.max(Math.max(leftY, cursorY + infoTable.totalHeight()), cursorY + portraitSize) + 6;
 		} else {
+			int textY = cursorY;
 			if (!what.isBlank()) {
-				for (String line : wrapText(what, innerW)) {
-					renderedLines.add(new RenderedLine(Component.literal(line).getVisualOrderText(), TEXT_PRIMARY, 0, cursorY));
-					cursorY += 11;
+				for (String line : wrapText(what, overviewW)) {
+					renderedLines.add(new RenderedLine(Component.literal(line).getVisualOrderText(), TEXT_PRIMARY, textStartX, textY));
+					textY += 11;
 				}
-				cursorY += 6;
+				textY += 6;
 			}
+			cursorY = Math.max(textY, cursorY + portraitSize + (hasCreatureImageSlot ? 6 : 0));
 			if (!infobox.isEmpty()) {
 				List<List<String>> rows = new ArrayList<>(infobox.size());
 				for (WikiData.KeyValue kv : infobox) {
@@ -776,8 +922,11 @@ public final class CatRealmWikiScreen extends Screen {
 			cursorY += 7;
 		}
 		if (!obtain.isEmpty() || obtainTable != null) {
+			String obtainTitleKey = entry.isCreature()
+					? "gui.catrealm-additions.wiki.creature.obtain"
+					: "gui.catrealm-additions.wiki.field.obtain";
 			renderedLines.add(new RenderedLine(
-					Component.translatable("gui.catrealm-additions.wiki.field.obtain").withStyle(ChatFormatting.BOLD).getVisualOrderText(),
+					Component.translatable(obtainTitleKey).withStyle(ChatFormatting.BOLD).getVisualOrderText(),
 					ACCENT_GOLD,
 					0,
 					cursorY
@@ -809,8 +958,11 @@ public final class CatRealmWikiScreen extends Screen {
 		List<String> usage = entry.itemUsageLines();
 		WikiData.Table usageTable = entry.itemUsageTable();
 		if (!usage.isEmpty() || usageTable != null) {
+			String usageTitleKey = entry.isCreature()
+					? "gui.catrealm-additions.wiki.creature.usage"
+					: "gui.catrealm-additions.wiki.field.usage";
 			renderedLines.add(new RenderedLine(
-					Component.translatable("gui.catrealm-additions.wiki.field.usage").withStyle(ChatFormatting.BOLD).getVisualOrderText(),
+					Component.translatable(usageTitleKey).withStyle(ChatFormatting.BOLD).getVisualOrderText(),
 					ACCENT_GOLD,
 					0,
 					cursorY
@@ -845,6 +997,24 @@ public final class CatRealmWikiScreen extends Screen {
 		int contentX = viewX + 8;
 		guiGraphics.enableScissor(viewX + 1, viewY + 1, viewX + viewW - 1, viewY + viewH - 1);
 		try {
+			if (hasCreatureImageSlot) {
+				int px = contentX + portraitXOffset;
+				int py = viewY + portraitYOffset - scrollOffset;
+				if (py + portraitSize >= viewY && py <= viewY + viewH) {
+					guiGraphics.fill(px, py, px + portraitSize, py + portraitSize, 0xFF10131A);
+					drawBorder(guiGraphics, px, py, portraitSize, portraitSize, BORDER_COLOR);
+					if (portrait != null) {
+						blitFittedTexture(guiGraphics, portrait.resources(), portrait.width(), portrait.height(), px, py, portraitSize, portraitSize);
+					} else {
+						int accent = entry.creature() != null
+								? CatRealmWikiIndexScreen.creatureAccentColor(entry.creature().category())
+								: ACCENT_GOLD;
+						String glyph = entry.title().isEmpty() ? "?" : entry.title().substring(0, 1);
+						guiGraphics.centeredText(this.font, Component.literal(glyph).withStyle(ChatFormatting.BOLD), px + portraitSize / 2, py + portraitSize / 2 - 4, accent);
+					}
+				}
+			}
+
 			for (DividerLine divider : dividers) {
 				int drawY = viewY + divider.yOffset() - scrollOffset;
 				if (drawY >= viewY && drawY <= viewY + viewH) {
@@ -905,12 +1075,19 @@ public final class CatRealmWikiScreen extends Screen {
 		}
 
 		if (maxScroll > 0) {
-			int trackX = viewX + viewW - 6;
-			guiGraphics.fill(trackX, viewY + 3, trackX + 3, viewY + viewH - 3, SCROLLBAR_TRACK);
-			int trackH = viewH - 6;
-			int thumbH = Math.max(18, (int) ((long) trackH * viewH / Math.max(1, totalContentH)));
-			int thumbY = viewY + 3 + (int) ((long) (trackH - thumbH) * scrollOffset / maxScroll);
-			guiGraphics.fill(trackX, thumbY, trackX + 3, thumbY + thumbH, SCROLLBAR_THUMB);
+			docScrollTrackX = viewX + viewW - 7;
+			docScrollTrackY = viewY + 3;
+			docScrollTrackH = Math.max(1, viewH - 6);
+			docScrollThumbH = Math.max(18, (int) ((long) docScrollTrackH * viewH / Math.max(1, totalContentH)));
+			int travel = Math.max(1, docScrollTrackH - docScrollThumbH);
+			docScrollThumbY = docScrollTrackY + (int) ((long) travel * scrollOffset / maxScroll);
+			boolean overTrack = draggingDocScrollbar
+					|| isInside(guiGraphics.mouseX(), guiGraphics.mouseY(), docScrollTrackX - 3, docScrollTrackY, 10, docScrollTrackH);
+			guiGraphics.fill(docScrollTrackX, docScrollTrackY, docScrollTrackX + 4, docScrollTrackY + docScrollTrackH, SCROLLBAR_TRACK);
+			int thumbColor = draggingDocScrollbar ? ACCENT_GOLD : (overTrack ? 0xDDCCD7EA : SCROLLBAR_THUMB);
+			guiGraphics.fill(docScrollTrackX, docScrollThumbY, docScrollTrackX + 4, docScrollThumbY + docScrollThumbH, thumbColor);
+		} else {
+			docScrollTrackH = 0;
 		}
 
 		Component tip = Component.translatable("gui.catrealm-additions.wiki.item_footer_tip");
@@ -1098,30 +1275,44 @@ public final class CatRealmWikiScreen extends Screen {
 
 	@Override
 	public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
-		if (event.isLeftMouse() && mp4ControlsActive && mp4Player != null && !showWeaponOverview) {
+		if (event.isLeftMouse()) {
 			double mx = event.x();
 			double my = event.y();
 
-			if (isInside(mx, my, seekBarX, seekBarY - 1, seekBarW, seekBarH + 2)) {
-				draggingSeekBar = true;
-				playingBeforeSeekDrag = mp4Player.isPlaying();
-				mp4Player.setPlaying(false);
-				seekMp4FromMouseX(mx);
+			if ((!entry.isMagicWeapon() || showWeaponOverview) && maxScroll > 0 && docScrollTrackH > 0
+					&& isInside(mx, my, docScrollTrackX - 3, docScrollTrackY, 10, docScrollTrackH)) {
+				draggingDocScrollbar = true;
+				if (my >= docScrollThumbY && my < docScrollThumbY + docScrollThumbH) {
+					docScrollGrabOffsetY = my - docScrollThumbY;
+				} else {
+					docScrollGrabOffsetY = docScrollThumbH * 0.5;
+					updateDocScrollFromMouseY(my);
+				}
 				return true;
 			}
-			if (isInside(mx, my, playBtnX, playBtnY, playBtnW, playBtnH)
-					|| isInside(mx, my, videoBoxX, videoBoxY, videoBoxW, videoBoxH)) {
-				mp4Player.togglePause();
-				return true;
-			}
-			if (isInside(mx, my, replayBtnX, replayBtnY, replayBtnW, replayBtnH)) {
-				mp4Player.restart();
-				return true;
-			}
-			if (isInside(mx, my, speedBtnX, speedBtnY, speedBtnW, speedBtnH)) {
-				mp4Player.toggleSlowMotion();
-				preservedSlowMotion = mp4Player.isSlowMotion();
-				return true;
+
+			if (mp4ControlsActive && mp4Player != null && !showWeaponOverview) {
+				if (isInside(mx, my, seekBarX, seekBarY - 1, seekBarW, seekBarH + 2)) {
+					draggingSeekBar = true;
+					playingBeforeSeekDrag = mp4Player.isPlaying();
+					mp4Player.setPlaying(false);
+					seekMp4FromMouseX(mx);
+					return true;
+				}
+				if (isInside(mx, my, playBtnX, playBtnY, playBtnW, playBtnH)
+						|| isInside(mx, my, videoBoxX, videoBoxY, videoBoxW, videoBoxH)) {
+					mp4Player.togglePause();
+					return true;
+				}
+				if (isInside(mx, my, replayBtnX, replayBtnY, replayBtnW, replayBtnH)) {
+					mp4Player.restart();
+					return true;
+				}
+				if (isInside(mx, my, speedBtnX, speedBtnY, speedBtnW, speedBtnH)) {
+					mp4Player.toggleSlowMotion();
+					preservedSlowMotion = mp4Player.isSlowMotion();
+					return true;
+				}
 			}
 		}
 		return super.mouseClicked(event, doubleClick);
@@ -1129,6 +1320,10 @@ public final class CatRealmWikiScreen extends Screen {
 
 	@Override
 	public boolean mouseDragged(MouseButtonEvent event, double dragX, double dragY) {
+		if (draggingDocScrollbar) {
+			updateDocScrollFromMouseY(event.y());
+			return true;
+		}
 		if (draggingSeekBar && mp4Player != null && seekBarW > 0) {
 			seekMp4FromMouseX(event.x());
 			return true;
@@ -1138,6 +1333,10 @@ public final class CatRealmWikiScreen extends Screen {
 
 	@Override
 	public boolean mouseReleased(MouseButtonEvent event) {
+		if (draggingDocScrollbar) {
+			draggingDocScrollbar = false;
+			return true;
+		}
 		if (draggingSeekBar) {
 			draggingSeekBar = false;
 			if (mp4Player != null && playingBeforeSeekDrag) {
@@ -1146,6 +1345,16 @@ public final class CatRealmWikiScreen extends Screen {
 			return true;
 		}
 		return super.mouseReleased(event);
+	}
+
+	private void updateDocScrollFromMouseY(double mouseY) {
+		if (maxScroll <= 0 || docScrollTrackH <= 0) {
+			return;
+		}
+		int travel = Math.max(1, docScrollTrackH - docScrollThumbH);
+		double thumbTop = mouseY - docScrollGrabOffsetY;
+		double fraction = Math.clamp((thumbTop - docScrollTrackY) / (double) travel, 0.0, 1.0);
+		this.scrollOffset = Math.clamp((int) Math.round(fraction * maxScroll), 0, maxScroll);
 	}
 
 	private void seekMp4FromMouseX(double mouseX) {
@@ -1198,6 +1407,20 @@ public final class CatRealmWikiScreen extends Screen {
 					selectSkill(key - InputConstants.KEY_1);
 					return true;
 				}
+			}
+		} else if (entry.imageVariants().size() > 1) {
+			int key = event.key();
+			if (key == InputConstants.KEY_LEFT) {
+				selectVariant(selectedVariantIndex - 1);
+				return true;
+			}
+			if (key == InputConstants.KEY_RIGHT) {
+				selectVariant(selectedVariantIndex + 1);
+				return true;
+			}
+			if (key >= InputConstants.KEY_1 && key <= InputConstants.KEY_3) {
+				selectVariant(key - InputConstants.KEY_1);
+				return true;
 			}
 		}
 		return super.keyPressed(event);

@@ -1,9 +1,17 @@
 package ice.catrealmadditions.wiki;
 
+import com.mojang.blaze3d.platform.NativeImage;
+import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.renderpearl.api.textures.AddressMode;
+import com.mojang.renderpearl.api.textures.FilterMode;
+import com.mojang.renderpearl.api.textures.GpuSampler;
 import ice.catrealmadditions.CatRealmAdditionsClient;
 import ice.catrealmadditions.config.CatRealmConfig;
+import ice.catrealmadditions.emoji.GifDecoder;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.texture.TextureResources;
 import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
@@ -21,10 +29,13 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -36,14 +47,31 @@ import java.util.stream.Stream;
  */
 public final class WikiDataManager {
 	private static final String BUNDLED_INDEX_RESOURCE = "/assets/catrealm-additions/wiki-items.json";
+	private static final String BUNDLED_FAVICON_RESOURCE = "/assets/catrealm-additions/wiki-favicon.png";
+	static final String WIKI_FAVICON_PATH = "/images/favicon.png";
 	private static final URI REMOTE_INDEX_URI = URI.create(WikiData.DEFAULT_BASE_URL + "/api/wiki-items.json");
 	private static final int MAX_INDEX_BYTES = 2 * 1024 * 1024;
 	static final int MAX_MP4_BYTES = 4 * 1024 * 1024;
 	static final long MAX_MP4_CACHE_TOTAL_BYTES = 64L * 1024 * 1024;
+	private static final int MAX_IMAGE_BYTES = 1024 * 1024;
+	private static final int MAX_IMAGE_DIMENSION = 192;
+	private static final int MAX_IMAGE_GPU_ENTRIES = 96;
+	private static final int MAX_IMAGE_UPLOADS_PER_FRAME = 6;
 	private static final Duration INDEX_HTTP_TIMEOUT = Duration.ofSeconds(10);
 	private static final Duration MP4_HTTP_TIMEOUT = Duration.ofSeconds(15);
+	private static final Duration IMAGE_HTTP_TIMEOUT = Duration.ofSeconds(8);
 	private static final long FAILURE_RETRY_COOLDOWN_MS = 60_000L;
 	private static final long MIN_REMOTE_REFRESH_INTERVAL_MS = 60_000L;
+
+	public record LoadedImage(TextureResources resources, int width, int height) implements AutoCloseable {
+		@Override
+		public void close() {
+			resources.close();
+		}
+	}
+
+	private record PendingImageUpload(String relativePath, GifDecoder.DecodedImage decoded) {
+	}
 
 	private static final class Holder {
 		private static final String USER_AGENT = "CatRealmAdditions/" + FabricLoader.getInstance()
@@ -56,14 +84,20 @@ public final class WikiDataManager {
 	private record ReadyMp4(Path path, int acceptedExpectedBytes) {
 	}
 
+	record ConditionalDownload(boolean notModified, byte @Nullable [] body, @Nullable String etag) {
+	}
+
 	private final Path cacheDir;
 	private final Path indexCacheFile;
+	private final Path indexEtagFile;
 	private final Path mp4CacheDir;
+	private final Path imageCacheDir;
 	private final HttpClient httpClient;
 	private final ExecutorService workerPool;
 
 	private volatile WikiData.WikiIndex currentIndex = WikiData.WikiIndex.EMPTY;
 	private volatile String indexSource = "未載入";
+	private volatile @Nullable String cachedIndexEtag;
 	private volatile long lastRefreshAttemptMs;
 	private final AtomicBoolean refreshInFlight = new AtomicBoolean(false);
 	private volatile boolean initialized;
@@ -72,6 +106,11 @@ public final class WikiDataManager {
 	private final Set<String> inFlightMp4s = ConcurrentHashMap.newKeySet();
 	private final Map<String, Long> failedMp4Until = new ConcurrentHashMap<>();
 
+	private final Map<String, LoadedImage> imageGpuCache = new LinkedHashMap<>(64, 0.75f, true);
+	private final ConcurrentLinkedQueue<PendingImageUpload> pendingImageUploads = new ConcurrentLinkedQueue<>();
+	private final Set<String> inFlightImages = ConcurrentHashMap.newKeySet();
+	private final Map<String, Long> failedImageUntil = new ConcurrentHashMap<>();
+
 	private WikiDataManager() {
 		this.cacheDir = FabricLoader.getInstance()
 				.getGameDir()
@@ -79,8 +118,10 @@ public final class WikiDataManager {
 				.resolve("catrealm-additions")
 				.resolve("wiki");
 		this.indexCacheFile = cacheDir.resolve("wiki-items.json");
+		this.indexEtagFile = cacheDir.resolve("wiki-items.etag");
 		this.mp4CacheDir = cacheDir.resolve("magic_mp4");
-		this.workerPool = Executors.newFixedThreadPool(2, runnable -> {
+		this.imageCacheDir = cacheDir.resolve("images");
+		this.workerPool = Executors.newFixedThreadPool(4, runnable -> {
 			Thread t = new Thread(runnable, "catrealm-wiki-loader");
 			t.setDaemon(true);
 			return t;
@@ -100,7 +141,10 @@ public final class WikiDataManager {
 			return;
 		}
 		initialized = true;
-		ClientLifecycleEvents.CLIENT_STOPPING.register(client -> workerPool.shutdownNow());
+		ClientLifecycleEvents.CLIENT_STOPPING.register(client -> {
+			clearImageGpuCache();
+			workerPool.shutdownNow();
+		});
 		loadLocalIndex();
 		if (CatRealmConfig.get().wiki.enabled) {
 			refreshIndexAsync(false);
@@ -126,7 +170,33 @@ public final class WikiDataManager {
 		lastRefreshAttemptMs = now;
 		workerPool.submit(() -> {
 			try {
-				byte[] bytes = downloadBytes(REMOTE_INDEX_URI, MAX_INDEX_BYTES, INDEX_HTTP_TIMEOUT);
+				String etagToSend = (!currentIndex.isEmpty() && Files.isRegularFile(indexCacheFile))
+						? cachedIndexEtag
+						: null;
+				ConditionalDownload result = downloadBytesConditional(
+						REMOTE_INDEX_URI,
+						etagToSend,
+						MAX_INDEX_BYTES,
+						INDEX_HTTP_TIMEOUT
+				);
+				if (result == null) {
+					return;
+				}
+				if (result.notModified()) {
+					if (result.etag() != null && !result.etag().equals(cachedIndexEtag)) {
+						cachedIndexEtag = result.etag();
+						writeDiskAtomic(indexEtagFile, result.etag().getBytes(StandardCharsets.UTF_8));
+					}
+					if (!currentIndex.isEmpty()) {
+						indexSource = "線上 (" + currentIndex.dataVersion() + ")";
+					}
+					CatRealmAdditionsClient.LOGGER.debug(
+							"[CRAdd] Wiki index unchanged (304 Not Modified, {}).",
+							currentIndex.dataVersion()
+					);
+					return;
+				}
+				byte[] bytes = result.body();
 				if (bytes == null) {
 					return;
 				}
@@ -138,11 +208,16 @@ public final class WikiDataManager {
 				currentIndex = parsed;
 				indexSource = "線上 (" + parsed.dataVersion() + ")";
 				writeDiskAtomic(indexCacheFile, bytes);
+				if (result.etag() != null) {
+					cachedIndexEtag = result.etag();
+					writeDiskAtomic(indexEtagFile, result.etag().getBytes(StandardCharsets.UTF_8));
+				}
 				CatRealmAdditionsClient.LOGGER.info(
-						"[CRAdd] Wiki index synced ({}): {} magic weapons, {} items.",
+						"[CRAdd] Wiki index synced ({}): {} magic weapons, {} items, {} creatures.",
 						parsed.dataVersion(),
 						parsed.magicWeapons().size(),
-						parsed.items().size()
+						parsed.items().size(),
+						parsed.creatures().size()
 				);
 			} catch (Exception e) {
 				CatRealmAdditionsClient.LOGGER.debug("[CRAdd] Remote wiki index refresh failed: {}", e.getMessage());
@@ -208,13 +283,145 @@ public final class WikiDataManager {
 		}
 	}
 
+	public @Nullable LoadedImage getOrRequestImage(@Nullable String relativePath, String baseUrl) {
+		if (relativePath == null || relativePath.isBlank()) {
+			return null;
+		}
+		LoadedImage cached = imageGpuCache.get(relativePath);
+		if (cached != null) {
+			return cached;
+		}
+		Long retryAt = failedImageUntil.get(relativePath);
+		if (retryAt != null && System.currentTimeMillis() < retryAt) {
+			return null;
+		}
+		URI uri = WikiData.resolveWikiUri(baseUrl, relativePath);
+		if (uri == null) {
+			return null;
+		}
+		if (inFlightImages.add(relativePath)) {
+			workerPool.submit(() -> loadImageSync(relativePath, uri));
+		}
+		return null;
+	}
+
+	public void processPendingImageUploads() {
+		int uploaded = 0;
+		PendingImageUpload pending;
+		while (uploaded < MAX_IMAGE_UPLOADS_PER_FRAME && (pending = pendingImageUploads.poll()) != null) {
+			uploadImageOnRenderThread(pending);
+			uploaded++;
+		}
+	}
+
+	private void loadImageSync(String relativePath, URI uri) {
+		try {
+			Path diskFile = imageCacheDir.resolve(sanitizeFileKey(relativePath) + ".png");
+			byte[] bytes = null;
+			if (WIKI_FAVICON_PATH.equals(relativePath)) {
+				try (InputStream in = WikiDataManager.class.getResourceAsStream(BUNDLED_FAVICON_RESOURCE)) {
+					if (in != null) {
+						bytes = in.readAllBytes();
+					}
+				}
+			}
+			if (bytes == null && Files.isRegularFile(diskFile)) {
+				long size = Files.size(diskFile);
+				if (size > 0 && size <= MAX_IMAGE_BYTES) {
+					bytes = Files.readAllBytes(diskFile);
+					touchQuietly(diskFile);
+				}
+			}
+			if (bytes == null) {
+				bytes = downloadBytes(uri, MAX_IMAGE_BYTES, IMAGE_HTTP_TIMEOUT);
+				if (bytes != null) {
+					writeDiskAtomic(diskFile, bytes);
+				}
+			}
+			if (bytes == null) {
+				failedImageUntil.put(relativePath, System.currentTimeMillis() + FAILURE_RETRY_COOLDOWN_MS);
+				return;
+			}
+			GifDecoder.DecodedImage decoded = GifDecoder.decodeStatic(bytes, MAX_IMAGE_DIMENSION);
+			if (decoded == null) {
+				failedImageUntil.put(relativePath, System.currentTimeMillis() + FAILURE_RETRY_COOLDOWN_MS);
+				return;
+			}
+			failedImageUntil.remove(relativePath);
+			pendingImageUploads.offer(new PendingImageUpload(relativePath, decoded));
+		} catch (Exception e) {
+			failedImageUntil.put(relativePath, System.currentTimeMillis() + FAILURE_RETRY_COOLDOWN_MS);
+		} finally {
+			inFlightImages.remove(relativePath);
+		}
+	}
+
+	private void uploadImageOnRenderThread(PendingImageUpload pending) {
+		if (imageGpuCache.containsKey(pending.relativePath())) {
+			return;
+		}
+		GifDecoder.DecodedImage img = pending.decoded();
+		FilterMode filter = pending.relativePath().startsWith("/textures/") ? FilterMode.NEAREST : FilterMode.LINEAR;
+		GpuSampler sampler = RenderSystem.getSamplerCache().getSampler(
+				AddressMode.CLAMP_TO_EDGE,
+				AddressMode.CLAMP_TO_EDGE,
+				filter,
+				filter,
+				false
+		);
+		try (NativeImage nativeImage = new NativeImage(img.width(), img.height(), false)) {
+			int[] pixels = img.argbPixels();
+			for (int y = 0; y < img.height(); y++) {
+				int rowOffset = y * img.width();
+				for (int x = 0; x < img.width(); x++) {
+					nativeImage.setPixel(x, y, pixels[rowOffset + x]);
+				}
+			}
+			String label = "catrealm_wiki_img_" + sanitizeFileKey(pending.relativePath());
+			TextureResources resources = TextureResources.from2dImage(() -> label, nativeImage, sampler);
+			imageGpuCache.put(pending.relativePath(), new LoadedImage(resources, img.width(), img.height()));
+			trimImageGpuCache();
+		}
+	}
+
+	private void trimImageGpuCache() {
+		Iterator<Map.Entry<String, LoadedImage>> it = imageGpuCache.entrySet().iterator();
+		while (imageGpuCache.size() > MAX_IMAGE_GPU_ENTRIES && it.hasNext()) {
+			Map.Entry<String, LoadedImage> eldest = it.next();
+			eldest.getValue().close();
+			it.remove();
+		}
+	}
+
+	private void clearImageGpuCache() {
+		pendingImageUploads.clear();
+		for (LoadedImage img : imageGpuCache.values()) {
+			img.close();
+		}
+		imageGpuCache.clear();
+	}
+
 	public int clearCaches() {
 		failedMp4Until.clear();
 		readyMp4Paths.clear();
 		inFlightMp4s.clear();
+		failedImageUntil.clear();
+		inFlightImages.clear();
+		pendingImageUploads.clear();
+		if (!imageGpuCache.isEmpty()) {
+			Minecraft client = Minecraft.getInstance();
+			if (client != null) {
+				client.execute(this::clearImageGpuCache);
+			}
+		}
 		int deleted = deleteFilesInDir(mp4CacheDir);
+		deleted += deleteFilesInDir(imageCacheDir);
+		cachedIndexEtag = null;
 		try {
 			if (Files.deleteIfExists(indexCacheFile)) {
+				deleted++;
+			}
+			if (Files.deleteIfExists(indexEtagFile)) {
 				deleted++;
 			}
 		} catch (IOException ignored) {
@@ -226,6 +433,7 @@ public final class WikiDataManager {
 	private void loadLocalIndex() {
 		// Load bundled snapshot first so tooltips work immediately even before network/cache
 		loadBundledFallback();
+		cachedIndexEtag = null;
 		if (Files.isRegularFile(indexCacheFile)) {
 			try {
 				long size = Files.size(indexCacheFile);
@@ -235,6 +443,7 @@ public final class WikiDataManager {
 					if (!cached.isEmpty() && cached.schemaVersion() >= WikiData.MIN_SCHEMA_VERSION) {
 						currentIndex = cached;
 						indexSource = "快取 (" + cached.dataVersion() + ")";
+						cachedIndexEtag = readEtagFile(indexEtagFile);
 					}
 				}
 			} catch (Exception e) {
@@ -286,19 +495,31 @@ public final class WikiDataManager {
 		}
 	}
 
-	private byte @Nullable [] downloadBytes(URI uri, int maxBytes, Duration timeout) {
+	private @Nullable ConditionalDownload downloadBytesConditional(
+			URI uri,
+			@Nullable String ifNoneMatch,
+			int maxBytes,
+			Duration timeout
+	) {
 		if (!WikiData.isAllowedWikiUri(uri)) {
 			return null;
 		}
 		try {
-			HttpRequest request = HttpRequest.newBuilder(uri)
+			HttpRequest.Builder reqBuilder = HttpRequest.newBuilder(uri)
 					.GET()
 					.timeout(timeout)
-					.header("User-Agent", Holder.USER_AGENT)
-					.build();
-			HttpResponse<byte[]> response = httpClient.send(request, HttpResponse.BodyHandlers.ofByteArray());
+					.header("User-Agent", Holder.USER_AGENT);
+			String cleanEtag = sanitizeEtag(ifNoneMatch);
+			if (cleanEtag != null) {
+				reqBuilder.header("If-None-Match", cleanEtag);
+			}
+			HttpResponse<byte[]> response = httpClient.send(reqBuilder.build(), HttpResponse.BodyHandlers.ofByteArray());
 			if (!WikiData.isAllowedWikiUri(response.uri())) {
 				return null;
+			}
+			String responseEtag = sanitizeEtag(response.headers().firstValue("ETag").orElse(null));
+			if (response.statusCode() == 304) {
+				return new ConditionalDownload(true, null, responseEtag);
 			}
 			if (response.statusCode() < 200 || response.statusCode() >= 300) {
 				return null;
@@ -307,11 +528,48 @@ public final class WikiDataManager {
 			if (body == null || body.length == 0 || body.length > maxBytes) {
 				return null;
 			}
-			return body;
+			return new ConditionalDownload(false, body, responseEtag);
 		} catch (InterruptedException e) {
 			Thread.currentThread().interrupt();
 			return null;
 		} catch (Exception e) {
+			return null;
+		}
+	}
+
+	private byte @Nullable [] downloadBytes(URI uri, int maxBytes, Duration timeout) {
+		ConditionalDownload result = downloadBytesConditional(uri, null, maxBytes, timeout);
+		return result != null ? result.body() : null;
+	}
+
+	static @Nullable String sanitizeEtag(@Nullable String raw) {
+		if (raw == null) {
+			return null;
+		}
+		String trimmed = raw.trim();
+		if (trimmed.isEmpty() || trimmed.length() > 256) {
+			return null;
+		}
+		for (int i = 0; i < trimmed.length(); i++) {
+			char c = trimmed.charAt(i);
+			if (c < 0x20 || c == 0x7F) {
+				return null;
+			}
+		}
+		return trimmed;
+	}
+
+	static @Nullable String readEtagFile(Path file) {
+		if (!Files.isRegularFile(file)) {
+			return null;
+		}
+		try {
+			long size = Files.size(file);
+			if (size <= 0 || size > 512) {
+				return null;
+			}
+			return sanitizeEtag(Files.readString(file, StandardCharsets.UTF_8));
+		} catch (IOException e) {
 			return null;
 		}
 	}

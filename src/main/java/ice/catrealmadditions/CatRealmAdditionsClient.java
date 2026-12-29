@@ -17,6 +17,7 @@ import ice.catrealmadditions.mobhud.CatRealmMobLookService;
 import ice.catrealmadditions.mobhud.CatRealmRadarMobService;
 import ice.catrealmadditions.server.CatRealmServerTracker;
 import ice.catrealmadditions.special.SpecialSyncManager;
+import ice.catrealmadditions.wiki.CatRealmWikiIndexScreen;
 import ice.catrealmadditions.wiki.WikiDataManager;
 import ice.catrealmadditions.wiki.WikiItemResolver;
 import ice.catrealmadditions.wiki.WikiPonderController;
@@ -25,6 +26,7 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.resources.Identifier;
+import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -36,10 +38,18 @@ public final class CatRealmAdditionsClient implements ClientModInitializer {
 	public static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
 
 	private static boolean pendingOpenConfigScreen;
+	private static boolean pendingOpenWikiIndex;
+	private static @Nullable String pendingWikiQuery;
 	private static KeyMapping openConfigKey;
+	private static KeyMapping openWikiIndexKey;
 
 	public static void requestOpenConfigScreen() {
 		pendingOpenConfigScreen = true;
+	}
+
+	public static void requestOpenWikiIndexScreen(@Nullable String initialQuery) {
+		pendingWikiQuery = initialQuery;
+		pendingOpenWikiIndex = true;
 	}
 
 	@Override
@@ -54,14 +64,34 @@ public final class CatRealmAdditionsClient implements ClientModInitializer {
 				InputConstants.UNKNOWN.getValue(),
 				keyCategory
 		));
+		openWikiIndexKey = KeyMappingHelper.registerKeyMapping(new KeyMapping(
+				"key.catrealm-additions.open_wiki_index",
+				InputConstants.Type.KEYBOARD,
+				InputConstants.UNKNOWN.getValue(),
+				keyCategory
+		));
 		ClientTickEvents.END_CLIENT_TICK.register(client -> {
-			boolean openRequested = pendingOpenConfigScreen;
+			boolean openConfigRequested = pendingOpenConfigScreen;
 			pendingOpenConfigScreen = false;
 			while (openConfigKey.consumeClick()) {
-				openRequested = true;
+				openConfigRequested = true;
 			}
-			if (openRequested && client.gui.screen() == null) {
-				client.gui.setScreen(new CatRealmConfigScreen(null));
+			boolean openWikiRequested = pendingOpenWikiIndex;
+			String wikiQuery = pendingWikiQuery;
+			pendingOpenWikiIndex = false;
+			pendingWikiQuery = null;
+			while (openWikiIndexKey.consumeClick()) {
+				openWikiRequested = true;
+			}
+			if (client.gui.screen() == null) {
+				if (openConfigRequested) {
+					client.gui.setScreen(new CatRealmConfigScreen(null));
+				} else if (openWikiRequested) {
+					CatRealmWikiIndexScreen.Tab tab = (wikiQuery != null && !wikiQuery.isBlank())
+							? CatRealmWikiIndexScreen.Tab.ALL
+							: CatRealmWikiIndexScreen.Tab.CREATURES;
+					client.gui.setScreen(new CatRealmWikiIndexScreen(null, tab, wikiQuery));
+				}
 			}
 		});
 

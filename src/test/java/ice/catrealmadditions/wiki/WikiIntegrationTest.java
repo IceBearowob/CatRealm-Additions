@@ -1,10 +1,13 @@
 package ice.catrealmadditions.wiki;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.io.InputStream;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -22,6 +25,111 @@ class WikiIntegrationTest {
 			assertFalse(index.isEmpty());
 			assertEquals(45, index.magicWeapons().size());
 			assertTrue(index.items().size() >= 800);
+			assertEquals(224, index.creatures().size());
+			for (WikiData.CreatureDoc creature : index.creatures().values()) {
+				assertNotNull(creature.image(), "Creature should expose a Wiki portrait image: " + creature.key());
+				assertNotNull(WikiData.resolveWikiUri(index.baseUrl(), creature.image()),
+						"Creature image URI must be allowed HTTPS Wiki URL: " + creature.image());
+				assertFalse(creature.what().contains("…") || creature.what().contains("..."),
+						"Unexpected ellipsis in creature what: " + creature.name());
+				for (String line : creature.obtain()) {
+					assertFalse(line.contains("…") || line.contains("..."),
+							"Unexpected ellipsis in creature obtain: " + creature.name());
+				}
+				for (String line : creature.usage()) {
+					assertFalse(line.contains("…") || line.contains("..."),
+							"Unexpected ellipsis in creature usage: " + creature.name());
+				}
+			}
+
+			// All synthetic wiki.* items (not in Gateway items) must expose a valid Wiki fallback texture
+			int syntheticCount = 0;
+			for (WikiData.ItemDoc item : index.items().values()) {
+				if (item.itemKey().startsWith("wiki.")) {
+					syntheticCount++;
+					assertNotNull(item.image(), "Synthetic wiki item should expose fallback image: " + item.itemKey());
+					assertNotNull(WikiData.resolveWikiUri(index.baseUrl(), item.image()),
+							"Synthetic wiki item image URI must be allowed HTTPS Wiki URL: " + item.image());
+				}
+			}
+			assertEquals(9, syntheticCount);
+
+			// Boss Trial creature check: Tri-Aspect Mage (三相術士) with mechanics table
+			WikiData.ResolvedEntry triMage = index.resolveCreatureByKey("boss_trial.tri_mage");
+			assertNotNull(triMage);
+			assertTrue(triMage.isCreature());
+			assertFalse(triMage.isMagicWeapon());
+			assertEquals("三相術士", triMage.title());
+			assertFalse(triMage.itemInfobox().isEmpty());
+			assertFalse(triMage.itemUsageLines().isEmpty());
+			assertNotNull(triMage.itemUsageTable());
+			assertEquals(
+					URI.create("https://icebearowob.github.io/CatRealm-Wiki/creatures/boss-trial-bosses/tri-mage.html"),
+					triMage.buildPageUri()
+			);
+
+			// Labyrinth hostile creature inherits shared page obtain/usage rules
+			WikiData.ResolvedEntry mimic = index.resolveByKey("labyrinth.hostile.mimic");
+			assertNotNull(mimic);
+			assertTrue(mimic.isCreature());
+			assertEquals("寶箱怪", mimic.title());
+			assertTrue(mimic.itemObtainLines().stream().anyMatch(l -> l.contains("19.2")));
+			assertFalse(mimic.itemUsageLines().isEmpty());
+
+			// Leisure Fishing creature check: Dunkleosteus (鄧氏魚)
+			WikiData.ResolvedEntry dunk = index.resolveCreatureByKey("fishing.dunkleosteus");
+			assertNotNull(dunk);
+			assertEquals("鄧氏魚", dunk.title());
+			assertTrue(dunk.itemInfobox().stream().anyMatch(kv -> kv.key().equals("特殊特性") && kv.value().contains("4×")));
+
+			// Companion creatures check: 6 elemental Nekodragons with 3 switchable forms (龍態/龍女/小貓龍)
+			for (String el : java.util.List.of("fire", "ice", "storm", "thunder", "earth", "void")) {
+				WikiData.ResolvedEntry dragon = index.resolveCreatureByKey("creature.nekodragon." + el);
+				assertNotNull(dragon, "Missing elemental nekodragon: " + el);
+				assertNotNull(dragon.itemObtainTable());
+				assertNotNull(dragon.itemUsageTable());
+				assertEquals("/images/creatures/nekodragon_dragon_" + el + ".png", dragon.image());
+				assertEquals(3, dragon.imageVariants().size());
+				assertEquals("龍態", dragon.imageVariants().get(0).key());
+				assertEquals("龍女", dragon.imageVariants().get(1).key());
+				assertEquals("小貓龍", dragon.imageVariants().get(2).key());
+				for (WikiData.KeyValue variant : dragon.imageVariants()) {
+					assertNotNull(WikiData.resolveWikiUri(index.baseUrl(), variant.value()));
+				}
+			}
+			WikiData.ResolvedEntry crystalCat = index.resolveCreatureByKey("labyrinth.friendly.crystal_cat");
+			assertNotNull(crystalCat);
+			assertEquals(2, crystalCat.imageVariants().size());
+			assertEquals("一般", crystalCat.imageVariants().get(0).key());
+			assertEquals("異色", crystalCat.imageVariants().get(1).key());
+
+			WikiData.ResolvedEntry manaBall = index.resolveCreatureByKey("creature.mana_ball");
+			assertNotNull(manaBall);
+			assertEquals(3, manaBall.imageVariants().size());
+			WikiData.ResolvedEntry voidDragon = index.resolveCreatureByKey("creature.nekodragon.void");
+			assertNotNull(voidDragon);
+			assertEquals("虛空貓龍", voidDragon.title());
+			assertTrue(voidDragon.itemWhat().contains("5%"));
+
+			// Catalog builder & filter check (Create-style index screen)
+			var catalog = CatRealmWikiIndexScreen.buildCatalogEntries(index);
+			assertEquals(
+					index.creatures().size() + index.magicWeapons().size() + index.items().size(),
+					catalog.size()
+			);
+			var bossTrialOnly = CatRealmWikiIndexScreen.filterEntries(
+					catalog, CatRealmWikiIndexScreen.Tab.CREATURES, "boss_trial", ""
+			);
+			assertEquals(3, bossTrialOnly.size());
+			var fishingSearch = CatRealmWikiIndexScreen.filterEntries(
+					catalog, CatRealmWikiIndexScreen.Tab.CREATURES, "fishing", "深海 鄧氏魚"
+			);
+			assertEquals(1, fishingSearch.size());
+			assertEquals("fishing.dunkleosteus", fishingSearch.getFirst().key());
+			var allSearch = CatRealmWikiIndexScreen.filterEntries(
+					catalog, CatRealmWikiIndexScreen.Tab.ALL, "", "星界羅盤"
+			);
+			assertTrue(allSearch.stream().anyMatch(e -> e.key().equals("magic_system.weapon.astral_compass")));
 			int baselineMp4Skills = 0;
 			for (WikiData.MagicWeapon w : index.magicWeapons().values()) {
 				for (WikiData.MagicSkill sk : w.skills()) {
@@ -390,5 +498,26 @@ class WikiIntegrationTest {
 		assertFalse(legacy.hasBaselineMp4());
 		assertNull(legacy.mp4Codec());
 		assertNull(legacy.previewMeta());
+	}
+
+	@Test
+	void sanitizesAndReadsCachedWikiIndexEtag(@TempDir Path tempDir) throws Exception {
+		assertEquals("\"67f1a2b3-72c00\"", WikiDataManager.sanitizeEtag("  \"67f1a2b3-72c00\"  "));
+		assertEquals("W/\"abc-123\"", WikiDataManager.sanitizeEtag("W/\"abc-123\""));
+		assertNull(WikiDataManager.sanitizeEtag(null));
+		assertNull(WikiDataManager.sanitizeEtag("   "));
+		assertNull(WikiDataManager.sanitizeEtag("\"bad\r\nX-Injected: 1\""));
+		assertNull(WikiDataManager.sanitizeEtag("a".repeat(300)));
+
+		Path missing = tempDir.resolve("missing.etag");
+		assertNull(WikiDataManager.readEtagFile(missing));
+
+		Path valid = tempDir.resolve("wiki-items.etag");
+		Files.writeString(valid, "\"67f1a2b3-72c00\"\n", StandardCharsets.UTF_8);
+		assertEquals("\"67f1a2b3-72c00\"", WikiDataManager.readEtagFile(valid));
+
+		Path invalid = tempDir.resolve("bad.etag");
+		Files.writeString(invalid, "bad\nline", StandardCharsets.UTF_8);
+		assertNull(WikiDataManager.readEtagFile(invalid));
 	}
 }

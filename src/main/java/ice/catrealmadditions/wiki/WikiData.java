@@ -23,7 +23,7 @@ import java.util.Set;
 public final class WikiData {
 	public static final String DEFAULT_BASE_URL = "https://icebearowob.github.io/CatRealm-Wiki";
 	public static final String ALLOWED_HOST = "icebearowob.github.io";
-	public static final int MIN_SCHEMA_VERSION = 7;
+	public static final int MIN_SCHEMA_VERSION = 8;
 	private static final String MANA_ORB_KEY_PREFIX = "magic_system.orb.";
 	private static final Set<String> DEFAULT_ELEMENT_KEYS = Set.of("fire", "ice", "storm", "thunder", "earth", "void");
 
@@ -61,7 +61,8 @@ public final class WikiData {
 			String group,
 			List<String> elements,
 			String pagePath,
-			List<MagicSkill> skills
+			List<MagicSkill> skills,
+			@Nullable String image
 	) {
 	}
 
@@ -95,7 +96,26 @@ public final class WikiData {
 			List<String> usage,
 			@Nullable Table usageTable,
 			String pagePath,
-			List<String> elements
+			List<String> elements,
+			@Nullable String image
+	) {
+	}
+
+	public record CreatureDoc(
+			String key,
+			String name,
+			String category,
+			String categoryLabel,
+			String badge,
+			String what,
+			List<KeyValue> infobox,
+			List<String> obtain,
+			@Nullable Table obtainTable,
+			List<String> usage,
+			@Nullable Table usageTable,
+			String pagePath,
+			@Nullable String image,
+			List<KeyValue> imageVariants
 	) {
 	}
 
@@ -107,6 +127,7 @@ public final class WikiData {
 			Map<String, MagicWeapon> magicWeapons,
 			Map<String, PageDoc> pages,
 			Map<String, ItemDoc> items,
+			Map<String, CreatureDoc> creatures,
 			Map<String, String> modelAliases,
 			Map<String, String> keysByNormalizedName
 	) {
@@ -119,11 +140,12 @@ public final class WikiData {
 				Map.of(),
 				Map.of(),
 				Map.of(),
+				Map.of(),
 				Map.of()
 		);
 
 		public boolean isEmpty() {
-			return magicWeapons.isEmpty() && items.isEmpty();
+			return magicWeapons.isEmpty() && items.isEmpty() && creatures.isEmpty();
 		}
 
 		public @Nullable ResolvedEntry resolveByKey(@Nullable String rawKey) {
@@ -141,7 +163,24 @@ public final class WikiData {
 				PageDoc page = pages.get(item.pagePath());
 				return ResolvedEntry.forItem(item, page, baseUrl);
 			}
+			CreatureDoc creature = creatures.get(normalized);
+			if (creature != null) {
+				PageDoc page = pages.get(creature.pagePath());
+				return ResolvedEntry.forCreature(creature, page, baseUrl);
+			}
 			return null;
+		}
+
+		public @Nullable ResolvedEntry resolveCreatureByKey(@Nullable String rawKey) {
+			if (rawKey == null || rawKey.isBlank()) {
+				return null;
+			}
+			CreatureDoc creature = creatures.get(rawKey.trim().toLowerCase(Locale.ROOT));
+			if (creature == null) {
+				return null;
+			}
+			PageDoc page = pages.get(creature.pagePath());
+			return ResolvedEntry.forCreature(creature, page, baseUrl);
 		}
 
 		public @Nullable ResolvedEntry resolveByNormalizedName(@Nullable String normalizedName) {
@@ -155,40 +194,58 @@ public final class WikiData {
 	public record ResolvedEntry(
 			@Nullable MagicWeapon weapon,
 			@Nullable ItemDoc item,
+			@Nullable CreatureDoc creature,
 			@Nullable PageDoc page,
 			String baseUrl
 	) {
 		public static ResolvedEntry forWeapon(MagicWeapon weapon, @Nullable PageDoc page, String baseUrl) {
-			return new ResolvedEntry(weapon, null, page, baseUrl);
+			return new ResolvedEntry(weapon, null, null, page, baseUrl);
 		}
 
 		public static ResolvedEntry forItem(ItemDoc item, @Nullable PageDoc page, String baseUrl) {
-			return new ResolvedEntry(null, item, page, baseUrl);
+			return new ResolvedEntry(null, item, null, page, baseUrl);
+		}
+
+		public static ResolvedEntry forCreature(CreatureDoc creature, @Nullable PageDoc page, String baseUrl) {
+			return new ResolvedEntry(null, null, creature, page, baseUrl);
 		}
 
 		public boolean isMagicWeapon() {
 			return weapon != null;
 		}
 
+		public boolean isCreature() {
+			return creature != null;
+		}
+
 		public String itemKey() {
 			if (weapon != null) {
 				return weapon.itemKey();
 			}
-			return item != null ? item.itemKey() : "";
+			if (item != null) {
+				return item.itemKey();
+			}
+			return creature != null ? creature.key() : "";
 		}
 
 		public String title() {
 			if (weapon != null) {
 				return weapon.name();
 			}
-			return item != null ? item.name() : "";
+			if (item != null) {
+				return item.name();
+			}
+			return creature != null ? creature.name() : "";
 		}
 
 		public String pagePath() {
 			if (weapon != null) {
 				return weapon.pagePath();
 			}
-			return item != null ? item.pagePath() : "";
+			if (item != null) {
+				return item.pagePath();
+			}
+			return creature != null ? creature.pagePath() : "";
 		}
 
 		public List<String> elements() {
@@ -196,6 +253,20 @@ public final class WikiData {
 				return weapon.elements();
 			}
 			return item != null ? item.elements() : List.of();
+		}
+
+		public @Nullable String image() {
+			if (creature != null && creature.image() != null) {
+				return creature.image();
+			}
+			if (weapon != null && weapon.image() != null) {
+				return weapon.image();
+			}
+			return item != null ? item.image() : null;
+		}
+
+		public List<KeyValue> imageVariants() {
+			return creature != null ? creature.imageVariants() : List.of();
 		}
 
 		public @Nullable URI buildPageUri() {
@@ -206,10 +277,19 @@ public final class WikiData {
 			if (item != null && !item.what().isBlank()) {
 				return item.what();
 			}
+			if (creature != null && !creature.what().isBlank()) {
+				return creature.what();
+			}
 			return page != null ? page.what() : "";
 		}
 
 		public List<String> itemObtainLines() {
+			if (creature != null) {
+				if (!creature.obtain().isEmpty()) {
+					return creature.obtain();
+				}
+				return page != null ? page.obtain() : List.of();
+			}
 			List<String> result = new ArrayList<>(2);
 			String specific = item != null ? item.obtain() : "";
 			if (!specific.isBlank()) {
@@ -227,10 +307,21 @@ public final class WikiData {
 			if (item != null && !item.infobox().isEmpty()) {
 				return item.infobox();
 			}
+			if (creature != null && !creature.infobox().isEmpty()) {
+				return creature.infobox();
+			}
 			return page != null ? page.infobox() : List.of();
 		}
 
 		public @Nullable Table itemObtainTable() {
+			if (creature != null) {
+				if (creature.obtainTable() != null && !creature.obtainTable().isEmpty()) {
+					return creature.obtainTable();
+				}
+				return (page != null && page.obtainTable() != null && !page.obtainTable().isEmpty())
+						? page.obtainTable()
+						: null;
+			}
 			if (item != null && item.obtainTable() != null && !item.obtainTable().isEmpty()) {
 				return item.obtainTable();
 			}
@@ -244,6 +335,12 @@ public final class WikiData {
 		}
 
 		public List<String> itemUsageLines() {
+			if (creature != null) {
+				if (!creature.usage().isEmpty()) {
+					return creature.usage();
+				}
+				return page != null ? page.usage() : List.of();
+			}
 			if (item != null && !item.usage().isEmpty()) {
 				return item.usage();
 			}
@@ -251,6 +348,14 @@ public final class WikiData {
 		}
 
 		public @Nullable Table itemUsageTable() {
+			if (creature != null) {
+				if (creature.usageTable() != null && !creature.usageTable().isEmpty()) {
+					return creature.usageTable();
+				}
+				return (page != null && page.usageTable() != null && !page.usageTable().isEmpty())
+						? page.usageTable()
+						: null;
+			}
 			if (item != null && item.usageTable() != null && !item.usageTable().isEmpty()) {
 				return item.usageTable();
 			}
@@ -314,6 +419,7 @@ public final class WikiData {
 		Map<String, MagicWeapon> weapons = parseMagicWeapons(root.getAsJsonObject("magicWeapons"));
 		Map<String, PageDoc> pages = parsePages(root.getAsJsonObject("pages"));
 		Map<String, ItemDoc> items = parseItems(root.getAsJsonObject("items"), elements);
+		Map<String, CreatureDoc> creatures = parseCreatures(root.getAsJsonObject("creatures"));
 		Map<String, String> modelAliases = parseStringMap(root.getAsJsonObject("modelAliases"));
 		Map<String, String> keysByNormalizedName = buildNormalizedNameIndex(weapons, items);
 
@@ -325,6 +431,7 @@ public final class WikiData {
 				Collections.unmodifiableMap(weapons),
 				Collections.unmodifiableMap(pages),
 				Collections.unmodifiableMap(items),
+				Collections.unmodifiableMap(creatures),
 				Collections.unmodifiableMap(modelAliases),
 				keysByNormalizedName
 		);
@@ -389,6 +496,7 @@ public final class WikiData {
 
 			List<String> elems = parseStringList(w.getAsJsonArray("elements"));
 			List<MagicSkill> skills = parseSkills(w.getAsJsonArray("skills"));
+			String image = getNullableString(w, "image");
 
 			map.put(itemKey, new MagicWeapon(
 					key,
@@ -399,7 +507,8 @@ public final class WikiData {
 					group,
 					List.copyOf(elems),
 					pagePath,
-					List.copyOf(skills)
+					List.copyOf(skills),
+					image
 			));
 		}
 		return map;
@@ -526,6 +635,7 @@ public final class WikiData {
 					? item.getAsJsonObject("usageTable") : null);
 			String pagePath = getString(item, "pagePath", "");
 			List<String> itemElements = resolveItemElements(itemKey, item.getAsJsonArray("elements"), knownElements);
+			String image = getNullableString(item, "image");
 			map.put(itemKey, new ItemDoc(
 					itemKey,
 					name,
@@ -536,7 +646,54 @@ public final class WikiData {
 					List.copyOf(usage),
 					usageTable,
 					pagePath,
-					itemElements
+					itemElements,
+					image
+			));
+		}
+		return map;
+	}
+
+	private static Map<String, CreatureDoc> parseCreatures(@Nullable JsonObject obj) {
+		if (obj == null) {
+			return Map.of();
+		}
+		Map<String, CreatureDoc> map = new LinkedHashMap<>();
+		for (Map.Entry<String, JsonElement> entry : obj.entrySet()) {
+			if (!entry.getValue().isJsonObject()) {
+				continue;
+			}
+			JsonObject c = entry.getValue().getAsJsonObject();
+			String key = getString(c, "key", entry.getKey()).toLowerCase(Locale.ROOT);
+			String name = getString(c, "name", key);
+			String category = getString(c, "category", "other").toLowerCase(Locale.ROOT);
+			String categoryLabel = getString(c, "categoryLabel", category);
+			String badge = getString(c, "badge", categoryLabel);
+			String what = getString(c, "what", "");
+			List<KeyValue> infobox = parseInfobox(c.getAsJsonArray("infobox"));
+			List<String> obtain = parseStringList(c.getAsJsonArray("obtain"));
+			Table obtainTable = parseTable(c.has("obtainTable") && c.get("obtainTable").isJsonObject()
+					? c.getAsJsonObject("obtainTable") : null);
+			List<String> usage = parseStringList(c.getAsJsonArray("usage"));
+			Table usageTable = parseTable(c.has("usageTable") && c.get("usageTable").isJsonObject()
+					? c.getAsJsonObject("usageTable") : null);
+			String pagePath = getString(c, "pagePath", "");
+			String image = getNullableString(c, "image");
+			List<KeyValue> imageVariants = parseInfobox(c.getAsJsonArray("imageVariants"));
+			map.put(key, new CreatureDoc(
+					key,
+					name,
+					category,
+					categoryLabel,
+					badge,
+					what,
+					List.copyOf(infobox),
+					List.copyOf(obtain),
+					obtainTable,
+					List.copyOf(usage),
+					usageTable,
+					pagePath,
+					image,
+					List.copyOf(imageVariants)
 			));
 		}
 		return map;

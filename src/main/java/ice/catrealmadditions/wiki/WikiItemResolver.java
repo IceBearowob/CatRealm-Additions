@@ -28,6 +28,7 @@ public final class WikiItemResolver {
 	private static volatile Map<Identifier, String> byItemModel = Map.of();
 	private static volatile Map<CustomModelKey, String> byCustomModelData = Map.of();
 	private static volatile Map<String, String> byNormalizedName = Map.of();
+	private static volatile Map<String, ItemStack> displayStackByKey = Map.of();
 
 	private WikiItemResolver() {
 	}
@@ -52,6 +53,15 @@ public final class WikiItemResolver {
 		byItemModel = Map.of();
 		byCustomModelData = Map.of();
 		byNormalizedName = Map.of();
+		displayStackByKey = Map.of();
+	}
+
+	public static ItemStack getDisplayStack(@Nullable String itemKey) {
+		if (itemKey == null || itemKey.isBlank()) {
+			return ItemStack.EMPTY;
+		}
+		ItemStack stack = displayStackByKey.get(itemKey.trim().toLowerCase(Locale.ROOT));
+		return stack != null && !stack.isEmpty() ? stack.copy() : ItemStack.EMPTY;
 	}
 
 	public static Optional<WikiData.ResolvedEntry> resolve(@Nullable ItemStack stack) {
@@ -221,13 +231,18 @@ public final class WikiItemResolver {
 		Map<Identifier, String> nextModels = new HashMap<>();
 		Map<CustomModelKey, String> nextCmd = new HashMap<>();
 		Map<String, String> nextNames = new HashMap<>();
+		Map<String, ItemStack> nextStacks = new HashMap<>();
 		for (CustomItem item : items) {
 			String key = item.key();
 			if (key == null || key.isBlank()) {
 				continue;
 			}
 			String normalizedKey = key.trim().toLowerCase(Locale.ROOT);
-			indexStack(item.stack(), normalizedKey, nextModels, nextCmd, nextNames);
+			ItemStack mainStack = item.stack();
+			if (mainStack != null && !mainStack.isEmpty()) {
+				nextStacks.putIfAbsent(normalizedKey, mainStack.copy());
+			}
+			indexStack(mainStack, normalizedKey, nextModels, nextCmd, nextNames);
 			for (ItemStack variant : item.variants()) {
 				indexStack(variant, normalizedKey, nextModels, nextCmd, nextNames);
 			}
@@ -235,6 +250,7 @@ public final class WikiItemResolver {
 		byItemModel = Map.copyOf(nextModels);
 		byCustomModelData = Map.copyOf(nextCmd);
 		byNormalizedName = Map.copyOf(nextNames);
+		displayStackByKey = Map.copyOf(nextStacks);
 	}
 
 	private static void indexStack(
