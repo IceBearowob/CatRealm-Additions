@@ -700,6 +700,8 @@ public final class CatRealmConfigScreen extends Screen {
 
 	private void resetToDefaults() {
 		this.draft = new CatRealmConfig();
+		// Sound sliders live in vanilla Sound Options, so preserve current volumes on reset.
+		this.draft.sound = CatRealmConfig.get().sound.copy();
 		this.draftPonderKey = WikiPonderController.getDefaultPonderKey();
 		this.capturingPonderKey = false;
 		this.feedbackMessage = Component.translatable("gui.catrealm-additions.config.feedback.reset")

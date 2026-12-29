@@ -7,6 +7,8 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 class CatRealmSoundRouterTest {
 	@Test
@@ -93,5 +95,10 @@ class CatRealmSoundRouterTest {
 		assertEquals(List.of(twoGods), CatRealmSoundRouter.findMatchingTracks("two_gods", tracks));
 		assertEquals(List.of(warBoss, labBoss), CatRealmSoundRouter.findMatchingTracks("boss", tracks));
 		assertEquals(List.of(), CatRealmSoundRouter.findMatchingTracks("nonexistent", tracks));
+		assertEquals(List.of(), CatRealmSoundRouter.listAvailableMusic(null));
+		CatRealmSoundRouter.invalidateMusicCache();
+		CatRealmSoundRouter.clearActiveMusicRefs();
+		assertNull(CatRealmSoundRouter.getActiveManualMusicId(null));
+		assertFalse(CatRealmSoundRouter.stopManualMusic(null));
 	}
 }

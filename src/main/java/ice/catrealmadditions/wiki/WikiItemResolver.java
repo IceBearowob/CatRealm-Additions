@@ -57,11 +57,20 @@ public final class WikiItemResolver {
 	}
 
 	public static ItemStack getDisplayStack(@Nullable String itemKey) {
+		ItemStack stack = getDisplayStackView(itemKey);
+		return !stack.isEmpty() ? stack.copy() : ItemStack.EMPTY;
+	}
+
+	/**
+	 * Returns the cached read-only {@link ItemStack} without copying for per-frame UI rendering.
+	 * Callers must never mutate the returned stack.
+	 */
+	public static ItemStack getDisplayStackView(@Nullable String itemKey) {
 		if (itemKey == null || itemKey.isBlank()) {
 			return ItemStack.EMPTY;
 		}
 		ItemStack stack = displayStackByKey.get(itemKey.trim().toLowerCase(Locale.ROOT));
-		return stack != null && !stack.isEmpty() ? stack.copy() : ItemStack.EMPTY;
+		return stack != null && !stack.isEmpty() ? stack : ItemStack.EMPTY;
 	}
 
 	public static Optional<WikiData.ResolvedEntry> resolve(@Nullable ItemStack stack) {

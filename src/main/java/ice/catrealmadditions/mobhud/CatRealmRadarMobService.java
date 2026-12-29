@@ -128,6 +128,14 @@ public final class CatRealmRadarMobService {
 		radarHiddenDeadEntityIds = Set.of();
 	}
 
+	public static int getTrackedMobCount() {
+		return radarMobsByEntityId.size();
+	}
+
+	public static int getTrackedPropCount() {
+		return radarFurnitureByEntityId.size();
+	}
+
 	private static boolean isRadarActive() {
 		return ModCompat.isXaeroMinimapLoaded()
 				&& (CatRealmServerTracker.isOnCatRealm() || CatRealmGatewayBridge.isGatewayReady())

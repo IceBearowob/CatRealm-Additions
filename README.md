@@ -1,9 +1,9 @@
 # CatRealm Additions
 
 貓域伺服器非官方專屬輔助模組（Minecraft 26.4.1 Fabric 客戶端限定），已內嵌 `CatrealmGateway`（Jar-in-Jar）。若偵測到官方 `special_sync`、`emoji_sync` 或 `MyCompass` 同時安裝，會自動略過對應的衝突功能以避免重複：
-- 偵測到 `special_sync`：略過內建 SpecialSync（創造物品欄）與 Jade 貓域生物與方塊顯示（Wiki 與 Xaero 小地圖整合不受影響）。
+- 偵測到 `special_sync`：略過內建 SpecialSync（創造物品欄）與 Jade 貓域生物與方塊顯示（Wiki、Xaero 小地圖與音效音量整合不受影響）。
 - 偵測到 `emoji_sync`：略過內建 EmojiSync（表情與貼圖）。
-- 偵測到 `mycompass`：略過內建 SpecialSync、EmojiSync、Jade 貓域生物與方塊顯示、新郵件點擊以及私訊快捷回覆按鈕，並相容保留聊天指令／玩家點擊、Wiki 與 Xaero 小地圖整合。
+- 偵測到 `mycompass`：略過內建 SpecialSync、EmojiSync、Jade 貓域生物與方塊顯示、新郵件點擊以及私訊快捷回覆按鈕，並相容保留聊天指令／玩家點擊、Wiki、Xaero 小地圖與音效音量整合。
 
 ## 整合功能
 
@@ -26,30 +26,51 @@
   - **新郵件通知點擊**：點擊新郵件通知本體開啟 `/mail`，寄件者名稱仍可獨立點擊查看玩家狀態。
   - **私訊快捷回覆按鈕**：在貓域私訊尾端附掛回覆／再次傳送圖示按鈕，點擊即可在輸入框帶入 `/msg <玩家> `。
 
+### Jade 貓域生物與自訂方塊顯示（選用軟相依 `Jade`）
+- 透過 `CatrealmGateway` 查詢準心對準的貓域自訂生物（含 `minecraft:interaction` hitbox），於 Jade 顯示正確名稱與原生風格血量條，並自動隱藏實體骨架與倒地／死亡生物。
+- 同步貓域自訂方塊對應表，使屏障或音階盒偽裝的自訂方塊在 Jade 中顯示真實物品名稱與圖示。
+
+### Xaero's Minimap 貓域雷達整合（選用軟相依 `Xaero's Minimap`）
+- 隱藏多餘的展示實體、未確認互動實體與倒地生物，將已確認貓域生物以真實名稱顯示並歸入 `Living` 規則。
+- 支援於設定中獨立開關家具、魔力球、魔法陣、魔法實體與魔法召喚物的去重／聚類標記。
+
+### CatRealm Wiki 連動（思索、總目錄、合成表與招式預覽）
+- 內建離線快照並支援 ETag 條件同步遠端 Wiki 索引，涵蓋貓域生物（含多形態外觀切換）、魔法武器與自訂物品。
+- 懸停於支援物品上時顯示 Create 風格長按 `[W]` 思索提示（可改按鍵或設為單按即開），遊戲內檢視簡介、表格、3×3 合成表與 H.264 Baseline MP4 技能預覽影片（支援暫停、慢動作與進度拖曳），亦可透過快捷鍵或 `/cradd wiki` 開啟總目錄瀏覽與搜尋。
+
+### 貓域音樂與音效獨立音量控制
+- 於原版「選項 → 音樂與音效」新增「貓域音樂」與「貓域音效」獨立滑桿，不更動原版 `options.txt` 或其他伺服器音效。
+- 提供 `/cradd music` 指令瀏覽、篩選、播放與停止資源包內的貓域音樂（播放時自動停止衝突的原版與伺服器 BGM）。
+
 ## 支援伺服器
 
-僅在貓域伺服器及其子網域節點（`catrealm.net`、`*.catrealm.net`）啟用。
+連線型功能（SpecialSync、EmojiSync、ChatLinks、Jade／Xaero 雷達與伺服器音效分流）僅於貓域伺服器及其子網域節點（`catrealm.net`、`*.catrealm.net`）啟用；Wiki 思索／總目錄與 `/cradd music` 離線亦可正常使用。
 
 ## 開發建置需求
 
-專案根目錄（或 `libs/`）需包含對應版本的 `CatrealmGateway-26.12.2-26.4.1.jar`，執行 `./gradlew build` 時會透過 Fabric Jar-in-Jar 自動打包進輸出 JAR。
+專案根目錄（或 `libs/`）需包含對應版本的 `CatrealmGateway-26.12.2-26.4.1.jar`，執行 `./gradlew build` 時會透過 Fabric Jar-in-Jar 自動打包進輸出 JAR，並透過 Shadow 精簡且 relocate JCodec。
 
 ## 授權
 
-All Rights Reserved (ARR)。內嵌第三方元件（`CatrealmGateway`）依其原授權條款（MIT）釋出。
+All Rights Reserved (ARR)。內嵌第三方元件（`CatrealmGateway`、`JCodec`）依其原授權條款釋出。
 
 ## 設定方式
 
 - **Mod Menu**：於模組列表點選 `CatRealm Additions` → 設定（可選安裝，未安裝不影響啟動）。
-- **快捷鍵**：於原版「控制 → 按鍵綁定 → CatRealm Additions → 開啟設定畫面」自訂按鍵（預設未綁定）。
-- 設定檔儲存於 `config/catrealm-additions.json`，畫面內亦提供「立即重新同步」與「清除表情快取」按鈕。
+- **快捷鍵**：於原版「控制 → 按鍵綁定 → CatRealm Additions」可設定「開啟設定畫面」、「開啟貓域 Wiki 總目錄」與「按住思索（預設 `W`）」。
+- **貓域音量**：於原版「選項 → 音樂與音效」直接調整「貓域音樂」與「貓域音效」。
+- 設定檔儲存於 `config/catrealm-additions.json`，畫面內亦提供「立即重新同步」與「清除本機快取」按鈕。
 
-## 客戶端指令（Debug／備用）
+## 客戶端指令
 
 支援 `/catrealmadditions` 與縮寫 `/cradd`：
 - `/cradd config`：開啟設定畫面（`/cradd config reload` 重新載入設定檔）
-- `/cradd status`：查看目前貓域伺服器連線、Gateway、SpecialSync／EmojiSync 與 ChatLinks 狀態
-- `/cradd sync`：手動重新向 `CatrealmGateway` 請求物品與表情資料
-- `/cradd cache clear`：清除本機表情與貼圖快取
+- `/cradd wiki [關鍵字]`：開啟貓域 Wiki 總目錄（可帶入搜尋關鍵字）
+- `/cradd status`：查看貓域伺服器連線、Gateway、SpecialSync、EmojiSync、ChatLinks、MobHud／Jade、Xaero 雷達、Wiki 與貓域音量狀態
+- `/cradd sync`：重新向 `CatrealmGateway` 與遠端 Wiki 請求物品、方塊、表情與索引資料
+- `/cradd cache clear`：清除本機表情、貼圖與 Wiki 快取
 - `/cradd chat test`：在本地聊天欄輸出聊天點擊測試訊息
 - `/cradd chat debug`：切換聊天元件結構除錯紀錄（輸出至 `latest.log`）
+- `/cradd mob`：查詢準心對準實體的 `lookMob` 結果與鄰近展示實體除錯資訊（`/cradd mob near` 列出附近小地圖可見實體）
+- `/cradd block`：查詢準心對準方塊的貓域自訂方塊對應
+- `/cradd music [曲目|stop]`：列出、篩選、播放或停止資源包內的貓域音樂

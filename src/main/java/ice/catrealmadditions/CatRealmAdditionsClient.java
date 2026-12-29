@@ -86,7 +86,7 @@ public final class CatRealmAdditionsClient implements ClientModInitializer {
 			if (client.gui.screen() == null) {
 				if (openConfigRequested) {
 					client.gui.setScreen(new CatRealmConfigScreen(null));
-				} else if (openWikiRequested) {
+				} else if (openWikiRequested && CatRealmConfig.get().wiki.enabled) {
 					CatRealmWikiIndexScreen.Tab tab = (wikiQuery != null && !wikiQuery.isBlank())
 							? CatRealmWikiIndexScreen.Tab.ALL
 							: CatRealmWikiIndexScreen.Tab.CREATURES;

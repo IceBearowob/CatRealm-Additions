@@ -471,16 +471,23 @@ public final class EmojiImageCache {
 	}
 
 	private void writeDiskCache(Path file, byte[] bytes) {
+		Path tmp = diskCacheDir.resolve(file.getFileName() + ".tmp");
 		try {
 			Files.createDirectories(diskCacheDir);
-			Path tmp = diskCacheDir.resolve(file.getFileName() + ".tmp");
 			Files.write(tmp, bytes);
-			Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+			try {
+				Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+			} catch (IOException atomicError) {
+				Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING);
+			}
 			if ((++diskTrimCounter % 32) == 0) {
 				trimDiskCacheIfNeeded();
 			}
 		} catch (IOException e) {
-			// Best-effort disk cache
+			try {
+				Files.deleteIfExists(tmp);
+			} catch (IOException ignored) {
+			}
 		}
 	}
 

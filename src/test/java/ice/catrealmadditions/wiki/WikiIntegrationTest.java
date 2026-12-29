@@ -554,4 +554,39 @@ class WikiIntegrationTest {
 		Files.writeString(invalid, "bad\nline", StandardCharsets.UTF_8);
 		assertNull(WikiDataManager.readEtagFile(invalid));
 	}
+
+	@Test
+	void writesAtomicallyWithoutTmpLeakAndTrimsImageCacheByMtime(@TempDir Path tempDir) throws Exception {
+		Path target = tempDir.resolve("nested/sample.png");
+		assertTrue(WikiDataManager.writeDiskAtomic(target, new byte[]{1, 2, 3}));
+		assertEquals(3L, Files.size(target));
+		assertFalse(Files.exists(target.resolveSibling("sample.png.tmp")));
+		assertTrue(WikiDataManager.writeDiskAtomic(target, new byte[]{4, 5, 6, 7}));
+		assertEquals(4L, Files.size(target));
+
+		Path imgDir = tempDir.resolve("images");
+		Files.createDirectories(imgDir);
+		Path oldest = imgDir.resolve("a.png");
+		Path middle = imgDir.resolve("b.png");
+		Path kept = imgDir.resolve("c.png");
+		Path newest = imgDir.resolve("d.png");
+		Path tmp = imgDir.resolve("e.png.tmp");
+		Files.write(oldest, new byte[]{1});
+		Files.write(middle, new byte[]{2});
+		Files.write(kept, new byte[]{3});
+		Files.write(newest, new byte[]{4});
+		Files.write(tmp, new byte[]{5});
+		Files.setLastModifiedTime(oldest, java.nio.file.attribute.FileTime.fromMillis(1_000L));
+		Files.setLastModifiedTime(kept, java.nio.file.attribute.FileTime.fromMillis(2_000L));
+		Files.setLastModifiedTime(middle, java.nio.file.attribute.FileTime.fromMillis(3_000L));
+		Files.setLastModifiedTime(newest, java.nio.file.attribute.FileTime.fromMillis(4_000L));
+
+		int removed = WikiDataManager.trimImageDiskCache(imgDir, 2, kept);
+		assertEquals(2, removed);
+		assertFalse(Files.exists(oldest));
+		assertFalse(Files.exists(middle));
+		assertTrue(Files.exists(kept));
+		assertTrue(Files.exists(newest));
+		assertTrue(Files.exists(tmp));
+	}
 }

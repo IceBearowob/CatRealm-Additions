@@ -13,6 +13,7 @@ import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
@@ -40,6 +41,9 @@ public abstract class SoundEngineMixin {
 	) {
 		CatRealmSoundRouter.Category category = CatRealmSoundRouter.classify(soundInstance);
 		if (category != CatRealmSoundRouter.Category.NONE) {
+			if (category == CatRealmSoundRouter.Category.MUSIC) {
+				CatRealmSoundRouter.onMusicStarted(soundInstance);
+			}
 			float master = this.options.getSoundSourceVolume(SoundSource.MASTER);
 			return CatRealmSoundRouter.calculateVolume(volume, master, category);
 		}
@@ -77,5 +81,15 @@ public abstract class SoundEngineMixin {
 			float master = this.options.getSoundSourceVolume(SoundSource.MASTER);
 			cir.setReturnValue(CatRealmSoundRouter.calculateVolume(soundInstance.getVolume(), master, category));
 		}
+	}
+
+	@Inject(method = "reload", at = @At("TAIL"))
+	private void catrealmadditions$onReload(CallbackInfo ci) {
+		CatRealmSoundRouter.invalidateMusicCache();
+	}
+
+	@Inject(method = "stopAll", at = @At("TAIL"))
+	private void catrealmadditions$onStopAll(CallbackInfo ci) {
+		CatRealmSoundRouter.clearActiveMusicRefs();
 	}
 }

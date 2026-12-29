@@ -64,14 +64,14 @@ public final class CatRealmWikiIndexScreen extends Screen {
 	}
 
 	private static final List<String[]> CREATURE_SUBFILTERS = List.of(
-			new String[]{"", "全部"},
-			new String[]{"boss_trial", "首領試煉"},
-			new String[]{"emergency_task", "緊急任務"},
-			new String[]{"labyrinth_boss", "迷宮 Boss"},
-			new String[]{"labyrinth_hostile", "迷宮敵對"},
-			new String[]{"labyrinth_friendly", "迷宮奇幻"},
-			new String[]{"fishing", "海洋生物"},
-			new String[]{"other", "夥伴與實體"}
+			new String[]{"", "gui.catrealm-additions.wiki.index.subfilter.all"},
+			new String[]{"boss_trial", "gui.catrealm-additions.wiki.index.subfilter.boss_trial"},
+			new String[]{"emergency_task", "gui.catrealm-additions.wiki.index.subfilter.emergency_task"},
+			new String[]{"labyrinth_boss", "gui.catrealm-additions.wiki.index.subfilter.labyrinth_boss"},
+			new String[]{"labyrinth_hostile", "gui.catrealm-additions.wiki.index.subfilter.labyrinth_hostile"},
+			new String[]{"labyrinth_friendly", "gui.catrealm-additions.wiki.index.subfilter.labyrinth_friendly"},
+			new String[]{"fishing", "gui.catrealm-additions.wiki.index.subfilter.fishing"},
+			new String[]{"other", "gui.catrealm-additions.wiki.index.subfilter.other"}
 	);
 
 	private final @Nullable Screen parent;
@@ -233,7 +233,7 @@ public final class CatRealmWikiIndexScreen extends Screen {
 			int pillH = 14;
 			for (String[] pair : CREATURE_SUBFILTERS) {
 				String key = pair[0];
-				String label = pair[1];
+				String label = Component.translatable(pair[1]).getString();
 				int pillW = this.font.width(label) + 8;
 				if (curX + pillW > maxX && curX > panelX + PADDING) {
 					curX = panelX + PADDING;
@@ -466,7 +466,7 @@ public final class CatRealmWikiIndexScreen extends Screen {
 		int iconSize = 26;
 		int iconX = x + 5;
 		int iconY = y + (h - iconSize) / 2;
-		ItemStack stack = entry.kind() == Tab.CREATURES ? ItemStack.EMPTY : WikiItemResolver.getDisplayStack(entry.key());
+		ItemStack stack = entry.kind() == Tab.CREATURES ? ItemStack.EMPTY : WikiItemResolver.getDisplayStackView(entry.key());
 		WikiDataManager.LoadedImage fallbackImage = stack.isEmpty()
 				? WikiDataManager.get().getOrRequestImage(entry.resolved().image(), entry.resolved().baseUrl())
 				: null;
@@ -680,7 +680,7 @@ public final class CatRealmWikiIndexScreen extends Screen {
 			String subtitle = weapon.enName().isBlank()
 					? elemNames.toString()
 					: (elemNames.isEmpty() ? weapon.enName() : elemNames + " · " + weapon.enName());
-			String badge = weaponRarityLabel(weapon.rarity());
+			String badge = CatRealmWikiScreen.rarityLabel(weapon.rarity());
 			String blob = (weapon.name() + " " + weapon.enName() + " " + weapon.itemKey()
 					+ " " + elemNames + " " + badge).toLowerCase(Locale.ROOT);
 			list.add(new CatalogEntry(
@@ -689,17 +689,18 @@ public final class CatRealmWikiIndexScreen extends Screen {
 					weapon.name(),
 					subtitle,
 					badge,
-					weaponRarityColor(weapon.rarity()),
+					CatRealmWikiScreen.rarityColor(weapon.rarity()),
 					"",
 					blob,
 					resolved
 			));
 		}
 
+		String fallbackItemBadge = Component.translatable("gui.catrealm-additions.wiki.index.fallback_item_badge").getString();
 		for (WikiData.ItemDoc item : index.items().values()) {
 			WikiData.PageDoc page = index.pages().get(item.pagePath());
 			WikiData.ResolvedEntry resolved = WikiData.ResolvedEntry.forItem(item, page, index.baseUrl());
-			String pageTitle = page != null && !page.title().isBlank() ? page.title() : "物品";
+			String pageTitle = page != null && !page.title().isBlank() ? page.title() : fallbackItemBadge;
 			String subtitle = !item.obtain().isBlank() ? item.obtain() : item.itemKey();
 			String blob = (item.name() + " " + item.itemKey() + " " + pageTitle
 					+ " " + item.obtain() + " " + item.what()).toLowerCase(Locale.ROOT);
@@ -783,24 +784,6 @@ public final class CatRealmWikiIndexScreen extends Screen {
 			case "labyrinth_friendly" -> 0xFF4ADE80;
 			case "fishing" -> 0xFF38BDF8;
 			default -> 0xFF56B6C2;
-		};
-	}
-
-	private static String weaponRarityLabel(String rarity) {
-		return switch (rarity) {
-			case "rare" -> "稀有";
-			case "legendary" -> "傳說";
-			case "mythic" -> "神話";
-			default -> "一般";
-		};
-	}
-
-	private static int weaponRarityColor(String rarity) {
-		return switch (rarity) {
-			case "rare" -> 0xFF55C4FF;
-			case "legendary" -> 0xFFFFB74D;
-			case "mythic" -> 0xFFC084FC;
-			default -> 0xFFB8C2D4;
 		};
 	}
 

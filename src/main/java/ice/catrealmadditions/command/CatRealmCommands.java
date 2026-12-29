@@ -84,16 +84,16 @@ public final class CatRealmCommands {
 						.then(ClientCommands.literal("reload")
 								.executes(ctx -> reloadConfig(ctx.getSource()))))
 				.then(ClientCommands.literal("wiki")
-						.executes(ctx -> openWikiIndex(null))
+						.executes(ctx -> openWikiIndex(ctx.getSource(), null))
 						.then(ClientCommands.argument("query", StringArgumentType.greedyString())
-								.executes(ctx -> openWikiIndex(StringArgumentType.getString(ctx, "query")))))
+								.executes(ctx -> openWikiIndex(ctx.getSource(), StringArgumentType.getString(ctx, "query")))))
 				.then(ClientCommands.literal("status")
 						.executes(ctx -> sendStatus(ctx.getSource())))
 				.then(ClientCommands.literal("sync")
 						.executes(ctx -> triggerSync(ctx.getSource())))
 				.then(ClientCommands.literal("cache")
 						.then(ClientCommands.literal("clear")
-								.executes(ctx -> clearEmojiCache(ctx.getSource()))))
+								.executes(ctx -> clearLocalCache(ctx.getSource()))))
 				.then(ClientCommands.literal("chat")
 						.then(ClientCommands.literal("test")
 								.executes(ctx -> sendChatLinkTest(ctx.getSource())))
@@ -121,8 +121,8 @@ public final class CatRealmCommands {
 		source.sendFeedback(Component.literal(" - /cradd config : 開啟設定畫面（/cradd config reload 重載設定檔）").withStyle(ChatFormatting.GRAY));
 		source.sendFeedback(Component.literal(" - /cradd wiki [關鍵字] : 開啟貓域 Wiki 總目錄（生物、魔法武器與物品）").withStyle(ChatFormatting.GRAY));
 		source.sendFeedback(Component.literal(" - /cradd status : 查看貓域伺服器連線、Gateway 與同步狀態").withStyle(ChatFormatting.GRAY));
-		source.sendFeedback(Component.literal(" - /cradd sync : 重新向 CatrealmGateway 請求貓域物品與表情資料").withStyle(ChatFormatting.GRAY));
-		source.sendFeedback(Component.literal(" - /cradd cache clear : 清除本機表情與貼圖快取").withStyle(ChatFormatting.GRAY));
+		source.sendFeedback(Component.literal(" - /cradd sync : 重新向 CatrealmGateway 與遠端 Wiki 請求物品、方塊、表情與索引資料").withStyle(ChatFormatting.GRAY));
+		source.sendFeedback(Component.literal(" - /cradd cache clear : 清除本機表情、貼圖與 Wiki 快取").withStyle(ChatFormatting.GRAY));
 		source.sendFeedback(Component.literal(" - /cradd chat test : 在本地聊天欄輸出聊天點擊測試訊息").withStyle(ChatFormatting.GRAY));
 		source.sendFeedback(Component.literal(" - /cradd chat debug : 切換聊天元件結構除錯紀錄（輸出至 latest.log）").withStyle(ChatFormatting.GRAY));
 		source.sendFeedback(Component.literal(" - /cradd mob : 查詢目前準心對準實體的 CatrealmGateway lookMob 結果（/cradd mob near 列出附近小地圖可見實體）").withStyle(ChatFormatting.GRAY));
@@ -136,7 +136,11 @@ public final class CatRealmCommands {
 		return 1;
 	}
 
-	private static int openWikiIndex(String query) {
+	private static int openWikiIndex(FabricClientCommandSource source, String query) {
+		if (!CatRealmConfig.get().wiki.enabled) {
+			source.sendFeedback(prefix().append(Component.literal("目前設定已停用 Wiki 功能（可於 /cradd config 重新啟用）。").withStyle(ChatFormatting.YELLOW)));
+			return 0;
+		}
 		CatRealmAdditionsClient.requestOpenWikiIndexScreen(query);
 		return 1;
 	}
@@ -215,6 +219,15 @@ public final class CatRealmCommands {
 							+ (mobSnap.unsupported() ? " / 伺服器未提供 lookMob" : "") + "）" + blocksError
 			).withStyle(ChatFormatting.GRAY));
 		}
+		CatRealmConfig.XaeroRadarConfig xaeroCfg = CatRealmConfig.get().xaeroRadar;
+		boolean xaeroLoaded = ModCompat.isXaeroMinimapLoaded();
+		source.sendFeedback(Component.literal(
+				" - Xaero 雷達: " + (!xaeroLoaded ? "未安裝" : (xaeroCfg.enabled ? "啟用" : "停用"))
+						+ (xaeroLoaded
+								? "（追蹤生物 " + CatRealmRadarMobService.getTrackedMobCount()
+								+ " / 家具與法術 " + CatRealmRadarMobService.getTrackedPropCount() + "）"
+								: "")
+		).withStyle(ChatFormatting.GRAY));
 		CatRealmConfig.WikiConfig wikiCfg = CatRealmConfig.get().wiki;
 		WikiData.WikiIndex wikiIdx = WikiDataManager.get().getIndex();
 		source.sendFeedback(Component.literal(
@@ -223,6 +236,13 @@ public final class CatRealmCommands {
 						+ " / 生物 " + wikiIdx.creatures().size()
 						+ " 種 / 魔法武器 " + wikiIdx.magicWeapons().size()
 						+ " 把 / 貓域物品 " + wikiIdx.items().size() + " 項）"
+		).withStyle(ChatFormatting.GRAY));
+		CatRealmConfig.SoundConfig soundCfg = CatRealmConfig.get().sound;
+		Identifier manualTrack = CatRealmSoundRouter.getActiveManualMusicId(Minecraft.getInstance().getSoundManager());
+		source.sendFeedback(Component.literal(
+				" - 音效音量: 貓域音樂 " + Math.round(soundCfg.musicVolume * 100.0) + "%"
+						+ " / 貓域音效 " + Math.round(soundCfg.sfxVolume * 100.0) + "%"
+						+ (manualTrack != null ? " / 手動播放中: " + manualTrack.getPath() : "")
 		).withStyle(ChatFormatting.GRAY));
 		return 1;
 	}
@@ -243,7 +263,7 @@ public final class CatRealmCommands {
 		return 1;
 	}
 
-	private static int clearEmojiCache(FabricClientCommandSource source) {
+	private static int clearLocalCache(FabricClientCommandSource source) {
 		int deletedEmoji = EmojiImageCache.get().clearAllCaches();
 		int deletedWiki = WikiDataManager.get().clearCaches();
 		source.sendFeedback(prefix().append(Component.literal(
@@ -283,17 +303,25 @@ public final class CatRealmCommands {
 		return builder.buildFuture();
 	}
 
+	private static final int MAX_LISTED_MUSIC_TRACKS = 20;
+
 	private static int listCatRealmMusic(FabricClientCommandSource source) {
 		List<Identifier> tracks = CatRealmSoundRouter.listAvailableMusic(Minecraft.getInstance().getSoundManager());
 		if (tracks.isEmpty()) {
 			source.sendFeedback(prefix().append(Component.literal("目前資源包內未找到貓域音樂（plugins.*）。").withStyle(ChatFormatting.YELLOW)));
 			return 0;
 		}
+		int shown = Math.min(tracks.size(), MAX_LISTED_MUSIC_TRACKS);
 		source.sendFeedback(prefix().append(Component.literal(
 				"已載入 " + tracks.size() + " 首貓域音樂（點擊曲目播放，/cradd music stop 停止）："
 		).withStyle(ChatFormatting.WHITE)));
-		for (Identifier track : tracks) {
-			source.sendFeedback(clickableMusicLine(track));
+		for (int i = 0; i < shown; i++) {
+			source.sendFeedback(clickableMusicLine(tracks.get(i)));
+		}
+		if (tracks.size() > shown) {
+			source.sendFeedback(Component.literal(
+					" ... 其餘 " + (tracks.size() - shown) + " 首已省略，可用 /cradd music <關鍵字> 篩選。"
+			).withStyle(ChatFormatting.DARK_GRAY));
 		}
 		return 1;
 	}
@@ -437,7 +465,8 @@ public final class CatRealmCommands {
 			return 0;
 		}
 		String typeId = BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).toString();
-		CatrealmGateway.get().lookMob(entity.getUUID()).whenComplete((result, error) -> {
+		Minecraft client = Minecraft.getInstance();
+		CatrealmGateway.get().lookMob(entity.getUUID()).whenComplete((result, error) -> client.execute(() -> {
 			if (error != null) {
 				Throwable cause = error;
 				while (cause instanceof CompletionException && cause.getCause() != null) {
@@ -453,8 +482,10 @@ public final class CatRealmCommands {
 				source.sendFeedback(prefix().append(Component.literal(
 						"目標非貓域自訂生物 (" + typeId + ", " + entity.getUUID() + ")"
 				).withStyle(ChatFormatting.GRAY)));
-				sendEntityMetaDebug(source, entity);
-				sendNearbyDisplayDebug(source, entity);
+				if (!entity.isRemoved()) {
+					sendEntityMetaDebug(source, entity);
+					sendNearbyDisplayDebug(source, entity);
+				}
 				return;
 			}
 			MobLook mob = result.get();
@@ -484,9 +515,11 @@ public final class CatRealmCommands {
 						" - Gateway mob.name(): text=\"" + rawMobName.getString() + "\" | raw=" + rawMobName
 				).withStyle(ChatFormatting.DARK_GRAY));
 			}
-			sendEntityMetaDebug(source, entity);
-			sendNearbyDisplayDebug(source, entity);
-		});
+			if (!entity.isRemoved()) {
+				sendEntityMetaDebug(source, entity);
+				sendNearbyDisplayDebug(source, entity);
+			}
+		}));
 		return 1;
 	}
 

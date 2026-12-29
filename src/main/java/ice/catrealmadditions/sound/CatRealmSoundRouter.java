@@ -32,6 +32,9 @@ public final class CatRealmSoundRouter {
 	public static final String SFX_OPTION_KEY = "soundCategory.catrealm-additions.sfx";
 
 	private static volatile @Nullable SoundInstance manualMusicInstance;
+	private static volatile @Nullable SoundInstance lastServerMusicInstance;
+	private static volatile @Nullable SoundManager cachedMusicManager;
+	private static volatile @Nullable List<Identifier> cachedAvailableMusic;
 
 	public enum Category {
 		NONE,
@@ -129,6 +132,10 @@ public final class CatRealmSoundRouter {
 		if (soundManager == null) {
 			return List.of();
 		}
+		List<Identifier> cached = cachedAvailableMusic;
+		if (cached != null && cachedMusicManager == soundManager) {
+			return cached;
+		}
 		List<Identifier> result = new ArrayList<>();
 		for (Identifier id : soundManager.getAvailableSounds()) {
 			String eventPath = normalizePath(id.getPath());
@@ -148,7 +155,40 @@ public final class CatRealmSoundRouter {
 			}
 		}
 		result.sort(Comparator.comparing(Identifier::getPath));
-		return result;
+		List<Identifier> immutable = List.copyOf(result);
+		cachedMusicManager = soundManager;
+		cachedAvailableMusic = immutable;
+		return immutable;
+	}
+
+	public static void invalidateMusicCache() {
+		cachedAvailableMusic = null;
+		cachedMusicManager = null;
+	}
+
+	public static void onMusicStarted(@Nullable SoundInstance soundInstance) {
+		if (soundInstance != null && soundInstance != manualMusicInstance) {
+			lastServerMusicInstance = soundInstance;
+		}
+	}
+
+	public static void clearActiveMusicRefs() {
+		manualMusicInstance = null;
+		lastServerMusicInstance = null;
+	}
+
+	public static @Nullable Identifier getActiveManualMusicId(@Nullable SoundManager soundManager) {
+		SoundInstance current = manualMusicInstance;
+		if (current == null || soundManager == null) {
+			return null;
+		}
+		if (!soundManager.isActive(current)) {
+			if (manualMusicInstance == current) {
+				manualMusicInstance = null;
+			}
+			return null;
+		}
+		return current.getIdentifier();
 	}
 
 	public static List<Identifier> findMatchingTracks(@Nullable String query, List<Identifier> available) {
@@ -178,6 +218,12 @@ public final class CatRealmSoundRouter {
 
 	public static void playManualMusic(SoundManager soundManager, Identifier id) {
 		stopManualMusic(soundManager);
+		soundManager.stop(null, SoundSource.MUSIC);
+		SoundInstance serverMusic = lastServerMusicInstance;
+		lastServerMusicInstance = null;
+		if (serverMusic != null) {
+			soundManager.stop(serverMusic);
+		}
 		SimpleSoundInstance instance = SimpleSoundInstance.forMusic(SoundEvent.createVariableRangeEvent(id));
 		manualMusicInstance = instance;
 		soundManager.play(instance);

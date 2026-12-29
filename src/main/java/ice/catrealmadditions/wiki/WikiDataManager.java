@@ -12,6 +12,7 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.TextureResources;
+import net.minecraft.network.chat.Component;
 import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
@@ -39,6 +40,7 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 
 /**
@@ -57,6 +59,7 @@ public final class WikiDataManager {
 	private static final int MAX_IMAGE_DIMENSION = 192;
 	private static final int MAX_IMAGE_GPU_ENTRIES = 96;
 	private static final int MAX_IMAGE_UPLOADS_PER_FRAME = 6;
+	static final int MAX_IMAGE_DISK_CACHE_FILES = 512;
 	private static final Duration INDEX_HTTP_TIMEOUT = Duration.ofSeconds(10);
 	private static final Duration MP4_HTTP_TIMEOUT = Duration.ofSeconds(15);
 	private static final Duration IMAGE_HTTP_TIMEOUT = Duration.ofSeconds(8);
@@ -95,11 +98,26 @@ public final class WikiDataManager {
 	private final HttpClient httpClient;
 	private final ExecutorService workerPool;
 
+	private enum IndexSourceKind {
+		UNLOADED("gui.catrealm-additions.wiki.source.unloaded"),
+		BUNDLED("gui.catrealm-additions.wiki.source.bundled"),
+		CACHED("gui.catrealm-additions.wiki.source.cached"),
+		ONLINE("gui.catrealm-additions.wiki.source.online");
+
+		private final String translationKey;
+
+		IndexSourceKind(String translationKey) {
+			this.translationKey = translationKey;
+		}
+	}
+
 	private volatile WikiData.WikiIndex currentIndex = WikiData.WikiIndex.EMPTY;
-	private volatile String indexSource = "未載入";
+	private volatile IndexSourceKind indexSourceKind = IndexSourceKind.UNLOADED;
+	private volatile String indexSourceVersion = "";
 	private volatile @Nullable String cachedIndexEtag;
 	private volatile long lastRefreshAttemptMs;
 	private final AtomicBoolean refreshInFlight = new AtomicBoolean(false);
+	private final AtomicInteger imageDiskTrimCounter = new AtomicInteger(0);
 	private volatile boolean initialized;
 
 	private final Map<String, ReadyMp4> readyMp4Paths = new ConcurrentHashMap<>();
@@ -156,7 +174,17 @@ public final class WikiDataManager {
 	}
 
 	public String getIndexSource() {
-		return indexSource;
+		IndexSourceKind kind = this.indexSourceKind;
+		String version = this.indexSourceVersion;
+		if (kind == IndexSourceKind.UNLOADED || version.isEmpty()) {
+			return Component.translatable(kind.translationKey).getString();
+		}
+		return Component.translatable(kind.translationKey).getString() + " (" + version + ")";
+	}
+
+	private void setIndexSource(IndexSourceKind kind, String version) {
+		this.indexSourceKind = kind;
+		this.indexSourceVersion = version != null ? version : "";
 	}
 
 	public void refreshIndexAsync(boolean force) {
@@ -188,7 +216,7 @@ public final class WikiDataManager {
 						writeDiskAtomic(indexEtagFile, result.etag().getBytes(StandardCharsets.UTF_8));
 					}
 					if (!currentIndex.isEmpty()) {
-						indexSource = "線上 (" + currentIndex.dataVersion() + ")";
+						setIndexSource(IndexSourceKind.ONLINE, currentIndex.dataVersion());
 					}
 					CatRealmAdditionsClient.LOGGER.debug(
 							"[CRAdd] Wiki index unchanged (304 Not Modified, {}).",
@@ -206,7 +234,7 @@ public final class WikiDataManager {
 					return;
 				}
 				currentIndex = parsed;
-				indexSource = "線上 (" + parsed.dataVersion() + ")";
+				setIndexSource(IndexSourceKind.ONLINE, parsed.dataVersion());
 				writeDiskAtomic(indexCacheFile, bytes);
 				if (result.etag() != null) {
 					cachedIndexEtag = result.etag();
@@ -336,6 +364,9 @@ public final class WikiDataManager {
 				bytes = downloadBytes(uri, MAX_IMAGE_BYTES, IMAGE_HTTP_TIMEOUT);
 				if (bytes != null) {
 					writeDiskAtomic(diskFile, bytes);
+					if ((imageDiskTrimCounter.incrementAndGet() % 32) == 0) {
+						trimImageDiskCache(imageCacheDir, MAX_IMAGE_DISK_CACHE_FILES, diskFile);
+					}
 				}
 			}
 			if (bytes == null) {
@@ -344,6 +375,10 @@ public final class WikiDataManager {
 			}
 			GifDecoder.DecodedImage decoded = GifDecoder.decodeStatic(bytes, MAX_IMAGE_DIMENSION);
 			if (decoded == null) {
+				try {
+					Files.deleteIfExists(diskFile);
+				} catch (IOException ignored) {
+				}
 				failedImageUntil.put(relativePath, System.currentTimeMillis() + FAILURE_RETRY_COOLDOWN_MS);
 				return;
 			}
@@ -442,7 +477,7 @@ public final class WikiDataManager {
 					WikiData.WikiIndex cached = WikiData.parse(json);
 					if (!cached.isEmpty() && cached.schemaVersion() >= WikiData.MIN_SCHEMA_VERSION) {
 						currentIndex = cached;
-						indexSource = "快取 (" + cached.dataVersion() + ")";
+						setIndexSource(IndexSourceKind.CACHED, cached.dataVersion());
 						cachedIndexEtag = readEtagFile(indexEtagFile);
 					}
 				}
@@ -461,7 +496,7 @@ public final class WikiDataManager {
 			WikiData.WikiIndex bundled = WikiData.parse(json);
 			if (!bundled.isEmpty()) {
 				currentIndex = bundled;
-				indexSource = "內建 (" + bundled.dataVersion() + ")";
+				setIndexSource(IndexSourceKind.BUNDLED, bundled.dataVersion());
 			}
 		} catch (Exception e) {
 			CatRealmAdditionsClient.LOGGER.warn("[CRAdd] Failed to load bundled wiki index.", e);
@@ -574,14 +609,67 @@ public final class WikiDataManager {
 		}
 	}
 
-	private static void writeDiskAtomic(Path file, byte[] bytes) {
+	static boolean writeDiskAtomic(Path file, byte[] bytes) {
+		Path tmp = file.resolveSibling(file.getFileName() + ".tmp");
 		try {
 			Files.createDirectories(file.getParent());
-			Path tmp = file.resolveSibling(file.getFileName() + ".tmp");
 			Files.write(tmp, bytes);
-			Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+			try {
+				Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+			} catch (IOException atomicError) {
+				Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING);
+			}
+			return true;
 		} catch (IOException ignored) {
+			try {
+				Files.deleteIfExists(tmp);
+			} catch (IOException ignoredCleanup) {
+			}
+			return false;
 		}
+	}
+
+	static int trimImageDiskCache(Path dir, int maxFiles, @Nullable Path keepFile) {
+		if (!Files.isDirectory(dir) || maxFiles <= 0) {
+			return 0;
+		}
+		record CachedFile(Path path, long lastModifiedMs) {
+		}
+		List<CachedFile> files = new ArrayList<>();
+		try (Stream<Path> stream = Files.list(dir)) {
+			for (Path path : stream.filter(Files::isRegularFile).toList()) {
+				if (path.getFileName().toString().endsWith(".tmp")) {
+					continue;
+				}
+				try {
+					files.add(new CachedFile(path, Files.getLastModifiedTime(path).toMillis()));
+				} catch (IOException ignored) {
+				}
+			}
+		} catch (IOException ignored) {
+			return 0;
+		}
+		if (files.size() <= maxFiles) {
+			return 0;
+		}
+		files.sort(Comparator.comparingLong(CachedFile::lastModifiedMs));
+		int toDelete = files.size() - maxFiles;
+		int removed = 0;
+		for (CachedFile file : files) {
+			if (removed >= toDelete) {
+				break;
+			}
+			if (keepFile != null && file.path().equals(keepFile)) {
+				continue;
+			}
+			try {
+				if (Files.deleteIfExists(file.path())) {
+					removed++;
+				}
+			} catch (IOException ignored) {
+			}
+		}
+		return removed;
 	}
 
 	private static int deleteFilesInDir(Path dir) {
