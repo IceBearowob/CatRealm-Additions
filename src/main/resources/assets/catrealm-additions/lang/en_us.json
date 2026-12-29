@@ -232,5 +232,7 @@
   "gui.catrealm-additions.wiki.field.usage": "How to Use",
   "gui.catrealm-additions.wiki.recipe.shaped": "Crafting Recipe",
   "gui.catrealm-additions.wiki.recipe.shapeless": "Shapeless Recipe",
-  "gui.catrealm-additions.wiki.recipe.output": "Result: %s"
+  "gui.catrealm-additions.wiki.recipe.output": "Result: %s",
+  "soundCategory.catrealm-additions.music": "CatRealm Music",
+  "soundCategory.catrealm-additions.sfx": "CatRealm SFX"
 }

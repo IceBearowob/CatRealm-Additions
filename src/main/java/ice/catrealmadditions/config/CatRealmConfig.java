@@ -9,6 +9,7 @@ import ice.catrealmadditions.emoji.EmojiSyncManager;
 import ice.catrealmadditions.gateway.CatRealmGatewayBridge;
 import ice.catrealmadditions.mobhud.CatRealmMobLookService;
 import ice.catrealmadditions.mobhud.CatRealmRadarMobService;
+import ice.catrealmadditions.sound.CatRealmSoundRouter;
 import ice.catrealmadditions.special.SpecialSyncManager;
 import ice.catrealmadditions.wiki.WikiDataManager;
 import net.fabricmc.loader.api.FabricLoader;
@@ -35,6 +36,7 @@ public final class CatRealmConfig {
 	public MobHudConfig mobHud = new MobHudConfig();
 	public XaeroRadarConfig xaeroRadar = new XaeroRadarConfig();
 	public WikiConfig wiki = new WikiConfig();
+	public SoundConfig sound = new SoundConfig();
 
 	public static final class SpecialSyncConfig {
 		public boolean enabled = true;
@@ -138,6 +140,18 @@ public final class CatRealmConfig {
 		}
 	}
 
+	public static final class SoundConfig {
+		public double musicVolume = 1.0;
+		public double sfxVolume = 1.0;
+
+		public SoundConfig copy() {
+			SoundConfig copy = new SoundConfig();
+			copy.musicVolume = musicVolume;
+			copy.sfxVolume = sfxVolume;
+			return copy;
+		}
+	}
+
 	public static CatRealmConfig get() {
 		return instance;
 	}
@@ -154,6 +168,7 @@ public final class CatRealmConfig {
 		copy.mobHud = mobHud != null ? mobHud.copy() : new MobHudConfig();
 		copy.xaeroRadar = xaeroRadar != null ? xaeroRadar.copy() : new XaeroRadarConfig();
 		copy.wiki = wiki != null ? wiki.copy() : new WikiConfig();
+		copy.sound = sound != null ? sound.copy() : new SoundConfig();
 		copy.sanitize();
 		return copy;
 	}
@@ -275,6 +290,11 @@ public final class CatRealmConfig {
 		if (!previous.wiki.enabled && current.wiki.enabled) {
 			WikiDataManager.get().refreshIndexAsync(false);
 		}
+
+		if (previous.sound.musicVolume != current.sound.musicVolume
+				|| previous.sound.sfxVolume != current.sound.sfxVolume) {
+			CatRealmSoundRouter.refreshVolumes();
+		}
 	}
 
 	public void sanitize() {
@@ -296,8 +316,13 @@ public final class CatRealmConfig {
 		if (wiki == null) {
 			wiki = new WikiConfig();
 		}
+		if (sound == null) {
+			sound = new SoundConfig();
+		}
 		emojiSync.splitSendIntervalMs = Math.clamp(emojiSync.splitSendIntervalMs, 0, 10000);
 		emojiSync.maxRecentEmojis = Math.clamp(emojiSync.maxRecentEmojis, 0, 128);
 		mobHud.refreshIntervalMs = Math.clamp(mobHud.refreshIntervalMs, 500, 5000);
+		sound.musicVolume = CatRealmSoundRouter.clampVolume(sound.musicVolume);
+		sound.sfxVolume = CatRealmSoundRouter.clampVolume(sound.sfxVolume);
 	}
 }

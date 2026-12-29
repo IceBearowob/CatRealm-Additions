@@ -232,5 +232,7 @@
   "gui.catrealm-additions.wiki.field.usage": "使用方法",
   "gui.catrealm-additions.wiki.recipe.shaped": "工作台合成",
   "gui.catrealm-additions.wiki.recipe.shapeless": "無序合成",
-  "gui.catrealm-additions.wiki.recipe.output": "產物：%s"
+  "gui.catrealm-additions.wiki.recipe.output": "產物：%s",
+  "soundCategory.catrealm-additions.music": "貓域音樂",
+  "soundCategory.catrealm-additions.sfx": "貓域音效"
 }

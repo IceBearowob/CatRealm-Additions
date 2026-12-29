@@ -37,6 +37,8 @@ class CatRealmConfigTest {
 		assertTrue(config.wiki.enabled);
 		assertTrue(config.wiki.playSkillPreview);
 		assertFalse(config.wiki.skipPonderAnimation);
+		assertEquals(1.0, config.sound.musicVolume);
+		assertEquals(1.0, config.sound.sfxVolume);
 	}
 
 	@Test
@@ -47,6 +49,7 @@ class CatRealmConfigTest {
 		config.mobHud = null;
 		config.xaeroRadar = null;
 		config.wiki = null;
+		config.sound = null;
 		config.emojiSync.splitSendIntervalMs = 99999;
 		config.emojiSync.maxRecentEmojis = -5;
 		config.sanitize();
@@ -68,6 +71,8 @@ class CatRealmConfigTest {
 		assertTrue(config.wiki.enabled);
 		assertTrue(config.wiki.playSkillPreview);
 		assertFalse(config.wiki.skipPonderAnimation);
+		assertEquals(1.0, config.sound.musicVolume);
+		assertEquals(1.0, config.sound.sfxVolume);
 		assertEquals(10000, config.emojiSync.splitSendIntervalMs);
 		assertEquals(0, config.emojiSync.maxRecentEmojis);
 
@@ -80,8 +85,18 @@ class CatRealmConfigTest {
 		assertEquals(500, config.mobHud.refreshIntervalMs);
 
 		config.mobHud.refreshIntervalMs = 99999;
+		config.sound.musicVolume = -0.5;
+		config.sound.sfxVolume = 2.5;
 		config.sanitize();
 		assertEquals(5000, config.mobHud.refreshIntervalMs);
+		assertEquals(0.0, config.sound.musicVolume);
+		assertEquals(1.0, config.sound.sfxVolume);
+
+		config.sound.musicVolume = Double.NaN;
+		config.sound.sfxVolume = Double.NEGATIVE_INFINITY;
+		config.sanitize();
+		assertEquals(1.0, config.sound.musicVolume);
+		assertEquals(1.0, config.sound.sfxVolume);
 	}
 
 	@Test
@@ -138,6 +153,8 @@ class CatRealmConfigTest {
 		draft.wiki.enabled = false;
 		draft.wiki.playSkillPreview = false;
 		draft.wiki.skipPonderAnimation = true;
+		draft.sound.musicVolume = 0.25;
+		draft.sound.sfxVolume = 0.6;
 
 		assertTrue(original.specialSync.enabled);
 		assertEquals(24, original.emojiSync.maxRecentEmojis);
@@ -155,5 +172,7 @@ class CatRealmConfigTest {
 		assertTrue(original.wiki.enabled);
 		assertTrue(original.wiki.playSkillPreview);
 		assertFalse(original.wiki.skipPonderAnimation);
+		assertEquals(1.0, original.sound.musicVolume);
+		assertEquals(1.0, original.sound.sfxVolume);
 	}
 }

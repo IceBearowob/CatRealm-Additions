@@ -9,6 +9,8 @@
 		"ClientPacketListenerMixin",
 		"CreativeModeTabAccessor",
 		"CreativeModeTabsAccessor",
+		"SoundEngineMixin",
+		"SoundOptionsScreenMixin",
 		"compat.jade.JadeCanBeTargetMixin",
 		"compat.xaero.XaeroObjectCategoryHardRuleMixin",
 		"compat.xaero.XaeroRadarCategoryResolverMixin",
