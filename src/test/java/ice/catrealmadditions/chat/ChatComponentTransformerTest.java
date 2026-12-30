@@ -306,6 +306,67 @@ class ChatComponentTransformerTest {
 	}
 
 	@Test
+	void translatableMailNotificationLinksOnlySubjectArgumentAndNotEntireLine() {
+		CatRealmConfig.ChatLinksConfig cfg = new CatRealmConfig.ChatLinksConfig();
+		FontDescription imageFont = new FontDescription.Resource(Identifier.withDefaultNamespace("image"));
+		FontDescription emojiFont = new FontDescription.Resource(Identifier.withDefaultNamespace("emoji"));
+
+		// Exact structure from CatRealm /cradd chat debug:
+		// translation{key='plugins.player_database.received_new_mail_from', args=[sender, [AA]]}
+		Component senderArg = Component.empty()
+				.append(Component.empty().append(Component.literal("8").withStyle(Style.EMPTY.withColor(ChatFormatting.WHITE).withFont(imageFont))))
+				.append(Component.literal(" "))
+				.append(Component.empty().withStyle(Style.EMPTY.withBold(true))
+						.append(Component.literal("IceBear").withStyle(Style.EMPTY.withColor(TextColor.fromRgb(0xFF4848))))
+						.append(Component.empty().withStyle(Style.EMPTY.withColor(TextColor.fromRgb(0xBF7F00)))
+								.append(Component.literal(" (Ice_CatBear)"))))
+				.append(Component.literal(" "))
+				.append(Component.empty().append(Component.literal("\uF098").withStyle(Style.EMPTY.withColor(ChatFormatting.WHITE).withFont(emojiFont))));
+
+		Component subjectArg = Component.empty()
+				.withStyle(Style.EMPTY.withColor(TextColor.fromRgb(0xE59900)))
+				.append(Component.empty()
+						.append(Component.literal("["))
+						.append(Component.literal("AA"))
+						.append(Component.literal("]")));
+
+		Component msg = Component.empty().withStyle(ChatFormatting.GOLD)
+				.append(Component.empty().append(Component.literal("0").withStyle(Style.EMPTY.withColor(ChatFormatting.WHITE).withFont(imageFont))))
+				.append(Component.literal(" "))
+				.append(Component.translatableWithFallback(
+						MailLinkRule.MAIL_TRANSLATION_KEY,
+						"收到了由 '%s' 發送來的新郵件 %s",
+						senderArg,
+						subjectArg
+				));
+
+		Component output = TRANSFORMER.transform(msg, ChatLinkContext.create(cfg, msg.getString(), samplePlayers()));
+		Component mailNode = output.getSiblings().get(2);
+		assertEquals(null, mailNode.getStyle().getClickEvent(), "Entire translation node must not be clickable");
+		assertEquals(null, mailNode.getStyle().getHoverEvent(), "Entire translation node must not carry mail hover");
+
+		var translatable = assertInstanceOf(net.minecraft.network.chat.contents.TranslatableContents.class, mailNode.getContents());
+		Component outSender = assertInstanceOf(Component.class, translatable.getArgs()[0]);
+		Component outSubject = assertInstanceOf(Component.class, translatable.getArgs()[1]);
+
+		assertTrue(collectLeaves(outSender, Style.EMPTY).stream().allMatch(s -> s.style().getClickEvent() == null),
+				"Sender arg must not inherit /mail click event");
+
+		List<LeafSpan> subjectLeaves = collectLeaves(outSubject, Style.EMPTY);
+		assertRunCommand(subjectLeaves, "[", "/mail");
+		assertRunCommand(subjectLeaves, "AA", "/mail");
+		assertRunCommand(subjectLeaves, "]", "/mail");
+		HoverEvent.ShowText hover = assertInstanceOf(HoverEvent.ShowText.class, outSubject.getStyle().getHoverEvent());
+		var subjectHoverLine = assertInstanceOf(
+				net.minecraft.network.chat.contents.TranslatableContents.class,
+				hover.value().getSiblings().getFirst().getContents()
+		);
+		assertEquals("gui.catrealm-additions.chat_links.hover.mail_subject", subjectHoverLine.getKey());
+		assertEquals("AA", subjectHoverLine.getArgs()[0]);
+		assertEquals(TextColor.fromRgb(0xE59900), outSubject.getStyle().getColor());
+	}
+
+	@Test
 	void neverOverwritesExistingServerClickEvent() {
 		CatRealmConfig.ChatLinksConfig cfg = new CatRealmConfig.ChatLinksConfig();
 		ClickEvent originalClick = new ClickEvent.RunCommand("/custom server action");
