@@ -28,26 +28,40 @@ jobs:
           MODULE="${TAG%%/v*}"
           VERSION="${TAG#*/v}"
 
+          PROP_VERSION="$(grep -E '^mod_version=' "${MODULE}/gradle.properties" | head -n1 | cut -d'=' -f2 | tr -d '\r')"
+          if [[ "$PROP_VERSION" != "$VERSION" ]]; then
+            echo "::error::Tag version (${VERSION}) does not match ${MODULE}/gradle.properties mod_version (${PROP_VERSION})"
+            exit 1
+          fi
+
+          ADDITIONS_VER="$(grep -E '^mod_version=' additions/gradle.properties | head -n1 | cut -d'=' -f2 | tr -d '\r')"
+          SYNC_VER="$(grep -E '^mod_version=' sync/gradle.properties | head -n1 | cut -d'=' -f2 | tr -d '\r')"
+          WIKI_VER="$(grep -E '^mod_version=' wiki/gradle.properties | head -n1 | cut -d'=' -f2 | tr -d '\r')"
+
           case "$MODULE" in
             additions)
               DISPLAY_NAME="CatRealm Additions"
-              ARCHIVE_NAME="catrealm-additions"
               GRADLE_TASKS=":core:test :additions:test :additions:build"
+              ARTIFACT_PATHS="additions/build/libs/catrealm-additions-${VERSION}.jar"
               ;;
             sync)
               DISPLAY_NAME="CatRealm Sync"
-              ARCHIVE_NAME="catrealm-sync"
               GRADLE_TASKS=":core:test :sync:test :sync:build"
+              ARTIFACT_PATHS="sync/build/libs/catrealm-sync-${VERSION}.jar"
               ;;
             wiki)
               DISPLAY_NAME="CatRealm Wiki"
-              ARCHIVE_NAME="catrealm-wiki"
               GRADLE_TASKS=":core:test :wiki:test :wiki:build"
+              ARTIFACT_PATHS="wiki/build/libs/catrealm-wiki-${VERSION}.jar"
               ;;
             tools)
               DISPLAY_NAME="CatRealm Tools"
-              ARCHIVE_NAME="catrealm-tools"
               GRADLE_TASKS="test build"
+              ARTIFACT_PATHS=$(printf '%s\n%s\n%s\n%s' \
+                "tools/build/libs/catrealm-tools-${VERSION}.jar" \
+                "additions/build/libs/catrealm-additions-${ADDITIONS_VER}.jar" \
+                "sync/build/libs/catrealm-sync-${SYNC_VER}.jar" \
+                "wiki/build/libs/catrealm-wiki-${WIKI_VER}.jar")
               ;;
             *)
               echo "::error::Unsupported release tag format: $TAG"
@@ -55,20 +69,14 @@ jobs:
               ;;
           esac
 
-          PROP_VERSION="$(grep -E '^mod_version=' "${MODULE}/gradle.properties" | head -n1 | cut -d'=' -f2 | tr -d '\r')"
-          if [[ "$PROP_VERSION" != "$VERSION" ]]; then
-            echo "::error::Tag version (${VERSION}) does not match ${MODULE}/gradle.properties mod_version (${PROP_VERSION})"
-            exit 1
-          fi
-
-          ARTIFACT_PATH="${MODULE}/build/libs/${ARCHIVE_NAME}-${VERSION}.jar"
-
           {
             echo "module=${MODULE}"
             echo "version=${VERSION}"
             echo "display_name=${DISPLAY_NAME}"
             echo "gradle_tasks=${GRADLE_TASKS}"
-            echo "artifact_path=${ARTIFACT_PATH}"
+            echo "artifact_paths<<EOF"
+            echo "${ARTIFACT_PATHS}"
+            echo "EOF"
           } >> "$GITHUB_OUTPUT"
 
       - name: Validate Gradle wrapper
@@ -86,14 +94,19 @@ jobs:
       - name: Build and test target module
         run: ./gradlew ${{ steps.meta.outputs.gradle_tasks }}
 
-      - name: Verify release JAR exists
+      - name: Verify release JARs exist
         shell: bash
+        env:
+          ARTIFACT_PATHS: ${{ steps.meta.outputs.artifact_paths }}
         run: |
-          if [[ ! -f "${{ steps.meta.outputs.artifact_path }}" ]]; then
-            echo "::error::Expected release JAR not found: ${{ steps.meta.outputs.artifact_path }}"
-            exit 1
-          fi
-          ls -lh "${{ steps.meta.outputs.artifact_path }}"
+          while IFS= read -r jar; do
+            [[ -z "$jar" ]] && continue
+            if [[ ! -f "$jar" ]]; then
+              echo "::error::Expected release JAR not found: $jar"
+              exit 1
+            fi
+            ls -lh "$jar"
+          done <<< "$ARTIFACT_PATHS"
 
       - name: Create draft GitHub Release
         uses: softprops/action-gh-release@v2
@@ -101,4 +114,4 @@ jobs:
           name: "${{ steps.meta.outputs.display_name }} v${{ steps.meta.outputs.version }}"
           draft: true
           generate_release_notes: true
-          files: ${{ steps.meta.outputs.artifact_path }}
+          files: ${{ steps.meta.outputs.artifact_paths }}
