@@ -223,6 +223,14 @@ public final class ChatLinkService {
 			return true;
 		}
 
+		if (CatRealmConfig.get().chatLinks.skipCommandConfirm) {
+			client.gui.setScreen(null);
+			if (client.player != null) {
+				client.player.connection.sendCommand(eval.withoutLeadingSlash());
+			}
+			return true;
+		}
+
 		MutableComponent body = Component.translatable("gui.catrealm-additions.chat_links.confirm.message")
 				.withStyle(ChatFormatting.WHITE)
 				.append(Component.literal("\n\n"))

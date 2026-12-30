@@ -132,6 +132,18 @@ class ChatComponentTransformerTest {
 		ClickEvent.Custom fishingClick = assertInstanceOf(ClickEvent.Custom.class, fishingSpan.style().getClickEvent());
 		assertEquals(ChatLinkService.CONFIRM_COMMAND_ID, fishingClick.id());
 		assertEquals("/fishing quit", assertInstanceOf(StringTag.class, fishingClick.payload().orElseThrow()).value());
+		HoverEvent.ShowText confirmHover = assertInstanceOf(HoverEvent.ShowText.class, fishingSpan.style().getHoverEvent());
+		assertTrue(confirmHover.value().getString().contains("gui.catrealm-additions.chat_links.hover.command_action"));
+
+		// When skipCommandConfirm is enabled, hover text switches to direct execution
+		cfg.skipCommandConfirm = true;
+		Component directOutput = TRANSFORMER.transform(codeSpanInput, ChatLinkContext.create(cfg, codeSpanInput.getString(), samplePlayers()));
+		LeafSpan directSpan = collectLeaves(directOutput, Style.EMPTY).stream()
+				.filter(s -> s.text().equals(" /fishing quit"))
+				.findFirst()
+				.orElseThrow();
+		HoverEvent.ShowText directHover = assertInstanceOf(HoverEvent.ShowText.class, directSpan.style().getHoverEvent());
+		assertTrue(directHover.value().getString().contains("gui.catrealm-additions.chat_links.hover.command_action_direct"));
 	}
 
 	@Test

@@ -69,6 +69,7 @@ public final class CatRealmConfigScreen extends Screen {
 	private @Nullable IntSlider splitIntervalSlider;
 	private @Nullable CycleButton<Boolean> chatLinksEnabledBtn;
 	private @Nullable CycleButton<Boolean> chatCommandLinksBtn;
+	private @Nullable CycleButton<Boolean> chatSkipCommandConfirmBtn;
 	private @Nullable CycleButton<Boolean> chatWebLinksBtn;
 	private @Nullable CycleButton<Boolean> chatPlayerLinksBtn;
 	private @Nullable CycleButton<Boolean> chatPlayerUuidBtn;
@@ -411,7 +412,16 @@ public final class CatRealmConfigScreen extends Screen {
 				"gui.catrealm-additions.config.chat_links.commands",
 				"gui.catrealm-additions.config.chat_links.commands.tooltip",
 				this.draft.chatLinks.commandLinks,
-				val -> this.draft.chatLinks.commandLinks = val
+				val -> {
+					this.draft.chatLinks.commandLinks = val;
+					refreshWidgetStates();
+				}
+		);
+		this.chatSkipCommandConfirmBtn = toggle(
+				"gui.catrealm-additions.config.chat_links.skip_command_confirm",
+				"gui.catrealm-additions.config.chat_links.skip_command_confirm.tooltip",
+				this.draft.chatLinks.skipCommandConfirm,
+				val -> this.draft.chatLinks.skipCommandConfirm = val
 		);
 		this.chatPlayerLinksBtn = toggle(
 				"gui.catrealm-additions.config.chat_links.players",
@@ -454,9 +464,10 @@ public final class CatRealmConfigScreen extends Screen {
 		);
 
 		list.addRow(new PairRow(this.chatLinksEnabledBtn, this.chatCommandLinksBtn));
+		list.addRow(new PairRow(this.chatSkipCommandConfirmBtn, this.chatWebLinksBtn));
 		list.addRow(new PairRow(this.chatPlayerLinksBtn, this.chatPlayerUuidBtn));
 		list.addRow(new PairRow(this.chatMailLinksBtn, this.chatWhisperReplyBtn));
-		list.addRow(new PairRow(this.chatPlayerHeadsBtn, this.chatWebLinksBtn));
+		list.addRow(new PairRow(this.chatPlayerHeadsBtn, null));
 	}
 
 	private void populateJadeTab(ConfigList list) {
@@ -611,6 +622,9 @@ public final class CatRealmConfigScreen extends Screen {
 
 		if (this.chatCommandLinksBtn != null) {
 			this.chatCommandLinksBtn.active = chatLinksActive;
+		}
+		if (this.chatSkipCommandConfirmBtn != null) {
+			this.chatSkipCommandConfirmBtn.active = chatLinksActive && this.draft.chatLinks.commandLinks;
 		}
 		if (this.chatPlayerLinksBtn != null) {
 			this.chatPlayerLinksBtn.active = chatLinksActive;

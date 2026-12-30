@@ -70,6 +70,10 @@ public final class CommandLinkRule implements ChatLinkRule {
 	}
 
 	public static @Nullable ChatLinkMatch matchCodeSpanText(String text) {
+		return matchCodeSpanText(text, false);
+	}
+
+	public static @Nullable ChatLinkMatch matchCodeSpanText(String text, boolean skipConfirm) {
 		int start = 0;
 		int end = text.length();
 		while (start < end && Character.isWhitespace(text.charAt(start))) {
@@ -82,7 +86,7 @@ public final class CommandLinkRule implements ChatLinkRule {
 			String candidate = text.substring(start, end);
 			CatRealmCommandPolicy.Evaluation eval = CatRealmCommandPolicy.evaluate(candidate, true);
 			if (eval != null) {
-				return createMatch(start, end, eval);
+				return createMatch(start, end, eval, skipConfirm);
 			}
 		}
 		return null;
@@ -93,11 +97,12 @@ public final class CommandLinkRule implements ChatLinkRule {
 		if (!context.config().commandLinks) {
 			return List.of();
 		}
+		boolean skipConfirm = context.config().skipCommandConfirm;
 
 		// 0. Server-formatted backtick code span (distinct dimmed color like #BFBFBF / #BF3F3F).
 		// Only match if the trimmed code span starts with '/'; otherwise leave it alone (e.g. `123`).
 		if (context.codeSpanNode()) {
-			ChatLinkMatch match = matchCodeSpanText(text);
+			ChatLinkMatch match = matchCodeSpanText(text, skipConfirm);
 			return match != null ? List.of(match) : List.of();
 		}
 
@@ -108,12 +113,12 @@ public final class CommandLinkRule implements ChatLinkRule {
 		List<ChatLinkMatch> matches = new ArrayList<>();
 
 		// Match only literal backtick-wrapped commands (e.g. `/mail pay Ice_CatBear`).
-		scanBacktickCommands(text, matches);
+		scanBacktickCommands(text, matches, skipConfirm);
 
 		return matches;
 	}
 
-	private static void scanBacktickCommands(String text, List<ChatLinkMatch> matches) {
+	private static void scanBacktickCommands(String text, List<ChatLinkMatch> matches, boolean skipConfirm) {
 		int len = text.length();
 		int idx = 0;
 		while (idx < len) {
@@ -128,15 +133,20 @@ public final class CommandLinkRule implements ChatLinkRule {
 			String inside = text.substring(open + 1, close).trim();
 			CatRealmCommandPolicy.Evaluation eval = CatRealmCommandPolicy.evaluate(inside, true);
 			if (eval != null) {
-				matches.add(createMatch(open, close + 1, eval));
+				matches.add(createMatch(open, close + 1, eval, skipConfirm));
 			}
 			idx = close + 1;
 		}
 	}
 
-	private static ChatLinkMatch createMatch(int start, int end, CatRealmCommandPolicy.Evaluation eval) {
+	private static ChatLinkMatch createMatch(
+			int start,
+			int end,
+			CatRealmCommandPolicy.Evaluation eval,
+			boolean skipConfirm
+	) {
 		ClickEvent clickEvent = ChatLinkService.createConfirmCommandClickEvent(eval.normalizedCommand());
-		HoverEvent hoverEvent = buildHover(eval);
+		HoverEvent hoverEvent = buildHover(eval, skipConfirm);
 		Component displayChip = ChatLinkIcons.commandChip(eval.normalizedCommand());
 		return new ChatLinkMatch(
 				start,
@@ -149,10 +159,13 @@ public final class CommandLinkRule implements ChatLinkRule {
 		);
 	}
 
-	private static HoverEvent buildHover(CatRealmCommandPolicy.Evaluation eval) {
+	private static HoverEvent buildHover(CatRealmCommandPolicy.Evaluation eval, boolean skipConfirm) {
+		String actionKey = skipConfirm
+				? "gui.catrealm-additions.chat_links.hover.command_action_direct"
+				: "gui.catrealm-additions.chat_links.hover.command_action";
 		MutableComponent tooltip = Component.empty()
 				.append(ChatLinkIcons.actionHint(
-						Component.translatable("gui.catrealm-additions.chat_links.hover.command_action")
+						Component.translatable(actionKey)
 								.withStyle(ChatFormatting.WHITE)))
 				.append(Component.literal("\n"))
 				.append(ChatLinkIcons.commandPreview(eval.normalizedCommand()));

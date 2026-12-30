@@ -105,7 +105,7 @@ public final class ChatComponentTransformer {
 		if (!hasClickEvent && isCodeSpan && context.config().commandLinks && !originalSiblings.isEmpty()
 				&& isPurePlainCodeSpanSubtree(node, effectiveColor)) {
 			String combined = extractPlainCodeSpanText(node);
-			ChatLinkMatch wholeMatch = CommandLinkRule.matchCodeSpanText(combined);
+			ChatLinkMatch wholeMatch = CommandLinkRule.matchCodeSpanText(combined, context.config().skipCommandConfirm);
 			if (wholeMatch != null) {
 				return buildSplitComponent(combined, style, List.of(wholeMatch));
 			}
