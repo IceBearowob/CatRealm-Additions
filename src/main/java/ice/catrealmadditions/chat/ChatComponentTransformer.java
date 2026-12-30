@@ -16,9 +16,7 @@ import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Set;
 
 /**
  * Recursively transforms chat {@link Component} trees, attaching clickable shortcuts
@@ -121,12 +119,6 @@ public final class ChatComponentTransformer {
 				effectiveColor,
 				hasClickEvent,
 				context.config().commandLinks
-		);
-		workingSiblings = mergeBareCommandsAcrossPlayerSprites(
-				workingSiblings,
-				effectiveColor,
-				hasClickEvent,
-				context
 		);
 		if (workingSiblings != originalSiblings) {
 			siblingsChanged = true;
@@ -342,106 +334,6 @@ public final class ChatComponentTransformer {
 		return merged != null ? merged : siblings;
 	}
 
-	private List<Component> mergeBareCommandsAcrossPlayerSprites(
-			List<Component> siblings,
-			@Nullable TextColor parentColor,
-			boolean parentHasClick,
-			ChatLinkContext context
-	) {
-		if (parentHasClick || !context.config().commandLinks || siblings.size() < 3) {
-			return siblings;
-		}
-		CommandLinkRule commandRule = findCommandRule();
-		if (commandRule == null) {
-			return siblings;
-		}
-
-		List<Component> merged = null;
-		int i = 0;
-		while (i < siblings.size()) {
-			Component first = siblings.get(i);
-			if (isMergeablePlainTextLeaf(first, parentColor)) {
-				int j = i + 1;
-				while (j < siblings.size()) {
-					Component next = siblings.get(j);
-					if ((isMergeablePlainTextLeaf(next, parentColor) && first.getStyle().equals(next.getStyle()))
-							|| isPlainPlayerSpriteLeaf(next)) {
-						j++;
-					} else {
-						break;
-					}
-				}
-				while (j > i + 1 && isPlainPlayerSpriteLeaf(siblings.get(j - 1))) {
-					j--;
-				}
-
-				List<SpritePosition> spritePositions = new ArrayList<>();
-				StringBuilder combinedBuilder = new StringBuilder();
-				for (int k = i; k < j; k++) {
-					Component item = siblings.get(k);
-					if (item.getContents() instanceof PlainTextContents plain) {
-						combinedBuilder.append(plain.text());
-					} else if (isPlainPlayerSpriteLeaf(item)) {
-						spritePositions.add(new SpritePosition(k, combinedBuilder.length()));
-					}
-				}
-
-				if (!spritePositions.isEmpty()) {
-					String combined = combinedBuilder.toString();
-					if (combined.indexOf('/') >= 0) {
-						List<ChatLinkMatch> matches = commandRule.findMatches(combined, context.withCodeSpan(false));
-						Set<Integer> swallowedIndices = new HashSet<>();
-						for (SpritePosition sp : spritePositions) {
-							for (ChatLinkMatch match : matches) {
-								if (match.start() < sp.charOffset() && sp.charOffset() < match.end()) {
-									swallowedIndices.add(sp.siblingIndex());
-									break;
-								}
-							}
-						}
-						if (!swallowedIndices.isEmpty()) {
-							if (merged == null) {
-								merged = new ArrayList<>(siblings.subList(0, i));
-							}
-							StringBuilder chunk = new StringBuilder();
-							for (int k = i; k < j; k++) {
-								Component item = siblings.get(k);
-								if (item.getContents() instanceof PlainTextContents plain) {
-									chunk.append(plain.text());
-								} else if (!swallowedIndices.contains(k)) {
-									if (!chunk.isEmpty()) {
-										merged.add(Component.literal(chunk.toString()).withStyle(first.getStyle()));
-										chunk.setLength(0);
-									}
-									merged.add(item);
-								}
-							}
-							if (!chunk.isEmpty()) {
-								merged.add(Component.literal(chunk.toString()).withStyle(first.getStyle()));
-							}
-							i = j;
-							continue;
-						}
-					}
-				}
-			}
-			if (merged != null) {
-				merged.add(first);
-			}
-			i++;
-		}
-		return merged != null ? merged : siblings;
-	}
-
-	private @Nullable CommandLinkRule findCommandRule() {
-		for (ChatLinkRule rule : this.rules) {
-			if (rule instanceof CommandLinkRule commandRule) {
-				return commandRule;
-			}
-		}
-		return null;
-	}
-
 	private static boolean isMergeableCodeSpanLeaf(
 			Component node,
 			@Nullable TextColor nodeColor,
@@ -454,21 +346,11 @@ public final class ChatComponentTransformer {
 				&& CommandLinkRule.isCodeSpanColor(nodeColor, parentColor);
 	}
 
-	private static boolean isMergeablePlainTextLeaf(Component node, @Nullable TextColor parentColor) {
-		return node.getSiblings().isEmpty()
-				&& node.getContents() instanceof PlainTextContents
-				&& node.getStyle().getClickEvent() == null
-				&& !CommandLinkRule.isCodeSpanColor(node.getStyle().getColor(), parentColor);
-	}
-
 	private static boolean isPlainPlayerSpriteLeaf(Component node) {
 		return node.getSiblings().isEmpty()
 				&& node.getStyle().getClickEvent() == null
 				&& node.getContents() instanceof ObjectContents obj
 				&& obj.contents() instanceof PlayerSprite;
-	}
-
-	private record SpritePosition(int siblingIndex, int charOffset) {
 	}
 
 	private List<ChatLinkMatch> collectAndResolveMatches(String text, ChatLinkContext context) {

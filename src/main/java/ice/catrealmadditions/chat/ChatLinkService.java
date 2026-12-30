@@ -265,21 +265,33 @@ public final class ChatLinkService {
 	}
 
 	/**
-	 * Executes safe {@code /player show <name>} click events directly via
+	 * Executes safe {@code /player show <name>} and {@code /mail} click events directly via
 	 * {@link ClientPacketListener#sendCommand(String)} so vanilla's unattended command check
-	 * does not pop up a confirmation prompt for server-side plugin or Bedrock dot-prefix names.
+	 * does not pop up a confirmation prompt for player profiles or mail notifications.
 	 */
 	public static boolean handleDirectCommandClick(ClickEvent.RunCommand run, Minecraft client) {
 		if (!CatRealmServerTracker.isOnCatRealm() || !CatRealmConfig.get().chatLinks.enabled || client.player == null) {
 			return false;
 		}
-		String playerName = extractDirectPlayerShowTarget(run.command());
-		if (playerName == null) {
+		String directCommand = extractDirectCommand(run.command());
+		if (directCommand == null) {
 			return false;
 		}
 		client.gui.setScreen(null);
-		client.player.connection.sendCommand("player show " + playerName);
+		client.player.connection.sendCommand(directCommand);
 		return true;
+	}
+
+	static @Nullable String extractDirectCommand(@Nullable String command) {
+		if (command == null) {
+			return null;
+		}
+		String trimmed = command.trim();
+		if (trimmed.equalsIgnoreCase("/mail") || trimmed.equalsIgnoreCase("mail")) {
+			return "mail";
+		}
+		String playerName = extractDirectPlayerShowTarget(trimmed);
+		return playerName != null ? "player show " + playerName : null;
 	}
 
 	static @Nullable String extractDirectPlayerShowTarget(@Nullable String command) {
@@ -325,12 +337,13 @@ public final class ChatLinkService {
 				)
 		);
 
+		Style codeSpanStyle = Style.EMPTY.withColor(TextColor.fromRgb(0xBFBFBF));
 		Component sample1 = Component.literal("<nekofumi_yuyu> ").withStyle(ChatFormatting.WHITE)
-				.append(Component.literal("/to by nekofumi_yuyu").withStyle(ChatFormatting.GRAY))
+				.append(Component.literal("/to by nekofumi_yuyu").withStyle(codeSpanStyle))
 				.append(Component.literal(" | ").withStyle(ChatFormatting.DARK_GRAY))
-				.append(Component.literal("/menu").withStyle(ChatFormatting.GRAY))
+				.append(Component.literal("/menu").withStyle(codeSpanStyle))
 				.append(Component.literal(" | ").withStyle(ChatFormatting.DARK_GRAY))
-				.append(Component.literal("/guide plush").withStyle(ChatFormatting.GRAY));
+				.append(Component.literal("/guide plush").withStyle(codeSpanStyle));
 
 		Component sample2 = Component.literal("<MohDragon> hello .JakeMitten4510").withStyle(ChatFormatting.WHITE);
 

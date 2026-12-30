@@ -12,14 +12,13 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Matches CatRealm slash commands in chat text — CatRealm server-formatted backtick
- * code-span components (dimmed ~75% RGB such as {@code #BFBFBF} / {@code #BF3F3F}),
- * literal backtick-wrapped commands, and bare commands — renders them with a distinct
- * {@code >_ /command} chip style, and attaches a confirmation click event so every
- * command opens a confirmation screen before executing.
+ * Matches CatRealm slash commands in chat text — only CatRealm server-formatted backtick
+ * code-span components (dimmed ~75% RGB such as {@code #BFBFBF} / {@code #BF3F3F}) and
+ * literal backtick-wrapped commands — renders them with a distinct {@code >_ /command}
+ * chip style, and attaches a confirmation click event so every command opens a
+ * confirmation screen before executing.
  */
 public final class CommandLinkRule implements ChatLinkRule {
-	private static final int MAX_CANDIDATE_TOKENS = 5;
 	private static final int COLOR_TOLERANCE = 4;
 
 	/**
@@ -102,23 +101,19 @@ public final class CommandLinkRule implements ChatLinkRule {
 			return match != null ? List.of(match) : List.of();
 		}
 
-		if (text.indexOf('/') < 0) {
+		if (text.indexOf('`') < 0) {
 			return List.of();
 		}
 
 		List<ChatLinkMatch> matches = new ArrayList<>();
-		List<int[]> claimedRanges = new ArrayList<>();
 
-		// 1. Match backtick-wrapped commands first (e.g. `/mail pay Ice_CatBear`)
-		scanBacktickCommands(text, matches, claimedRanges);
-
-		// 2. Match bare commands outside backtick spans (e.g. /mail pay Ice_CatBear or /to by nekofumi_yuyu)
-		scanBareCommands(text, matches, claimedRanges);
+		// Match only literal backtick-wrapped commands (e.g. `/mail pay Ice_CatBear`).
+		scanBacktickCommands(text, matches);
 
 		return matches;
 	}
 
-	private static void scanBacktickCommands(String text, List<ChatLinkMatch> matches, List<int[]> claimedRanges) {
+	private static void scanBacktickCommands(String text, List<ChatLinkMatch> matches) {
 		int len = text.length();
 		int idx = 0;
 		while (idx < len) {
@@ -134,65 +129,8 @@ public final class CommandLinkRule implements ChatLinkRule {
 			CatRealmCommandPolicy.Evaluation eval = CatRealmCommandPolicy.evaluate(inside, true);
 			if (eval != null) {
 				matches.add(createMatch(open, close + 1, eval));
-				claimedRanges.add(new int[]{open, close + 1});
-				idx = close + 1;
-			} else {
-				idx = open + 1;
 			}
-		}
-	}
-
-	private static void scanBareCommands(String text, List<ChatLinkMatch> matches, List<int[]> claimedRanges) {
-		int len = text.length();
-		int idx = 0;
-
-		while (idx < len) {
-			int slash = text.indexOf('/', idx);
-			if (slash < 0 || slash + 1 >= len) {
-				break;
-			}
-			if (isInsideClaimed(slash, claimedRanges)) {
-				idx = slash + 1;
-				continue;
-			}
-			if (slash > 0 && isDisallowedBeforeSlash(text.charAt(slash - 1))) {
-				idx = slash + 1;
-				continue;
-			}
-			if (!isAsciiCommandStart(text.charAt(slash + 1))) {
-				idx = slash + 1;
-				continue;
-			}
-
-			List<TokenSpan> tokens = scanCandidateTokens(text, slash);
-			if (tokens.isEmpty()) {
-				idx = slash + 1;
-				continue;
-			}
-
-			CatRealmCommandPolicy.Evaluation matchedEval = null;
-			int matchedEnd = -1;
-			for (int count = tokens.size(); count >= 1; count--) {
-				int candidateEnd = tokens.get(count - 1).end();
-				if (overlapsClaimed(slash, candidateEnd, claimedRanges)) {
-					continue;
-				}
-				String candidate = text.substring(slash, candidateEnd);
-				CatRealmCommandPolicy.Evaluation eval = CatRealmCommandPolicy.evaluate(candidate, false);
-				if (eval != null) {
-					matchedEval = eval;
-					matchedEnd = candidateEnd;
-					break;
-				}
-			}
-
-			if (matchedEval != null) {
-				matches.add(createMatch(slash, matchedEnd, matchedEval));
-				claimedRanges.add(new int[]{slash, matchedEnd});
-				idx = matchedEnd;
-			} else {
-				idx = tokens.getFirst().end();
-			}
+			idx = close + 1;
 		}
 	}
 
@@ -211,87 +149,6 @@ public final class CommandLinkRule implements ChatLinkRule {
 		);
 	}
 
-	private static boolean isInsideClaimed(int index, List<int[]> claimedRanges) {
-		for (int[] range : claimedRanges) {
-			if (index >= range[0] && index < range[1]) {
-				return true;
-			}
-		}
-		return false;
-	}
-
-	private static boolean overlapsClaimed(int start, int end, List<int[]> claimedRanges) {
-		for (int[] range : claimedRanges) {
-			if (start < range[1] && end > range[0]) {
-				return true;
-			}
-		}
-		return false;
-	}
-
-	private static List<TokenSpan> scanCandidateTokens(String text, int slashIndex) {
-		List<TokenSpan> tokens = new ArrayList<>(MAX_CANDIDATE_TOKENS);
-		int len = text.length();
-		int pos = slashIndex + 1;
-
-		for (int count = 0; count < MAX_CANDIDATE_TOKENS && pos < len; count++) {
-			int tokenStart = pos;
-			while (pos < len && isCommandTokenChar(text.charAt(pos))) {
-				pos++;
-			}
-			int tokenEnd = trimTrailingPunctuation(text, tokenStart, pos);
-			if (tokenEnd <= tokenStart) {
-				break;
-			}
-			tokens.add(new TokenSpan(tokenStart, tokenEnd));
-
-			if (tokenEnd < pos) {
-				break;
-			}
-			if (pos >= len || !isHorizontalSpace(text.charAt(pos))) {
-				break;
-			}
-			while (pos < len && isHorizontalSpace(text.charAt(pos))) {
-				pos++;
-			}
-		}
-
-		return tokens;
-	}
-
-	private static int trimTrailingPunctuation(String text, int start, int end) {
-		int cur = end;
-		while (cur > start) {
-			char c = text.charAt(cur - 1);
-			if (c == '.' || c == ',' || c == ';' || c == '!' || c == '?' || c == ')' || c == ']'
-					|| c == '}' || c == '\'' || c == '"' || c == ':' || c == '`') {
-				cur--;
-			} else {
-				break;
-			}
-		}
-		return cur;
-	}
-
-	private static boolean isDisallowedBeforeSlash(char c) {
-		return Character.isLetterOrDigit(c) || c == '_' || c == '.' || c == ':' || c == '/' || c == '-';
-	}
-
-	private static boolean isAsciiCommandStart(char c) {
-		return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
-	}
-
-	private static boolean isCommandTokenChar(char c) {
-		return (c >= 'a' && c <= 'z')
-				|| (c >= 'A' && c <= 'Z')
-				|| (c >= '0' && c <= '9')
-				|| c == '_' || c == '-' || c == '.' || c == ',' || c == ':' || c == '~' || c == '@';
-	}
-
-	private static boolean isHorizontalSpace(char c) {
-		return c == ' ' || c == '\t';
-	}
-
 	private static HoverEvent buildHover(CatRealmCommandPolicy.Evaluation eval) {
 		MutableComponent tooltip = Component.empty()
 				.append(ChatLinkIcons.actionHint(
@@ -306,8 +163,5 @@ public final class CommandLinkRule implements ChatLinkRule {
 							.withStyle(ChatFormatting.YELLOW));
 		}
 		return new HoverEvent.ShowText(tooltip);
-	}
-
-	private record TokenSpan(int start, int end) {
 	}
 }

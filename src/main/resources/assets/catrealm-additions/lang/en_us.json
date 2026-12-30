@@ -89,7 +89,7 @@
   "gui.catrealm-additions.config.chat_links.enabled": "Enable Chat Shortcuts",
   "gui.catrealm-additions.config.chat_links.enabled.tooltip": "Automatically turn commands, player names, and mail notifications in CatRealm chat into clickable shortcuts without overwriting existing server click events.",
   "gui.catrealm-additions.config.chat_links.commands": "Clickable Commands",
-  "gui.catrealm-additions.config.chat_links.commands.tooltip": "Detect CatRealm commands in chat (e.g. /to by, /menu, /shop); clicking always opens a confirmation screen before executing.",
+  "gui.catrealm-additions.config.chat_links.commands.tooltip": "Only detect backtick-wrapped slash commands in chat (e.g. `/to by`, `/menu`, `/shop`); clicking always opens a confirmation screen before executing.",
   "gui.catrealm-additions.config.chat_links.players": "Clickable Player Names",
   "gui.catrealm-additions.config.chat_links.players.tooltip": "Click player names or known friend nicknames in chat to open their player status GUI (/player show).",
   "gui.catrealm-additions.config.chat_links.player_uuid": "Show Player UUID on Hover",

@@ -83,31 +83,71 @@ class ChatComponentTransformerTest {
 	}
 
 	@Test
-	void commandLinksAlwaysUseConfirmCustomClickEventAndCommandChipDisplay() {
+	void onlyBacktickCommandsAreRecognizedAndBareCommandsAreIgnored() {
 		CatRealmConfig.ChatLinksConfig cfg = new CatRealmConfig.ChatLinksConfig();
-		Component input = Component.literal("可以輸入 /to by nekofumi_yuyu 過來看看！");
-		Component output = TRANSFORMER.transform(input, ChatLinkContext.create(cfg, input.getString(), samplePlayers()));
 
-		assertEquals("可以輸入 " + ChatLinkIcons.COMMAND_GLYPH + " /to by nekofumi_yuyu 過來看看！", output.getString());
-		List<LeafSpan> leaves = collectLeaves(output, Style.EMPTY);
+		// Bare commands in plain chat (white or vanilla gray) must not be recognized
+		Component bareWhite = Component.literal("<billy_07806> /fishing quit").withStyle(ChatFormatting.WHITE);
+		Component bareWhiteOut = TRANSFORMER.transform(bareWhite, ChatLinkContext.create(cfg, bareWhite.getString(), samplePlayers()));
+		assertEquals("<billy_07806> /fishing quit", bareWhiteOut.getString());
+		assertTrue(collectLeaves(bareWhiteOut, Style.EMPTY).stream()
+				.filter(s -> s.text().contains("/fishing quit"))
+				.allMatch(s -> s.style().getClickEvent() == null));
 
-		LeafSpan cmdSpan = leaves.stream()
+		Component bareGray = Component.literal("可以輸入 /to by nekofumi_yuyu 過來看看！").withStyle(ChatFormatting.GRAY);
+		Component bareGrayOut = TRANSFORMER.transform(bareGray, ChatLinkContext.create(cfg, bareGray.getString(), samplePlayers()));
+		assertFalse(bareGrayOut.getString().contains(ChatLinkIcons.COMMAND_GLYPH));
+		assertTrue(collectLeaves(bareGrayOut, Style.EMPTY).stream()
+				.noneMatch(s -> s.style().getClickEvent() instanceof ClickEvent.Custom));
+
+		// Text between two non-command backtick spans must not be mispaired as a command
+		Component separateSpans = Component.literal("`hello` /menu `world`");
+		Component separateOut = TRANSFORMER.transform(separateSpans, ChatLinkContext.create(cfg, separateSpans.getString(), samplePlayers()));
+		assertFalse(separateOut.getString().contains(ChatLinkIcons.COMMAND_GLYPH));
+		assertTrue(collectLeaves(separateOut, Style.EMPTY).stream().noneMatch(s -> s.style().getClickEvent() != null));
+
+		// Literal backtick-wrapped command is recognized with confirm click event
+		Component literalInput = Component.literal("可以輸入 `/to by nekofumi_yuyu` 過來看看！");
+		Component literalOutput = TRANSFORMER.transform(literalInput, ChatLinkContext.create(cfg, literalInput.getString(), samplePlayers()));
+		assertEquals("可以輸入 " + ChatLinkIcons.COMMAND_GLYPH + " /to by nekofumi_yuyu 過來看看！", literalOutput.getString());
+		LeafSpan cmdSpan = collectLeaves(literalOutput, Style.EMPTY).stream()
 				.filter(s -> s.text().equals(" /to by nekofumi_yuyu"))
 				.findFirst()
 				.orElseThrow();
-
 		ClickEvent.Custom custom = assertInstanceOf(ClickEvent.Custom.class, cmdSpan.style().getClickEvent());
 		assertEquals(ChatLinkService.CONFIRM_COMMAND_ID, custom.id());
 		assertTrue(custom.payload().isPresent());
 		assertEquals("/to by nekofumi_yuyu", assertInstanceOf(StringTag.class, custom.payload().get()).value());
+
+		// Server-rendered dimmed gray (#BFBFBF) backtick code span is recognized with confirm click event
+		Component codeSpanInput = Component.empty().withStyle(ChatFormatting.WHITE)
+				.append(Component.literal("<billy_07806> "))
+				.append(Component.literal("/fishing quit").withStyle(Style.EMPTY.withColor(TextColor.fromRgb(0xBFBFBF))));
+		Component codeSpanOutput = TRANSFORMER.transform(codeSpanInput, ChatLinkContext.create(cfg, codeSpanInput.getString(), samplePlayers()));
+		assertEquals("<billy_07806> " + ChatLinkIcons.COMMAND_GLYPH + " /fishing quit", codeSpanOutput.getString());
+		LeafSpan fishingSpan = collectLeaves(codeSpanOutput, Style.EMPTY).stream()
+				.filter(s -> s.text().equals(" /fishing quit"))
+				.findFirst()
+				.orElseThrow();
+		ClickEvent.Custom fishingClick = assertInstanceOf(ClickEvent.Custom.class, fishingSpan.style().getClickEvent());
+		assertEquals(ChatLinkService.CONFIRM_COMMAND_ID, fishingClick.id());
+		assertEquals("/fishing quit", assertInstanceOf(StringTag.class, fishingClick.payload().orElseThrow()).value());
 	}
 
 	@Test
-	void mailPayCommandWithOrWithoutBackticksIsNotHijackedByPlayerRule() {
+	void mailPayCommandWithBackticksOrCodeSpanIsNotHijackedByPlayerRule() {
 		CatRealmConfig.ChatLinksConfig cfg = new CatRealmConfig.ChatLinksConfig();
 
-		// Case 1: Server already stripped backticks and rendered in red
-		Component redCommand = Component.literal("/mail pay Ice_CatBear").withStyle(ChatFormatting.RED);
+		// Case 1: Plain red command without backticks is ignored as a command
+		Component plainRedCommand = Component.literal("/mail pay Ice_CatBear").withStyle(ChatFormatting.RED);
+		Component plainRedOut = TRANSFORMER.transform(plainRedCommand, ChatLinkContext.create(cfg, plainRedCommand.getString(), samplePlayers()));
+		assertFalse(plainRedOut.getString().contains(ChatLinkIcons.COMMAND_GLYPH));
+		assertTrue(collectLeaves(plainRedOut, Style.EMPTY).stream()
+				.noneMatch(s -> s.style().getClickEvent() instanceof ClickEvent.Custom));
+
+		// Case 2: Server stripped backticks and rendered in dimmed red (#BF3F3F)
+		Component redCommand = Component.literal("/mail pay Ice_CatBear")
+				.withStyle(Style.EMPTY.withColor(TextColor.fromRgb(0xBF3F3F)));
 		Component redOut = TRANSFORMER.transform(redCommand, ChatLinkContext.create(cfg, redCommand.getString(), samplePlayers()));
 		assertEquals(ChatLinkIcons.COMMAND_GLYPH + " /mail pay Ice_CatBear", redOut.getString());
 		List<LeafSpan> redLeaves = collectLeaves(redOut, Style.EMPTY);
@@ -119,7 +159,7 @@ class ChatComponentTransformerTest {
 		ClickEvent.Custom redClick = assertInstanceOf(ClickEvent.Custom.class, redCmdLeaf.style().getClickEvent());
 		assertEquals("/mail pay Ice_CatBear", assertInstanceOf(StringTag.class, redClick.payload().orElseThrow()).value());
 
-		// Case 2: Literal backtick-wrapped command in chat
+		// Case 3: Literal backtick-wrapped command in chat
 		Component backtickCommand = Component.literal("請執行 `/mail pay Ice_CatBear` 付款");
 		Component btOut = TRANSFORMER.transform(backtickCommand, ChatLinkContext.create(cfg, backtickCommand.getString(), samplePlayers()));
 		assertEquals("請執行 " + ChatLinkIcons.COMMAND_GLYPH + " /mail pay Ice_CatBear 付款", btOut.getString());
@@ -300,12 +340,12 @@ class ChatComponentTransformerTest {
 		CatRealmConfig.ChatLinksConfig cfg = new CatRealmConfig.ChatLinksConfig();
 
 		// Gateway friend nickname
-		Component nickWhisper = Component.literal("[M] <我> → <\uE100AAAAAAAAAA> hello /menu");
+		Component nickWhisper = Component.literal("[M] <我> → <\uE100AAAAAAAAAA> hello `/menu`");
 		Component nickOut = TRANSFORMER.transform(nickWhisper, ChatLinkContext.create(cfg, nickWhisper.getString(), samplePlayers()));
 		LeafSpan nickResend = findGlyphLeaf(nickOut, ChatLinkIcons.RESEND_GLYPH);
 		ClickEvent.SuggestCommand nickSuggest = assertInstanceOf(ClickEvent.SuggestCommand.class, nickResend.style().getClickEvent());
 		assertEquals("/msg Ice_CatBear ", nickSuggest.command());
-		// Command inside the whisper body still works
+		// Backtick command inside the whisper body still works
 		assertTrue(collectLeaves(nickOut, Style.EMPTY).stream()
 				.anyMatch(s -> s.style().getClickEvent() instanceof ClickEvent.Custom));
 
@@ -453,7 +493,7 @@ class ChatComponentTransformerTest {
 		Component myCompassHover = Component.translatable("myfriends.chat.whisper", "/msg MohDragon ")
 				.withStyle(ChatFormatting.GRAY);
 		Component wrappedChat = Component.empty()
-				.append(Component.literal("<MohDragon> 請輸入 /to by nekofumi_yuyu 找我"))
+				.append(Component.literal("<MohDragon> 請輸入 `/to by nekofumi_yuyu` 找我"))
 				.withStyle(style -> style
 						.withClickEvent(new ClickEvent.SuggestCommand("/msg MohDragon "))
 						.withHoverEvent(new HoverEvent.ShowText(myCompassHover)));
@@ -530,13 +570,18 @@ class ChatComponentTransformerTest {
 		assertEquals(ChatLinkIcons.LEFT_CLICK_GLYPH + " gui.catrealm-additions.chat_links.hover.player_action", lines[0]);
 		assertEquals(ChatLinkIcons.COMMAND_GLYPH + " /player show Ice_CatBear", lines[1]);
 
-		// Direct player-show click extractor accepts safe /player show targets only
+		// Direct player-show and mail click extractors bypass vanilla's confirmation screen safely
 		assertEquals("Ice_CatBear", ChatLinkService.extractDirectPlayerShowTarget("/player show Ice_CatBear"));
 		assertEquals(".catniplive", ChatLinkService.extractDirectPlayerShowTarget("player show .catniplive"));
 		assertEquals(".EyedKnot6060", ChatLinkService.extractDirectPlayerShowTarget("/player show .EyedKnot6060"));
 		assertEquals(null, ChatLinkService.extractDirectPlayerShowTarget("/mail"));
 		assertEquals(null, ChatLinkService.extractDirectPlayerShowTarget("/player show Ice_CatBear extra"));
 		assertEquals(null, ChatLinkService.extractDirectPlayerShowTarget("/player rank Ice_CatBear"));
+		assertEquals("mail", ChatLinkService.extractDirectCommand("/mail"));
+		assertEquals("mail", ChatLinkService.extractDirectCommand("mail"));
+		assertEquals("player show Ice_CatBear", ChatLinkService.extractDirectCommand("/player show Ice_CatBear"));
+		assertEquals(null, ChatLinkService.extractDirectCommand("/mail pay Ice_CatBear"));
+		assertEquals(null, ChatLinkService.extractDirectCommand("/fishing quit"));
 	}
 
 	@Test
@@ -731,7 +776,7 @@ class ChatComponentTransformerTest {
 				assertInstanceOf(StringTag.class,
 						assertInstanceOf(ClickEvent.Custom.class, parentCmdLeaf.style().getClickEvent()).payload().orElseThrow()).value());
 
-		// 3. Bare (non-code-span) command split by PlayerSprite, with an unrelated PlayerSprite preserved earlier
+		// 3. Bare (non-code-span) command split by PlayerSprite must NOT be turned into a command chip
 		Component bareSplit = Component.empty()
 				.append(Component.literal("找 "))
 				.append(Component.object(new PlayerSprite(ResolvableProfile.createUnresolved("MohDragon"), true))
@@ -741,15 +786,8 @@ class ChatComponentTransformerTest {
 						.withStyle(ChatFormatting.WHITE))
 				.append(Component.literal("Ice_CatBear 1 謝謝"));
 		Component bareOut = TRANSFORMER.transform(bareSplit, ChatLinkContext.create(cfg, bareSplit.getString(), samplePlayers()));
-		List<LeafSpan> bareLeaves = collectLeaves(bareOut, Style.EMPTY);
-		LeafSpan bareCmdLeaf = bareLeaves.stream()
-				.filter(s -> s.text().equals(" /mail pay Ice_CatBear 1"))
-				.findFirst()
-				.orElseThrow(() -> new AssertionError("Expected bare /mail pay Ice_CatBear 1 chip, got: " + bareOut.getString()));
-		assertEquals("/mail pay Ice_CatBear 1",
-				assertInstanceOf(StringTag.class,
-						assertInstanceOf(ClickEvent.Custom.class, bareCmdLeaf.style().getClickEvent()).payload().orElseThrow()).value());
-		assertEquals(1, countPlayerSprites(bareOut), "Unrelated PlayerSprite before MohDragon must be preserved");
+		assertFalse(bareOut.getString().contains(ChatLinkIcons.COMMAND_GLYPH));
+		assertEquals(2, countPlayerSprites(bareOut), "PlayerSprites outside code spans must be preserved");
 
 		// 4. Non-command dimmed code span with PlayerSprite must preserve the PlayerSprite
 		Component nonCmdCodeSpan = Component.empty()
