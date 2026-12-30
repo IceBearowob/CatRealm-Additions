@@ -35,6 +35,24 @@
 			"chars": [
 				"\uE004"
 			]
+		},
+		{
+			"type": "bitmap",
+			"file": "catrealm-additions:font/mouse_left.png",
+			"ascent": 7,
+			"height": 8,
+			"chars": [
+				"\uE005"
+			]
+		},
+		{
+			"type": "bitmap",
+			"file": "catrealm-additions:font/mouse_right.png",
+			"ascent": 7,
+			"height": 8,
+			"chars": [
+				"\uE006"
+			]
 		}
 	]
 }

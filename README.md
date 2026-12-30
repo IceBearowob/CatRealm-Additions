@@ -42,9 +42,12 @@
 - 於原版「選項 → 音樂與音效」新增「貓域音樂」與「貓域音效」獨立滑桿，不更動原版 `options.txt` 或其他伺服器音效。
 - 提供 `/cradd music` 指令瀏覽、篩選、播放與停止資源包內的貓域音樂（播放時自動停止衝突的原版與伺服器 BGM）。
 
+### 介面增強（寄信左右鍵快速編輯）
+- 在貓域 54 格寄信介面中，將標題／內文按鈕改為 **左鍵直接編輯標題、右鍵直接編輯內文**，並自動略過中間的「選擇操作」選單（編輯完成或按 `Esc` 返回時亦直接回到寄信介面）；滑鼠懸停提示同步改為左右鍵操作說明。
+
 ## 支援伺服器
 
-連線型功能（SpecialSync、EmojiSync、ChatLinks、Jade／Xaero 雷達與伺服器音效分流）僅於貓域伺服器及其子網域節點（`catrealm.net`、`*.catrealm.net`）啟用；Wiki 思索／總目錄與 `/cradd music` 離線亦可正常使用。
+連線型功能（SpecialSync、EmojiSync、ChatLinks、寄信介面增強、Jade／Xaero 雷達與伺服器音效分流）僅於貓域伺服器及其子網域節點（`catrealm.net`、`*.catrealm.net`）啟用；Wiki 思索／總目錄與 `/cradd music` 離線亦可正常使用。
 
 ## 開發建置需求
 

@@ -4,8 +4,10 @@
 	"plugin": "ice.catrealmadditions.mixin.CatRealmMixinPlugin",
 	"compatibilityLevel": "JAVA_25",
 	"client": [
+		"AbstractContainerScreenMixin",
 		"ChatComponentMixin",
 		"ChatScreenMixin",
+		"ClientCommonPacketListenerImplMixin",
 		"ClientPacketListenerMixin",
 		"CreativeModeTabAccessor",
 		"CreativeModeTabsAccessor",

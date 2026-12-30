@@ -20,6 +20,8 @@ public final class ChatLinkIcons {
 	public static final String COMMAND_GLYPH = "\uE002";
 	public static final String RESEND_GLYPH = "\uE003";
 	public static final String REPLY_GLYPH = "\uE004";
+	public static final String MOUSE_LEFT_GLYPH = "\uE005";
+	public static final String MOUSE_RIGHT_GLYPH = "\uE006";
 	private static final TextColor RESEND_ICON_COLOR = TextColor.fromRgb(0x5B5B5B);
 	private static final TextColor REPLY_ICON_COLOR = TextColor.fromRgb(0x1970B6);
 
@@ -29,6 +31,16 @@ public final class ChatLinkIcons {
 	public static MutableComponent leftClickIcon() {
 		return Component.literal(LEFT_CLICK_GLYPH)
 				.withStyle(Style.EMPTY.withFont(ICON_FONT).withColor(ChatFormatting.WHITE));
+	}
+
+	public static MutableComponent mouseLeftIcon() {
+		return Component.literal(MOUSE_LEFT_GLYPH)
+				.withStyle(Style.EMPTY.withFont(ICON_FONT).withColor(ChatFormatting.WHITE).withItalic(false));
+	}
+
+	public static MutableComponent mouseRightIcon() {
+		return Component.literal(MOUSE_RIGHT_GLYPH)
+				.withStyle(Style.EMPTY.withFont(ICON_FONT).withColor(ChatFormatting.WHITE).withItalic(false));
 	}
 
 	public static MutableComponent commandIcon() {

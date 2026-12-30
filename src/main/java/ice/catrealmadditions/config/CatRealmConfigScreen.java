@@ -76,6 +76,7 @@ public final class CatRealmConfigScreen extends Screen {
 	private @Nullable CycleButton<Boolean> chatPlayerHeadsBtn;
 	private @Nullable CycleButton<Boolean> chatMailLinksBtn;
 	private @Nullable CycleButton<Boolean> chatWhisperReplyBtn;
+	private @Nullable CycleButton<Boolean> guiMailComposeSplitClickBtn;
 	private @Nullable CycleButton<Boolean> mobHudEnabledBtn;
 	private @Nullable CycleButton<Boolean> mobHudBlocksBtn;
 	private @Nullable IntSlider mobHudRefreshSlider;
@@ -468,6 +469,16 @@ public final class CatRealmConfigScreen extends Screen {
 		list.addRow(new PairRow(this.chatPlayerLinksBtn, this.chatPlayerUuidBtn));
 		list.addRow(new PairRow(this.chatMailLinksBtn, this.chatWhisperReplyBtn));
 		list.addRow(new PairRow(this.chatPlayerHeadsBtn, null));
+
+		list.addRow(headerEntry(Component.translatable("gui.catrealm-additions.config.section.gui")
+				.withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD)));
+		this.guiMailComposeSplitClickBtn = toggle(
+				"gui.catrealm-additions.config.gui.mail_compose_split_click",
+				"gui.catrealm-additions.config.gui.mail_compose_split_click.tooltip",
+				this.draft.gui.mailComposeSplitClick,
+				val -> this.draft.gui.mailComposeSplitClick = val
+		);
+		list.addRow(new PairRow(this.guiMailComposeSplitClickBtn, null));
 	}
 
 	private void populateJadeTab(ConfigList list) {

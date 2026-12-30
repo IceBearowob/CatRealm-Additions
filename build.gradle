@@ -81,6 +81,12 @@ processResources {
 	filesMatching("fabric.mod.json") {
 		expand "version": version
 	}
+
+	// Copy zh_tw.json as en_us.json so non-zh_tw Minecraft clients fall back to Traditional Chinese instead of raw keys.
+	from("src/main/resources/assets/catrealm-additions/lang/zh_tw.json") {
+		into "assets/catrealm-additions/lang"
+		rename { "en_us.json" }
+	}
 }
 
 tasks.withType(JavaCompile).configureEach {

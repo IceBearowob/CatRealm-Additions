@@ -247,6 +247,9 @@ public final class CatRealmCommands {
 						+ " / 貓域音效 " + Math.round(soundCfg.sfxVolume * 100.0) + "%"
 						+ (manualTrack != null ? " / 手動播放中: " + manualTrack.getPath() : "")
 		).withStyle(ChatFormatting.GRAY));
+		source.sendFeedback(Component.literal(
+				" - 介面增強: 寄信左右鍵編輯 " + (CatRealmConfig.get().gui.mailComposeSplitClick ? "開" : "關")
+		).withStyle(ChatFormatting.GRAY));
 		return 1;
 	}
 

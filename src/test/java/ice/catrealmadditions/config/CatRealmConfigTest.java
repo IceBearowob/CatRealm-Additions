@@ -42,6 +42,7 @@ class CatRealmConfigTest {
 		assertFalse(config.wiki.skipPonderAnimation);
 		assertEquals(1.0, config.sound.musicVolume);
 		assertEquals(1.0, config.sound.sfxVolume);
+		assertTrue(config.gui.mailComposeSplitClick);
 	}
 
 	@Test
@@ -53,6 +54,7 @@ class CatRealmConfigTest {
 		config.xaeroRadar = null;
 		config.wiki = null;
 		config.sound = null;
+		config.gui = null;
 		config.emojiSync.splitSendIntervalMs = 99999;
 		config.emojiSync.maxRecentEmojis = -5;
 		config.sanitize();
@@ -79,6 +81,7 @@ class CatRealmConfigTest {
 		assertFalse(config.wiki.skipPonderAnimation);
 		assertEquals(1.0, config.sound.musicVolume);
 		assertEquals(1.0, config.sound.sfxVolume);
+		assertTrue(config.gui.mailComposeSplitClick);
 		assertEquals(10000, config.emojiSync.splitSendIntervalMs);
 		assertEquals(0, config.emojiSync.maxRecentEmojis);
 
@@ -164,6 +167,7 @@ class CatRealmConfigTest {
 		draft.wiki.skipPonderAnimation = true;
 		draft.sound.musicVolume = 0.25;
 		draft.sound.sfxVolume = 0.6;
+		draft.gui.mailComposeSplitClick = false;
 
 		assertTrue(original.specialSync.enabled);
 		assertEquals(24, original.emojiSync.maxRecentEmojis);
@@ -186,5 +190,6 @@ class CatRealmConfigTest {
 		assertFalse(original.wiki.skipPonderAnimation);
 		assertEquals(1.0, original.sound.musicVolume);
 		assertEquals(1.0, original.sound.sfxVolume);
+		assertTrue(original.gui.mailComposeSplitClick);
 	}
 }

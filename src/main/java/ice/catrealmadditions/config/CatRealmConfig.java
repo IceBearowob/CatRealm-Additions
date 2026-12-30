@@ -7,6 +7,7 @@ import ice.catrealmadditions.CatRealmAdditionsClient;
 import ice.catrealmadditions.compat.ModCompat;
 import ice.catrealmadditions.emoji.EmojiSyncManager;
 import ice.catrealmadditions.gateway.CatRealmGatewayBridge;
+import ice.catrealmadditions.gui.MailComposeGuiEnhancer;
 import ice.catrealmadditions.mobhud.CatRealmMobLookService;
 import ice.catrealmadditions.mobhud.CatRealmRadarMobService;
 import ice.catrealmadditions.sound.CatRealmSoundRouter;
@@ -37,6 +38,7 @@ public final class CatRealmConfig {
 	public XaeroRadarConfig xaeroRadar = new XaeroRadarConfig();
 	public WikiConfig wiki = new WikiConfig();
 	public SoundConfig sound = new SoundConfig();
+	public GuiConfig gui = new GuiConfig();
 
 	public static final class SpecialSyncConfig {
 		public boolean enabled = true;
@@ -158,6 +160,16 @@ public final class CatRealmConfig {
 		}
 	}
 
+	public static final class GuiConfig {
+		public boolean mailComposeSplitClick = true;
+
+		public GuiConfig copy() {
+			GuiConfig copy = new GuiConfig();
+			copy.mailComposeSplitClick = mailComposeSplitClick;
+			return copy;
+		}
+	}
+
 	public static CatRealmConfig get() {
 		return instance;
 	}
@@ -175,6 +187,7 @@ public final class CatRealmConfig {
 		copy.xaeroRadar = xaeroRadar != null ? xaeroRadar.copy() : new XaeroRadarConfig();
 		copy.wiki = wiki != null ? wiki.copy() : new WikiConfig();
 		copy.sound = sound != null ? sound.copy() : new SoundConfig();
+		copy.gui = gui != null ? gui.copy() : new GuiConfig();
 		copy.sanitize();
 		return copy;
 	}
@@ -301,6 +314,10 @@ public final class CatRealmConfig {
 				|| previous.sound.sfxVolume != current.sound.sfxVolume) {
 			CatRealmSoundRouter.refreshVolumes();
 		}
+
+		if (previous.gui.mailComposeSplitClick && !current.gui.mailComposeSplitClick) {
+			MailComposeGuiEnhancer.clearState();
+		}
 	}
 
 	public void sanitize() {
@@ -324,6 +341,9 @@ public final class CatRealmConfig {
 		}
 		if (sound == null) {
 			sound = new SoundConfig();
+		}
+		if (gui == null) {
+			gui = new GuiConfig();
 		}
 		emojiSync.splitSendIntervalMs = Math.clamp(emojiSync.splitSendIntervalMs, 0, 10000);
 		emojiSync.maxRecentEmojis = Math.clamp(emojiSync.maxRecentEmojis, 0, 128);
