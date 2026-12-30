@@ -1,0 +1,16 @@
+loom {
+	mods {
+		"catrealm-tools" {
+			sourceSet sourceSets.main
+		}
+	}
+}
+
+dependencies {
+	compileOnly project(':core')
+	compileOnly "com.terraformersmc:modmenu:${rootProject.property('modmenu_version')}"
+
+	include project(':additions')
+	include project(':sync')
+	include project(path: ':wiki', configuration: 'bundledJar')
+}

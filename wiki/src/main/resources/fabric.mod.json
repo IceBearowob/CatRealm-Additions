@@ -1,0 +1,34 @@
+{
+	"schemaVersion": 1,
+	"id": "catrealm-wiki",
+	"version": "${version}",
+	"name": "CatRealm Wiki",
+	"description": "貓域伺服器遊戲內 Ponder Wiki、生物與物品總目錄、合成表及招式影片預覽模組",
+	"authors": [
+		"IceBear"
+	],
+	"license": "All-Rights-Reserved",
+	"icon": "assets/catrealm-wiki/icon.png",
+	"environment": "client",
+	"entrypoints": {
+		"client": [
+			"ice.catrealmwiki.CatRealmWikiClient"
+		],
+		"modmenu": [
+			"ice.catrealmwiki.config.CatRealmWikiModMenu"
+		]
+	},
+	"custom": {
+		"modmenu": {
+			"parent": "catrealm-tools"
+		}
+	},
+	"depends": {
+		"fabricloader": ">=0.20.1",
+		"minecraft": "~26.4.1",
+		"java": ">=25",
+		"fabric-api": "*",
+		"catrealm_gateway": ">=26.12.1",
+		"catrealm-core": ">=1.0.0"
+	}
+}

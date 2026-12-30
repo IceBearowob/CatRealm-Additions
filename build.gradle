@@ -1,134 +1,97 @@
 plugins {
-	id 'net.fabricmc.fabric-loom' version "${loom_version}"
-	id 'com.gradleup.shadow' version '9.6.1'
+	id 'base'
+	id 'net.fabricmc.fabric-loom' version "${loom_version}" apply false
+	id 'com.gradleup.shadow' version '9.6.1' apply false
 }
 
-repositories {
-	mavenCentral()
-	// Local flatDir repository for bundled CatrealmGateway mod JAR
-	flatDir {
-		dirs projectDir, 'libs'
+subprojects {
+	apply plugin: 'net.fabricmc.fabric-loom'
+
+	group = rootProject.property('maven_group')
+	version = project.property('mod_version')
+
+	base {
+		archivesName = project.property('archives_base_name')
 	}
-	maven {
-		name = 'TerraformersMC'
-		url = 'https://maven.terraformersmc.com/releases/'
-	}
-	exclusiveContent {
-		forRepository {
-			maven {
-				name = 'Modrinth'
-				url = 'https://api.modrinth.com/maven'
+
+	repositories {
+		mavenCentral()
+		// Local flatDir repository for bundled CatrealmGateway mod JAR
+		flatDir {
+			dirs rootProject.projectDir, rootProject.file('libs')
+		}
+		maven {
+			name = 'TerraformersMC'
+			url = 'https://maven.terraformersmc.com/releases/'
+		}
+		exclusiveContent {
+			forRepository {
+				maven {
+					name = 'Modrinth'
+					url = 'https://api.modrinth.com/maven'
+				}
+			}
+			filter {
+				includeGroup 'maven.modrinth'
 			}
 		}
-		filter {
-			includeGroup 'maven.modrinth'
+	}
+
+	dependencies {
+		minecraft "com.mojang:minecraft:${rootProject.property('minecraft_version')}"
+		implementation "net.fabricmc:fabric-loader:${rootProject.property('loader_version')}"
+		implementation "net.fabricmc.fabric-api:fabric-api:${rootProject.property('fabric_api_version')}"
+
+		testImplementation platform('org.junit:junit-bom:5.12.2')
+		testImplementation 'org.junit.jupiter:junit-jupiter'
+		testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+	}
+
+	test {
+		useJUnitPlatform()
+	}
+
+	processResources {
+		def modVersion = project.version
+		inputs.property 'version', modVersion
+
+		filesMatching('fabric.mod.json') {
+			expand 'version': modVersion
+		}
+	}
+
+	tasks.withType(JavaCompile).configureEach {
+		it.options.release = 25
+	}
+
+	java {
+		withSourcesJar()
+		sourceCompatibility = JavaVersion.VERSION_25
+		targetCompatibility = JavaVersion.VERSION_25
+	}
+
+	jar {
+		def archiveName = project.property('archives_base_name')
+		inputs.property 'archivesBaseName', archiveName
+
+		from(rootProject.file('LICENSE')) {
+			rename { "${it}_${archiveName}" }
 		}
 	}
 }
 
-loom {
-	mods {
-		"catrealm-additions" {
-			sourceSet sourceSets.main
-		}
-	}
+evaluationDependsOnChildren()
+
+tasks.register('collectJars', Sync) {
+	group = 'build'
+	description = 'Collects all publishable CatRealm mod JARs into root build/libs.'
+	from project(':additions').tasks.named('jar')
+	from project(':sync').tasks.named('jar')
+	from project(':wiki').tasks.named('shadowJar')
+	from project(':tools').tasks.named('jar')
+	into layout.buildDirectory.dir('libs')
 }
 
-configurations {
-	shade
-}
-
-dependencies {
-	// To change the versions see the gradle.properties file
-	minecraft "com.mojang:minecraft:${project.minecraft_version}"
-	implementation "net.fabricmc:fabric-loader:${project.loader_version}"
-
-	// Fabric API. This is technically optional, but you probably want it anyway.
-	implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
-
-	// CatrealmGateway mod jar (bundled via Fabric Jar-in-Jar)
-	implementation "cat.realm:CatrealmGateway:${project.catrealm_gateway_version}"
-	include "cat.realm:CatrealmGateway:${project.catrealm_gateway_version}"
-
-	// Pure-Java H.264 Baseline MP4 decoder (minimized & relocated via Shadow)
-	implementation "org.jcodec:jcodec:${project.jcodec_version}"
-	shade("org.jcodec:jcodec:${project.jcodec_version}") {
-		transitive = false
-	}
-
-	// Optional Mod Menu integration (compile-only soft dependency)
-	compileOnly "com.terraformersmc:modmenu:${project.modmenu_version}"
-
-	// Optional Jade HUD integration (compile-only soft dependency)
-	compileOnly "maven.modrinth:jade:${project.jade_version}"
-
-	// Optional Xaero's Minimap radar integration (compile-only soft dependency)
-	compileOnly "maven.modrinth:xaeros-minimap:${project.xaeros_minimap_version}"
-
-	testImplementation platform('org.junit:junit-bom:5.12.2')
-	testImplementation 'org.junit.jupiter:junit-jupiter'
-	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
-}
-
-test {
-	useJUnitPlatform()
-}
-
-processResources {
-	def version = project.version
-	inputs.property "version", version
-
-	filesMatching("fabric.mod.json") {
-		expand "version": version
-	}
-
-	// Copy zh_tw.json as en_us.json so non-zh_tw Minecraft clients fall back to Traditional Chinese instead of raw keys.
-	from("src/main/resources/assets/catrealm-additions/lang/zh_tw.json") {
-		into "assets/catrealm-additions/lang"
-		rename { "en_us.json" }
-	}
-}
-
-tasks.withType(JavaCompile).configureEach {
-	it.options.release = 25
-}
-
-java {
-	// Loom will automatically attach sourcesJar to a RemapSourcesJar task and to the "build" task
-	// if it is present.
-	// If you remove this line, sources will not be generated.
-	withSourcesJar()
-
-	sourceCompatibility = JavaVersion.VERSION_25
-	targetCompatibility = JavaVersion.VERSION_25
-}
-
-jar {
-	archiveClassifier = 'dev-slim'
-	def projectName = project.name
-	inputs.property "projectName", projectName
-
-	from("LICENSE") {
-		rename { "${it}_$projectName"}
-	}
-}
-
-shadowJar {
-	dependsOn tasks.jar
-	archiveClassifier = ''
-	configurations = [project.configurations.shade]
-	duplicatesStrategy = DuplicatesStrategy.EXCLUDE
-
-	// Replace default mainSpec sourcePaths with Loom's jar so patched fabric.mod.json,
-	// META-INF/jars/* (CatrealmGateway), and LICENSE stay intact while keeping Shadow's dependency spec
-	mainSpec.sourcePaths.clear()
-	from(zipTree(tasks.jar.archiveFile))
-
-	minimize()
-	relocate 'org.jcodec', 'ice.catrealmadditions.shaded.jcodec'
-	exclude 'META-INF/maven/**'
-}
-
-assemble {
-	dependsOn tasks.shadowJar
+tasks.named('assemble') {
+	dependsOn tasks.named('collectJars')
 }

@@ -1,0 +1,40 @@
+{
+	"schemaVersion": 1,
+	"id": "catrealm-sync",
+	"version": "${version}",
+	"name": "CatRealm Sync",
+	"description": "貓域伺服器創造物品欄、表情與貼圖、Jade 生物與方塊顯示及 Xaero 小地圖雷達同步模組",
+	"authors": [
+		"IceBear"
+	],
+	"license": "All-Rights-Reserved",
+	"icon": "assets/catrealm-sync/icon.png",
+	"environment": "client",
+	"entrypoints": {
+		"client": [
+			"ice.catrealmsync.CatRealmSyncClient"
+		],
+		"modmenu": [
+			"ice.catrealmsync.config.CatRealmSyncModMenu"
+		],
+		"jade": [
+			"ice.catrealmsync.compat.jade.CatRealmJadePlugin"
+		]
+	},
+	"mixins": [
+		"catrealm-sync.mixins.json"
+	],
+	"custom": {
+		"modmenu": {
+			"parent": "catrealm-tools"
+		}
+	},
+	"depends": {
+		"fabricloader": ">=0.20.1",
+		"minecraft": "~26.4.1",
+		"java": ">=25",
+		"fabric-api": "*",
+		"catrealm_gateway": ">=26.12.1",
+		"catrealm-core": ">=1.0.0"
+	}
+}

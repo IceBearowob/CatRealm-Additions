@@ -1,0 +1,18 @@
+{
+	"required": true,
+	"package": "ice.catrealmadditions.mixin",
+	"compatibilityLevel": "JAVA_25",
+	"client": [
+		"AbstractContainerScreenMixin",
+		"ChatComponentMixin",
+		"ChatScreenMixin",
+		"ClientCommonPacketListenerImplMixin",
+		"ClientPacketListenerMixin",
+		"FontManagerCachedFontProviderMixin",
+		"SoundEngineMixin",
+		"SoundOptionsScreenMixin"
+	],
+	"injectors": {
+		"defaultRequire": 1
+	}
+}

@@ -1,0 +1,19 @@
+loom {
+	mods {
+		"catrealm-sync" {
+			sourceSet sourceSets.main
+		}
+	}
+}
+
+dependencies {
+	implementation project(':core')
+	include project(':core')
+
+	implementation "cat.realm:CatrealmGateway:${rootProject.property('catrealm_gateway_version')}"
+	include "cat.realm:CatrealmGateway:${rootProject.property('catrealm_gateway_version')}"
+
+	compileOnly "com.terraformersmc:modmenu:${rootProject.property('modmenu_version')}"
+	compileOnly "maven.modrinth:jade:${rootProject.property('jade_version')}"
+	compileOnly "maven.modrinth:xaeros-minimap:${rootProject.property('xaeros_minimap_version')}"
+}

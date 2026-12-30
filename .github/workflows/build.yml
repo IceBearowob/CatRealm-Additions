@@ -31,4 +31,10 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: Artifacts
-          path: build/libs/
+          path: |
+            additions/build/libs/catrealm-additions-*.jar
+            sync/build/libs/catrealm-sync-*.jar
+            wiki/build/libs/catrealm-wiki-*.jar
+            tools/build/libs/catrealm-tools-*.jar
+            !**/build/libs/*-dev-slim.jar
+            !**/build/libs/*-sources.jar

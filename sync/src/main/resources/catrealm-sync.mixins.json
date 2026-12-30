@@ -1,0 +1,18 @@
+{
+	"required": true,
+	"package": "ice.catrealmsync.mixin",
+	"plugin": "ice.catrealmsync.mixin.SyncMixinPlugin",
+	"compatibilityLevel": "JAVA_25",
+	"client": [
+		"CreativeModeTabAccessor",
+		"CreativeModeTabsAccessor",
+		"EmojiChatScreenMixin",
+		"compat.jade.JadeCanBeTargetMixin",
+		"compat.xaero.XaeroObjectCategoryHardRuleMixin",
+		"compat.xaero.XaeroRadarCategoryResolverMixin",
+		"compat.xaero.XaeroRadarRendererMixin"
+	],
+	"injectors": {
+		"defaultRequire": 1
+	}
+}

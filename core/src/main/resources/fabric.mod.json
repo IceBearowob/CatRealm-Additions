@@ -1,0 +1,32 @@
+{
+	"schemaVersion": 1,
+	"id": "catrealm-core",
+	"version": "${version}",
+	"name": "CatRealm Core",
+	"description": "CatRealm Tools 共用核心模組（內嵌於各子模組，不需單獨安裝）",
+	"authors": [
+		"IceBear"
+	],
+	"license": "All-Rights-Reserved",
+	"environment": "client",
+	"entrypoints": {
+		"client": [
+			"ice.catrealmcore.CatRealmCoreClient"
+		]
+	},
+	"custom": {
+		"modmenu": {
+			"badges": [
+				"library"
+			],
+			"parent": "catrealm-tools"
+		}
+	},
+	"depends": {
+		"fabricloader": ">=0.20.1",
+		"minecraft": "~26.4.1",
+		"java": ">=25",
+		"fabric-api": "*",
+		"catrealm_gateway": ">=26.12.1"
+	}
+}

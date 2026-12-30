@@ -9,5 +9,6 @@ pluginManagement {
 	}
 }
 
-// Should match your modid
-rootProject.name = 'catrealm-additions'
+rootProject.name = 'catrealm-tools'
+
+include 'core', 'additions', 'sync', 'wiki', 'tools'

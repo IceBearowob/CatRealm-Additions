@@ -1,0 +1,27 @@
+{
+	"schemaVersion": 1,
+	"id": "catrealm-tools",
+	"version": "${version}",
+	"name": "CatRealm Tools",
+	"description": "貓域伺服器非官方輔助模組完整合集（包含 CatRealm Additions、CatRealm Sync 與 CatRealm Wiki）",
+	"authors": [
+		"IceBear"
+	],
+	"license": "All-Rights-Reserved",
+	"icon": "assets/catrealm-tools/icon.png",
+	"environment": "client",
+	"entrypoints": {
+		"modmenu": [
+			"ice.catrealmtools.CatRealmToolsModMenu"
+		]
+	},
+	"depends": {
+		"fabricloader": ">=0.20.1",
+		"minecraft": "~26.4.1",
+		"java": ">=25",
+		"fabric-api": "*",
+		"catrealm-additions": "*",
+		"catrealm-sync": "*",
+		"catrealm-wiki": "*"
+	}
+}

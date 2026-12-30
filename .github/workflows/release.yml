@@ -1,0 +1,104 @@
+name: release
+
+on:
+  push:
+    tags:
+      - 'additions/v*'
+      - 'sync/v*'
+      - 'wiki/v*'
+      - 'tools/v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Parse tag and verify module version
+        id: meta
+        shell: bash
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          MODULE="${TAG%%/v*}"
+          VERSION="${TAG#*/v}"
+
+          case "$MODULE" in
+            additions)
+              DISPLAY_NAME="CatRealm Additions"
+              ARCHIVE_NAME="catrealm-additions"
+              GRADLE_TASKS=":core:test :additions:test :additions:build"
+              ;;
+            sync)
+              DISPLAY_NAME="CatRealm Sync"
+              ARCHIVE_NAME="catrealm-sync"
+              GRADLE_TASKS=":core:test :sync:test :sync:build"
+              ;;
+            wiki)
+              DISPLAY_NAME="CatRealm Wiki"
+              ARCHIVE_NAME="catrealm-wiki"
+              GRADLE_TASKS=":core:test :wiki:test :wiki:build"
+              ;;
+            tools)
+              DISPLAY_NAME="CatRealm Tools"
+              ARCHIVE_NAME="catrealm-tools"
+              GRADLE_TASKS="test build"
+              ;;
+            *)
+              echo "::error::Unsupported release tag format: $TAG"
+              exit 1
+              ;;
+          esac
+
+          PROP_VERSION="$(grep -E '^mod_version=' "${MODULE}/gradle.properties" | head -n1 | cut -d'=' -f2 | tr -d '\r')"
+          if [[ "$PROP_VERSION" != "$VERSION" ]]; then
+            echo "::error::Tag version (${VERSION}) does not match ${MODULE}/gradle.properties mod_version (${PROP_VERSION})"
+            exit 1
+          fi
+
+          ARTIFACT_PATH="${MODULE}/build/libs/${ARCHIVE_NAME}-${VERSION}.jar"
+
+          {
+            echo "module=${MODULE}"
+            echo "version=${VERSION}"
+            echo "display_name=${DISPLAY_NAME}"
+            echo "gradle_tasks=${GRADLE_TASKS}"
+            echo "artifact_path=${ARTIFACT_PATH}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Validate Gradle wrapper
+        uses: gradle/actions/wrapper-validation@v6
+
+      - name: Setup JDK 25
+        uses: actions/setup-java@v5
+        with:
+          java-version: '25'
+          distribution: 'microsoft'
+
+      - name: Make Gradle wrapper executable
+        run: chmod +x ./gradlew
+
+      - name: Build and test target module
+        run: ./gradlew ${{ steps.meta.outputs.gradle_tasks }}
+
+      - name: Verify release JAR exists
+        shell: bash
+        run: |
+          if [[ ! -f "${{ steps.meta.outputs.artifact_path }}" ]]; then
+            echo "::error::Expected release JAR not found: ${{ steps.meta.outputs.artifact_path }}"
+            exit 1
+          fi
+          ls -lh "${{ steps.meta.outputs.artifact_path }}"
+
+      - name: Create draft GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: "${{ steps.meta.outputs.display_name }} v${{ steps.meta.outputs.version }}"
+          draft: true
+          generate_release_notes: true
+          files: ${{ steps.meta.outputs.artifact_path }}
