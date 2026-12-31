@@ -63,6 +63,12 @@
   "gui.catrealm-sync.config.emoji.max_recent.tooltip": "常用頁籤最多記錄幾個最近使用的表情或貼圖（0–128）；設為 0 停用紀錄。",
   "gui.catrealm-sync.config.emoji.split_interval": "分段間隔: %s ms",
   "gui.catrealm-sync.config.emoji.split_interval.tooltip": "同則訊息混打文字與多個表情網址時，自動分段發送的間隔毫秒數（預設 1050 ms）。",
+  "gui.catrealm-sync.config.action.sync": "立即重新同步",
+  "gui.catrealm-sync.config.action.sync.tooltip": "向 CatrealmGateway 重新請求貓域自訂物品、自訂方塊與表情貼圖資料。",
+  "gui.catrealm-sync.config.action.clear_emoji_cache": "清除表情快取",
+  "gui.catrealm-sync.config.action.clear_emoji_cache.tooltip": "刪除本機表情與貼圖快取檔並釋放 GPU 貼圖（不影響常用表情紀錄）。",
+  "gui.catrealm-sync.config.feedback.sync_requested": "已重新請求同步貓域物品、方塊與表情資料。",
+  "gui.catrealm-sync.config.feedback.emoji_cache_cleared": "已清除表情與貼圖快取（刪除 %s 個檔案）。",
 
   "gui.catrealm-sync.config.mob_hud.enabled": "啟用 Jade 貓域顯示",
   "gui.catrealm-sync.config.mob_hud.enabled.tooltip": "透過 CatrealmGateway 讓 Jade 正常顯示貓域自訂生物（名稱與血量）及自訂方塊（名稱與圖示）。",

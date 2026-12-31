@@ -3,8 +3,10 @@ package ice.catrealmsync.config;
 import ice.catrealmcore.compat.ModCompat;
 import ice.catrealmcore.config.CatRealmConfigRegistry;
 import ice.catrealmcore.config.CatRealmConfigUi;
+import ice.catrealmsync.emoji.EmojiImageCache;
 import ice.catrealmsync.gateway.SyncGatewayBridge;
 import net.minecraft.ChatFormatting;
+import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.CycleButton;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.network.chat.Component;
@@ -82,6 +84,8 @@ public final class SyncConfigTabs {
 		private @Nullable CycleButton<Boolean> closeChatBtn;
 		private CatRealmConfigUi.@Nullable IntSlider maxRecentSlider;
 		private CatRealmConfigUi.@Nullable IntSlider splitIntervalSlider;
+		private @Nullable Button syncNowBtn;
+		private @Nullable Button clearEmojiCacheBtn;
 
 		@Override
 		public void populate(CatRealmConfigUi.ConfigList list, CatRealmConfigRegistry.ConfigScreenHost host) {
@@ -191,6 +195,48 @@ public final class SyncConfigTabs {
 			list.addRow(new CatRealmConfigUi.PairRow(this.emojiEnabledBtn, this.animateGifBtn));
 			list.addRow(new CatRealmConfigUi.PairRow(this.keepPrefixBtn, this.closeChatBtn));
 			list.addRow(new CatRealmConfigUi.PairRow(this.maxRecentSlider, this.splitIntervalSlider));
+
+			list.addRow(CatRealmConfigUi.headerEntry(host.font(),
+					Component.translatable("gui.catrealm-core.config.section.maintenance")
+							.withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD)));
+			this.syncNowBtn = Button.builder(
+							Component.translatable("gui.catrealm-sync.config.action.sync"),
+							btn -> handleSyncNow(host)
+					)
+					.width(CatRealmConfigUi.HALF_WIDTH)
+					.tooltip(Tooltip.create(Component.translatable("gui.catrealm-sync.config.action.sync.tooltip")))
+					.build();
+			this.clearEmojiCacheBtn = Button.builder(
+							Component.translatable("gui.catrealm-sync.config.action.clear_emoji_cache"),
+							btn -> {
+								int deleted = !SyncGatewayBridge.isEmojisSkipped()
+										? EmojiImageCache.get().clearAllCaches()
+										: 0;
+								host.setFeedback(Component.translatable(
+										"gui.catrealm-sync.config.feedback.emoji_cache_cleared",
+										deleted
+								).withStyle(ChatFormatting.GREEN));
+							}
+					)
+					.width(CatRealmConfigUi.HALF_WIDTH)
+					.tooltip(Tooltip.create(Component.translatable("gui.catrealm-sync.config.action.clear_emoji_cache.tooltip")))
+					.build();
+			list.addRow(new CatRealmConfigUi.PairRow(this.syncNowBtn, this.clearEmojiCacheBtn));
+		}
+
+		private void handleSyncNow(CatRealmConfigRegistry.ConfigScreenHost host) {
+			if (!SyncGatewayBridge.isGatewayReady()) {
+				host.setFeedback(Component.translatable("gui.catrealm-core.config.feedback.not_connected")
+						.withStyle(ChatFormatting.RED));
+				return;
+			}
+			if (SyncGatewayBridge.requestConfiguredSections()) {
+				host.setFeedback(Component.translatable("gui.catrealm-sync.config.feedback.sync_requested")
+						.withStyle(ChatFormatting.GREEN));
+			} else {
+				host.setFeedback(Component.translatable("gui.catrealm-core.config.feedback.sync_nothing")
+						.withStyle(ChatFormatting.YELLOW));
+			}
 		}
 
 		@Override
@@ -226,6 +272,16 @@ public final class SyncConfigTabs {
 			}
 			if (this.splitIntervalSlider != null) {
 				this.splitIntervalSlider.active = emojiActive;
+			}
+			if (this.syncNowBtn != null) {
+				CatRealmSyncConfig effective = CatRealmSyncConfig.get().copy();
+				effective.specialSync = this.specialDraft.copy();
+				effective.emojiSync = this.emojiDraft.copy();
+				this.syncNowBtn.active = SyncGatewayBridge.isGatewayReady()
+						&& SyncGatewayBridge.hasAnyConfiguredSection(effective);
+			}
+			if (this.clearEmojiCacheBtn != null) {
+				this.clearEmojiCacheBtn.active = !emojisSkipped;
 			}
 		}
 

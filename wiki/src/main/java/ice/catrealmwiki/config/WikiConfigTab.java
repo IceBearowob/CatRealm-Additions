@@ -1,9 +1,11 @@
 package ice.catrealmwiki.config;
 
+import cat.realm.gateway.api.CatrealmGateway;
 import com.mojang.blaze3d.platform.InputConstants;
 import ice.catrealmcore.compat.McInputCompat;
 import ice.catrealmcore.config.CatRealmConfigRegistry;
 import ice.catrealmcore.config.CatRealmConfigUi;
+import ice.catrealmwiki.wiki.WikiDataManager;
 import ice.catrealmwiki.wiki.WikiPonderController;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.components.Button;
@@ -48,6 +50,8 @@ public final class WikiConfigTab implements CatRealmConfigRegistry.ConfigTabProv
 		private @Nullable CycleButton<Boolean> wikiPlayPreviewBtn;
 		private @Nullable CycleButton<Boolean> wikiSkipAnimBtn;
 		private @Nullable Button wikiPonderKeyBtn;
+		private @Nullable Button wikiSyncBtn;
+		private @Nullable Button wikiClearCacheBtn;
 
 		@Override
 		public void populate(CatRealmConfigUi.ConfigList list, CatRealmConfigRegistry.ConfigScreenHost host) {
@@ -89,6 +93,38 @@ public final class WikiConfigTab implements CatRealmConfigRegistry.ConfigTabProv
 
 			list.addRow(new CatRealmConfigUi.PairRow(this.wikiEnabledBtn, this.wikiPlayPreviewBtn));
 			list.addRow(new CatRealmConfigUi.PairRow(this.wikiSkipAnimBtn, this.wikiPonderKeyBtn));
+
+			list.addRow(CatRealmConfigUi.headerEntry(host.font(),
+					Component.translatable("gui.catrealm-core.config.section.maintenance")
+							.withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD)));
+			this.wikiSyncBtn = Button.builder(
+							Component.translatable("gui.catrealm-wiki.config.action.sync"),
+							btn -> {
+								WikiDataManager.get().refreshIndexAsync(true);
+								if (CatrealmGateway.get().isReady()) {
+									CatrealmGateway.get().items().request();
+								}
+								host.setFeedback(Component.translatable("gui.catrealm-wiki.config.feedback.sync_requested")
+										.withStyle(ChatFormatting.GREEN));
+							}
+					)
+					.width(CatRealmConfigUi.HALF_WIDTH)
+					.tooltip(Tooltip.create(Component.translatable("gui.catrealm-wiki.config.action.sync.tooltip")))
+					.build();
+			this.wikiClearCacheBtn = Button.builder(
+							Component.translatable("gui.catrealm-wiki.config.action.clear_cache"),
+							btn -> {
+								int deleted = WikiDataManager.get().clearCaches();
+								host.setFeedback(Component.translatable(
+										"gui.catrealm-wiki.config.feedback.cache_cleared",
+										deleted
+								).withStyle(ChatFormatting.GREEN));
+							}
+					)
+					.width(CatRealmConfigUi.HALF_WIDTH)
+					.tooltip(Tooltip.create(Component.translatable("gui.catrealm-wiki.config.action.clear_cache.tooltip")))
+					.build();
+			list.addRow(new CatRealmConfigUi.PairRow(this.wikiSyncBtn, this.wikiClearCacheBtn));
 		}
 
 		@Override
@@ -105,6 +141,9 @@ public final class WikiConfigTab implements CatRealmConfigRegistry.ConfigTabProv
 					this.capturingPonderKey = false;
 					updatePonderKeyButtonLabel();
 				}
+			}
+			if (this.wikiSyncBtn != null) {
+				this.wikiSyncBtn.active = this.draft.enabled;
 			}
 		}
 

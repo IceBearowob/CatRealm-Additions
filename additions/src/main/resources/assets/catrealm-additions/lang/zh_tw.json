@@ -29,6 +29,9 @@
   "gui.catrealm-additions.config.chat_log.enabled.tooltip": "僅影響寫入 latest.log 的聊天紀錄（遊戲內顯示不變）：移除時間戳與頭像特殊字體亂碼、保留頻道前綴與玩家真實 ID，並將圖片預覽折疊為 [圖片]。",
   "gui.catrealm-additions.config.gui.mail_compose_split_click": "寄信左右鍵編輯",
   "gui.catrealm-additions.config.gui.mail_compose_split_click.tooltip": "在貓域寄信介面中，將標題／內文按鈕改為左鍵直接編輯標題、右鍵直接編輯內文，並自動略過中間的「選擇操作」選單。",
+  "gui.catrealm-additions.config.action.clear_face_cache": "清除頭像快取",
+  "gui.catrealm-additions.config.action.clear_face_cache.tooltip": "刪除本機聊天玩家頭像快取檔並釋放 GPU 貼圖，玩家更換外觀後可立即重新抓取。",
+  "gui.catrealm-additions.config.feedback.face_cache_cleared": "已清除頭像快取（刪除 %s 個檔案）。",
 
   "gui.catrealm-additions.chat_links.confirm.title": "確認執行指令",
   "gui.catrealm-additions.chat_links.confirm.message": "確定要執行以下指令嗎？",

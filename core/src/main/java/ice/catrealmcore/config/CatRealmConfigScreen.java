@@ -8,7 +8,6 @@ import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.StringWidget;
-import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.components.tabs.TabManager;
 import net.minecraft.client.gui.layouts.HeaderAndFooterLayout;
 import net.minecraft.client.gui.layouts.LinearLayout;
@@ -38,8 +37,6 @@ public final class CatRealmConfigScreen extends Screen implements CatRealmConfig
 	private @Nullable TabManager tabManager;
 	private @Nullable ConfigTabBarCompat tabNavigationBar;
 	private @Nullable StringWidget actionFeedbackLabel;
-	private final List<Button> syncButtons = new ArrayList<>();
-	private final List<Button> clearCacheButtons = new ArrayList<>();
 
 	public CatRealmConfigScreen(@Nullable Screen parent, @Nullable String initialTabId) {
 		super(Component.translatable("gui.catrealm-core.config.title"));
@@ -57,8 +54,6 @@ public final class CatRealmConfigScreen extends Screen implements CatRealmConfig
 	@Override
 	protected void init() {
 		this.layout = new HeaderAndFooterLayout(this, 24, FOOTER_HEIGHT);
-		this.syncButtons.clear();
-		this.clearCacheButtons.clear();
 
 		if (!this.entries.isEmpty()) {
 			List<ConfigTabBarCompat.TabSpec> specs = new ArrayList<>(this.entries.size());
@@ -66,10 +61,6 @@ public final class CatRealmConfigScreen extends Screen implements CatRealmConfig
 				TabEntry entry = this.entries.get(i);
 				CatRealmConfigUi.ConfigList list = new CatRealmConfigUi.ConfigList(this.minecraft, this.width, this.layout);
 				entry.session().populate(list, this);
-				if (i == 0 && (!CatRealmConfigRegistry.getSyncActions().isEmpty()
-						|| !CatRealmConfigRegistry.getCacheClearActions().isEmpty())) {
-					appendMaintenanceSection(list);
-				}
 				specs.add(new ConfigTabBarCompat.TabSpec(entry.provider().title(), list));
 			}
 
@@ -120,50 +111,6 @@ public final class CatRealmConfigScreen extends Screen implements CatRealmConfig
 		}
 		repositionElements();
 		refreshAll();
-	}
-
-	private void appendMaintenanceSection(CatRealmConfigUi.ConfigList list) {
-		boolean hasSync = !CatRealmConfigRegistry.getSyncActions().isEmpty();
-		boolean hasCache = !CatRealmConfigRegistry.getCacheClearActions().isEmpty();
-		if (!hasSync && !hasCache) {
-			return;
-		}
-
-		list.addRow(CatRealmConfigUi.headerEntry(this.font,
-				Component.translatable("gui.catrealm-core.config.section.maintenance")
-						.withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD)));
-
-		Button syncNowBtn = null;
-		if (hasSync) {
-			syncNowBtn = Button.builder(
-							Component.translatable("gui.catrealm-core.config.action.sync"),
-							btn -> triggerSyncNow()
-					)
-					.width(CatRealmConfigUi.HALF_WIDTH)
-					.tooltip(Tooltip.create(Component.translatable("gui.catrealm-core.config.action.sync.tooltip")))
-					.build();
-			this.syncButtons.add(syncNowBtn);
-		}
-
-		Button clearCacheBtn = null;
-		if (hasCache) {
-			clearCacheBtn = Button.builder(
-							Component.translatable("gui.catrealm-core.config.action.clear_cache"),
-							btn -> triggerClearCache()
-					)
-					.width(CatRealmConfigUi.HALF_WIDTH)
-					.tooltip(Tooltip.create(Component.translatable("gui.catrealm-core.config.action.clear_cache.tooltip")))
-					.build();
-			this.clearCacheButtons.add(clearCacheBtn);
-		}
-
-		if (syncNowBtn != null && clearCacheBtn != null) {
-			list.addRow(new CatRealmConfigUi.PairRow(syncNowBtn, clearCacheBtn));
-		} else if (syncNowBtn != null) {
-			list.addRow(new CatRealmConfigUi.PairRow(syncNowBtn, null));
-		} else if (clearCacheBtn != null) {
-			list.addRow(new CatRealmConfigUi.PairRow(clearCacheBtn, null));
-		}
 	}
 
 	@Override
@@ -230,14 +177,6 @@ public final class CatRealmConfigScreen extends Screen implements CatRealmConfig
 	public void refreshAll() {
 		for (TabEntry entry : this.entries) {
 			entry.session().refreshWidgetStates();
-		}
-		boolean canSync = canSyncNow();
-		for (Button btn : this.syncButtons) {
-			btn.active = canSync;
-		}
-		boolean canClear = canClearCache();
-		for (Button btn : this.clearCacheButtons) {
-			btn.active = canClear;
 		}
 	}
 

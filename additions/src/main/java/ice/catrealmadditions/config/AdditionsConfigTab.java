@@ -1,10 +1,13 @@
 package ice.catrealmadditions.config;
 
+import ice.catrealmadditions.chat.PlayerFaceCache;
 import ice.catrealmcore.compat.ModCompat;
 import ice.catrealmcore.config.CatRealmConfigRegistry;
 import ice.catrealmcore.config.CatRealmConfigUi;
 import net.minecraft.ChatFormatting;
+import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.CycleButton;
+import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.network.chat.Component;
 import org.jspecify.annotations.Nullable;
 
@@ -160,6 +163,24 @@ public final class AdditionsConfigTab implements CatRealmConfigRegistry.ConfigTa
 					val -> this.draft.gui.mailComposeSplitClick = val
 			);
 			list.addRow(new CatRealmConfigUi.PairRow(this.guiMailComposeSplitClickBtn, null));
+
+			list.addRow(CatRealmConfigUi.headerEntry(host.font(),
+					Component.translatable("gui.catrealm-core.config.section.maintenance")
+							.withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD)));
+			Button clearFaceCacheBtn = Button.builder(
+							Component.translatable("gui.catrealm-additions.config.action.clear_face_cache"),
+							btn -> {
+								int deleted = PlayerFaceCache.get().clearAllCaches();
+								host.setFeedback(Component.translatable(
+										"gui.catrealm-additions.config.feedback.face_cache_cleared",
+										deleted
+								).withStyle(ChatFormatting.GREEN));
+							}
+					)
+					.width(CatRealmConfigUi.HALF_WIDTH)
+					.tooltip(Tooltip.create(Component.translatable("gui.catrealm-additions.config.action.clear_face_cache.tooltip")))
+					.build();
+			list.addRow(new CatRealmConfigUi.PairRow(clearFaceCacheBtn, null));
 		}
 
 		@Override

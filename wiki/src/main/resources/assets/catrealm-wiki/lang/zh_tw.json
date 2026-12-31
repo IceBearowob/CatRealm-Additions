@@ -13,6 +13,12 @@
   "gui.catrealm-wiki.config.wiki.ponder_key": "思索按鍵: %s",
   "gui.catrealm-wiki.config.wiki.ponder_key.listening": "> 請按按鍵... <",
   "gui.catrealm-wiki.config.wiki.ponder_key.tooltip": "點擊後按下任意鍵盤按鍵即可修改思索按鍵（按 Esc 取消，與原版按鍵設定同步）。",
+  "gui.catrealm-wiki.config.action.sync": "重新同步 Wiki",
+  "gui.catrealm-wiki.config.action.sync.tooltip": "強制向遠端重新檢查並同步最新 Wiki 索引（連線貓域時亦同步物品資料）。",
+  "gui.catrealm-wiki.config.action.clear_cache": "清除 Wiki 快取",
+  "gui.catrealm-wiki.config.action.clear_cache.tooltip": "刪除本機 Wiki 索引、立繪圖片與招式預覽 MP4 快取並釋放 GPU 貼圖。",
+  "gui.catrealm-wiki.config.feedback.sync_requested": "已於背景重新同步 Wiki 索引。",
+  "gui.catrealm-wiki.config.feedback.cache_cleared": "已清除 Wiki 快取（刪除 %s 個檔案）。",
 
   "gui.catrealm-wiki.wiki.tooltip.ponder": "按住%s開始思索",
   "gui.catrealm-wiki.wiki.tooltip.ponder_instant": "按下%s開始思索",
