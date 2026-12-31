@@ -79,11 +79,13 @@ public final class CatRealmConfig {
 	}
 
 	public static final class SoundConfig {
+		public boolean enabled = true;
 		public double musicVolume = 1.0;
 		public double sfxVolume = 1.0;
 
 		public SoundConfig copy() {
 			SoundConfig copy = new SoundConfig();
+			copy.enabled = enabled;
 			copy.musicVolume = musicVolume;
 			copy.sfxVolume = sfxVolume;
 			return copy;
@@ -188,7 +190,8 @@ public final class CatRealmConfig {
 	}
 
 	private static void applyRuntimeChanges(CatRealmConfig previous, CatRealmConfig current) {
-		if (previous.sound.musicVolume != current.sound.musicVolume
+		if (previous.sound.enabled != current.sound.enabled
+				|| previous.sound.musicVolume != current.sound.musicVolume
 				|| previous.sound.sfxVolume != current.sound.sfxVolume) {
 			CatRealmSoundRouter.refreshVolumes();
 		}

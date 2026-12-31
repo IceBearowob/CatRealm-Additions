@@ -45,8 +45,16 @@ public final class CatRealmSoundRouter {
 	private CatRealmSoundRouter() {
 	}
 
+	public static boolean isEnabled() {
+		return isEnabled(CatRealmConfig.get().sound);
+	}
+
+	static boolean isEnabled(CatRealmConfig.@Nullable SoundConfig sound) {
+		return sound == null || sound.enabled;
+	}
+
 	public static Category classify(@Nullable SoundInstance soundInstance) {
-		if (soundInstance == null) {
+		if (soundInstance == null || !isEnabled()) {
 			return Category.NONE;
 		}
 		if (soundInstance == manualMusicInstance) {
@@ -73,6 +81,19 @@ public final class CatRealmSoundRouter {
 			@Nullable SoundSource source,
 			boolean stream
 	) {
+		return classify(eventPath, soundPath, source, stream, true);
+	}
+
+	static Category classify(
+			@Nullable String eventPath,
+			@Nullable String soundPath,
+			@Nullable SoundSource source,
+			boolean stream,
+			boolean enabled
+	) {
+		if (!enabled) {
+			return Category.NONE;
+		}
 		String normalizedEvent = normalizePath(eventPath);
 		String normalizedSound = normalizePath(soundPath);
 		if (!isPluginPath(normalizedEvent) && !isPluginPath(normalizedSound)) {

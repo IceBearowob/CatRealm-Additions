@@ -51,6 +51,7 @@ public final class AdditionsConfigTab implements CatRealmConfigRegistry.ConfigTa
 		private @Nullable CycleButton<Boolean> publicWarpEnabledBtn;
 		private @Nullable CycleButton<Boolean> chatLogCleanEnabledBtn;
 		private @Nullable CycleButton<Boolean> guiMailComposeSplitClickBtn;
+		private @Nullable CycleButton<Boolean> soundEnabledBtn;
 
 		@Override
 		public void populate(CatRealmConfigUi.ConfigList list, CatRealmConfigRegistry.ConfigScreenHost host) {
@@ -165,6 +166,17 @@ public final class AdditionsConfigTab implements CatRealmConfigRegistry.ConfigTa
 			list.addRow(new CatRealmConfigUi.PairRow(this.guiMailComposeSplitClickBtn, null));
 
 			list.addRow(CatRealmConfigUi.headerEntry(host.font(),
+					Component.translatable("gui.catrealm-additions.config.section.sound")
+							.withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD)));
+			this.soundEnabledBtn = CatRealmConfigUi.toggle(
+					"gui.catrealm-additions.config.sound.enabled",
+					"gui.catrealm-additions.config.sound.enabled.tooltip",
+					this.draft.sound.enabled,
+					val -> this.draft.sound.enabled = val
+			);
+			list.addRow(new CatRealmConfigUi.PairRow(this.soundEnabledBtn, null));
+
+			list.addRow(CatRealmConfigUi.headerEntry(host.font(),
 					Component.translatable("gui.catrealm-core.config.section.maintenance")
 							.withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD)));
 			Button clearFaceCacheBtn = Button.builder(
@@ -219,7 +231,9 @@ public final class AdditionsConfigTab implements CatRealmConfigRegistry.ConfigTa
 		public void resetToDefaults() {
 			this.draft = new CatRealmConfig();
 			// Sound sliders live in vanilla Sound Options, so preserve current volumes on reset.
-			this.draft.sound = CatRealmConfig.get().sound.copy();
+			CatRealmConfig.SoundConfig currentSound = CatRealmConfig.get().sound;
+			this.draft.sound.musicVolume = currentSound.musicVolume;
+			this.draft.sound.sfxVolume = currentSound.sfxVolume;
 		}
 
 		@Override

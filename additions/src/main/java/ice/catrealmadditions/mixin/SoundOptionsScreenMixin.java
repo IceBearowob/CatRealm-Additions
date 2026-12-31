@@ -39,6 +39,9 @@ public abstract class SoundOptionsScreenMixin extends OptionsSubScreen {
 			)
 	)
 	private void catrealmadditions$addCatRealmSoundOptions(CallbackInfo ci) {
+		if (!CatRealmSoundRouter.isEnabled()) {
+			return;
+		}
 		Runnable onChanged = () -> this.catrealmadditions$soundDirty = true;
 		this.list.addSmall(
 				CatRealmSoundRouter.createMusicOption(onChanged),

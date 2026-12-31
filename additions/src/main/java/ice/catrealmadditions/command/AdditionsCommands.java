@@ -105,9 +105,11 @@ public final class AdditionsCommands {
 		CatRealmConfig.SoundConfig soundCfg = CatRealmConfig.get().sound;
 		Identifier manualTrack = CatRealmSoundRouter.getActiveManualMusicId(Minecraft.getInstance().getSoundManager());
 		source.sendFeedback(Component.literal(
-				" - 音效音量: 貓域音樂 " + Math.round(soundCfg.musicVolume * 100.0) + "%"
+				" - 音效分流: " + (soundCfg.enabled ? "啟用" : "停用")
+						+ "（貓域音樂 " + Math.round(soundCfg.musicVolume * 100.0) + "%"
 						+ " / 貓域音效 " + Math.round(soundCfg.sfxVolume * 100.0) + "%"
 						+ (manualTrack != null ? " / 手動播放中: " + manualTrack.getPath() : "")
+						+ "）"
 		).withStyle(ChatFormatting.GRAY));
 		source.sendFeedback(Component.literal(
 				" - 介面增強: 寄信左右鍵編輯 " + (CatRealmConfig.get().gui.mailComposeSplitClick ? "開" : "關")
@@ -312,9 +314,15 @@ public final class AdditionsCommands {
 		MutableComponent feedback = CatRealmCommandRegistry.prefix()
 				.append(Component.literal("正在播放貓域音樂: ").withStyle(ChatFormatting.GREEN))
 				.append(Component.literal(target.getPath()).withStyle(ChatFormatting.AQUA));
-		if (client.options.getSoundSourceVolume(SoundSource.MASTER) <= 0.0F
-				|| CatRealmSoundRouter.getCategoryVolume(CatRealmSoundRouter.Category.MUSIC) <= 0.0F) {
-			feedback.append(Component.literal("（目前主音量或貓域音樂為 0%）").withStyle(ChatFormatting.YELLOW));
+		boolean soundRoutingEnabled = CatRealmSoundRouter.isEnabled();
+		boolean muted = client.options.getSoundSourceVolume(SoundSource.MASTER) <= 0.0F
+				|| (soundRoutingEnabled
+						? CatRealmSoundRouter.getCategoryVolume(CatRealmSoundRouter.Category.MUSIC) <= 0.0F
+						: client.options.getSoundSourceVolume(SoundSource.MUSIC) <= 0.0F);
+		if (muted) {
+			feedback.append(Component.literal(
+					soundRoutingEnabled ? "（目前主音量或貓域音樂為 0%）" : "（目前主音量或音樂音量為 0%）"
+			).withStyle(ChatFormatting.YELLOW));
 		}
 		source.sendFeedback(feedback);
 		return 1;

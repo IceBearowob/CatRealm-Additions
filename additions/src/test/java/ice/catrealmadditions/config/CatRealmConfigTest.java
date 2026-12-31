@@ -23,6 +23,7 @@ class CatRealmConfigTest {
 		assertTrue(cfg.chatLinks.whisperReply);
 		assertTrue(cfg.chatLog.enabled);
 		assertTrue(cfg.publicWarp.enabled);
+		assertTrue(cfg.sound.enabled);
 		assertEquals(1.0, cfg.sound.musicVolume);
 		assertEquals(1.0, cfg.sound.sfxVolume);
 		assertTrue(cfg.gui.mailComposeSplitClick);
@@ -37,7 +38,7 @@ class CatRealmConfigTest {
 				  "chatLinks": { "enabled": true, "skipCommandConfirm": true },
 				  "chatLog": { "enabled": false },
 				  "publicWarp": { "enabled": false },
-				  "sound": { "musicVolume": 2.5, "sfxVolume": -0.3 },
+				  "sound": { "enabled": false, "musicVolume": 2.5, "sfxVolume": -0.3 },
 				  "gui": { "mailComposeSplitClick": false }
 				}
 				""";
@@ -45,6 +46,7 @@ class CatRealmConfigTest {
 		assertTrue(cfg.chatLinks.skipCommandConfirm);
 		assertFalse(cfg.chatLog.enabled);
 		assertFalse(cfg.publicWarp.enabled);
+		assertFalse(cfg.sound.enabled);
 		assertEquals(1.0, cfg.sound.musicVolume);
 		assertEquals(0.0, cfg.sound.sfxVolume);
 		assertFalse(cfg.gui.mailComposeSplitClick);
@@ -62,6 +64,7 @@ class CatRealmConfigTest {
 		CatRealmConfig cfg = CatRealmConfig.fromJson(olderAdditionsJson);
 		assertTrue(cfg.chatLog.enabled);
 		assertTrue(cfg.publicWarp.enabled);
+		assertTrue(cfg.sound.enabled);
 	}
 
 	@Test
@@ -76,8 +79,10 @@ class CatRealmConfigTest {
 		draft.chatLinks.enabled = false;
 		draft.chatLog.enabled = false;
 		draft.publicWarp.enabled = false;
+		draft.sound.enabled = false;
 		assertTrue(original.chatLinks.enabled);
 		assertTrue(original.chatLog.enabled);
 		assertTrue(original.publicWarp.enabled);
+		assertTrue(original.sound.enabled);
 	}
 }

@@ -1,5 +1,6 @@
 package ice.catrealmadditions.sound;
 
+import ice.catrealmadditions.config.CatRealmConfig;
 import net.minecraft.resources.Identifier;
 import net.minecraft.sounds.SoundSource;
 import org.junit.jupiter.api.Test;
@@ -9,6 +10,7 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class CatRealmSoundRouterTest {
 	@Test
@@ -68,6 +70,24 @@ class CatRealmSoundRouterTest {
 		assertEquals(
 				CatRealmSoundRouter.Category.NONE,
 				CatRealmSoundRouter.classify(null, null, SoundSource.MASTER, false)
+		);
+	}
+
+	@Test
+	void disablesClassificationWhenSoundRoutingTurnedOff() {
+		assertTrue(CatRealmSoundRouter.isEnabled(null));
+		CatRealmConfig.SoundConfig cfg = new CatRealmConfig.SoundConfig();
+		assertTrue(CatRealmSoundRouter.isEnabled(cfg));
+		cfg.enabled = false;
+		assertFalse(CatRealmSoundRouter.isEnabled(cfg));
+
+		assertEquals(
+				CatRealmSoundRouter.Category.NONE,
+				CatRealmSoundRouter.classify("plugins.armageddon_war.music.two_gods", null, SoundSource.MUSIC, true, false)
+		);
+		assertEquals(
+				CatRealmSoundRouter.Category.NONE,
+				CatRealmSoundRouter.classify("plugins.magic_system.cast.fireball", null, SoundSource.HOSTILE, false, false)
 		);
 	}
 
