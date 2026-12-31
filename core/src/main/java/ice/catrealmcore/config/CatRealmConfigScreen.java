@@ -1,20 +1,16 @@
 package ice.catrealmcore.config;
 
 import cat.realm.gateway.api.CatrealmGateway;
+import ice.catrealmcore.compat.McGuiCompat;
+import ice.catrealmcore.compat.McScreenCompat;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.gui.GuiPipeline;
-import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.StringWidget;
 import net.minecraft.client.gui.components.Tooltip;
-import net.minecraft.client.gui.components.tabs.MenuTabBar;
-import net.minecraft.client.gui.components.tabs.Tab;
 import net.minecraft.client.gui.components.tabs.TabManager;
-import net.minecraft.client.gui.layouts.FrameLayout;
 import net.minecraft.client.gui.layouts.HeaderAndFooterLayout;
-import net.minecraft.client.gui.layouts.Layout;
 import net.minecraft.client.gui.layouts.LinearLayout;
 import net.minecraft.client.gui.navigation.ScreenRectangle;
 import net.minecraft.client.gui.screens.Screen;
@@ -26,7 +22,6 @@ import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.function.Consumer;
 
 /**
  * Unified native Minecraft configuration screen hosting all installed CatRealm module tabs.
@@ -41,7 +36,7 @@ public final class CatRealmConfigScreen extends Screen implements CatRealmConfig
 	private Component feedbackMessage = Component.empty();
 
 	private @Nullable TabManager tabManager;
-	private @Nullable MenuTabBar tabNavigationBar;
+	private @Nullable ConfigTabBarCompat tabNavigationBar;
 	private @Nullable StringWidget actionFeedbackLabel;
 	private final List<Button> syncButtons = new ArrayList<>();
 	private final List<Button> clearCacheButtons = new ArrayList<>();
@@ -65,37 +60,35 @@ public final class CatRealmConfigScreen extends Screen implements CatRealmConfig
 		this.syncButtons.clear();
 		this.clearCacheButtons.clear();
 
-		List<Tab> tabs = new ArrayList<>();
 		if (!this.entries.isEmpty()) {
+			List<ConfigTabBarCompat.TabSpec> specs = new ArrayList<>(this.entries.size());
 			for (int i = 0; i < this.entries.size(); i++) {
 				TabEntry entry = this.entries.get(i);
-				ConfigListTab listTab = new ConfigListTab(new CatRealmConfigUi.ConfigList(this.minecraft, this.width, this.layout));
-				entry.session().populate(listTab.list(), this);
+				CatRealmConfigUi.ConfigList list = new CatRealmConfigUi.ConfigList(this.minecraft, this.width, this.layout);
+				entry.session().populate(list, this);
 				if (i == 0 && (!CatRealmConfigRegistry.getSyncActions().isEmpty()
 						|| !CatRealmConfigRegistry.getCacheClearActions().isEmpty())) {
-					appendMaintenanceSection(listTab.list());
+					appendMaintenanceSection(list);
 				}
-				tabs.add(listTab);
+				specs.add(new ConfigTabBarCompat.TabSpec(entry.provider().title(), list));
 			}
 
 			this.tabManager = new TabManager(
 					this::addRenderableWidget,
 					this::removeWidget,
 					tab -> {
-						int index = tabs.indexOf(tab);
-						if (index >= 0) {
-							this.selectedTabIndex = index;
+						if (this.tabNavigationBar != null) {
+							int index = this.tabNavigationBar.indexOf(tab);
+							if (index >= 0) {
+								this.selectedTabIndex = index;
+							}
 						}
 					},
 					ignored -> {}
 			);
 
-			MenuTabBar.Builder barBuilder = MenuTabBar.builder(this.tabManager, this.width);
-			for (int i = 0; i < this.entries.size(); i++) {
-				barBuilder.addTab(this.entries.get(i).provider().title(), tabs.get(i));
-			}
-			this.tabNavigationBar = barBuilder.build();
-			this.addRenderableWidget(this.tabNavigationBar);
+			this.tabNavigationBar = ConfigTabBarCompat.create(this.tabManager, this.width, specs);
+			this.tabNavigationBar.attachTo(this::addRenderableWidget);
 		} else {
 			this.tabManager = null;
 			this.tabNavigationBar = null;
@@ -122,8 +115,8 @@ public final class CatRealmConfigScreen extends Screen implements CatRealmConfig
 		).width(102).build());
 
 		this.layout.visitWidgets(this::addRenderableWidget);
-		if (this.tabNavigationBar != null && !tabs.isEmpty()) {
-			this.tabNavigationBar.selectTab(Math.clamp(this.selectedTabIndex, 0, tabs.size() - 1), false);
+		if (this.tabNavigationBar != null && this.tabNavigationBar.tabCount() > 0) {
+			this.tabNavigationBar.selectTab(Math.clamp(this.selectedTabIndex, 0, this.tabNavigationBar.tabCount() - 1), false);
 		}
 		repositionElements();
 		refreshAll();
@@ -176,8 +169,8 @@ public final class CatRealmConfigScreen extends Screen implements CatRealmConfig
 	@Override
 	protected void repositionElements() {
 		if (this.tabNavigationBar != null && this.tabManager != null) {
-			this.tabNavigationBar.arrangeElements(this.width);
-			int tabBottom = this.tabNavigationBar.getRectangle().bottom();
+			this.tabNavigationBar.arrange(this.width);
+			int tabBottom = this.tabNavigationBar.bottom();
 			ScreenRectangle tabArea = new ScreenRectangle(
 					0,
 					tabBottom,
@@ -208,8 +201,8 @@ public final class CatRealmConfigScreen extends Screen implements CatRealmConfig
 
 	@Override
 	protected void extractMenuBackground(GuiGraphicsExtractor guiGraphics) {
-		guiGraphics.blit(
-				GuiPipeline.TEXTURED,
+		McGuiCompat.blitTextured(
+				guiGraphics,
 				CreateWorldScreen.TAB_HEADER_BACKGROUND,
 				0,
 				0,
@@ -225,7 +218,7 @@ public final class CatRealmConfigScreen extends Screen implements CatRealmConfig
 
 	@Override
 	public void onClose() {
-		this.minecraft.gui.setScreen(this.parent);
+		McScreenCompat.setScreen(this.minecraft, this.parent);
 	}
 
 	@Override
@@ -327,38 +320,5 @@ public final class CatRealmConfigScreen extends Screen implements CatRealmConfig
 			CatRealmConfigRegistry.ConfigTabProvider provider,
 			CatRealmConfigRegistry.ConfigTabSession session
 	) {
-	}
-
-	private static final class ConfigListTab implements Tab {
-		private final CatRealmConfigUi.ConfigList list;
-		private final FrameLayout layout = new FrameLayout();
-
-		ConfigListTab(CatRealmConfigUi.ConfigList list) {
-			this.list = list;
-			this.layout.addChild(list);
-		}
-
-		CatRealmConfigUi.ConfigList list() {
-			return this.list;
-		}
-
-		@Override
-		public void visitChildren(Consumer<AbstractWidget> consumer) {
-			consumer.accept(this.list);
-		}
-
-		@Override
-		public void doLayout(ScreenRectangle rectangle) {
-			this.list.updateSizeAndPosition(rectangle.width(), rectangle.height(), rectangle.top());
-			this.list.setX(rectangle.left());
-			this.layout.setPosition(rectangle.left(), rectangle.top());
-			this.layout.setMinDimensions(rectangle.width(), rectangle.height());
-			this.layout.arrangeElements();
-		}
-
-		@Override
-		public Layout getLayout() {
-			return this.layout;
-		}
 	}
 }

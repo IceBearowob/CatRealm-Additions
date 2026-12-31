@@ -1,5 +1,6 @@
 package ice.catrealmwiki.wiki;
 
+import ice.catrealmcore.compat.McGuiCompat;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -141,7 +142,8 @@ final class WikiCategoryPopover {
 			List<CatRealmWikiIndexScreen.CategoryOption> categories,
 			String activeSubCategory,
 			int mx,
-			int my
+			int my,
+			float partialTick
 	) {
 		guiGraphics.fill(panelX + 1, panelY + 1, panelX + panelW - 1, panelY + panelH - 1, WikiUi.SCRIM_COLOR);
 
@@ -197,7 +199,7 @@ final class WikiCategoryPopover {
 				this.searchBox.setY(searchRect.y() + 5);
 				this.searchBox.setWidth(Math.max(30, searchRect.w() - 28));
 				this.searchBox.setHeight(11);
-				this.searchBox.extractRenderState(guiGraphics);
+				McGuiCompat.extractWidget(this.searchBox, guiGraphics, mx, my, partialTick);
 			}
 			if (!this.query.isEmpty()) {
 				boolean hc = clearSearchRect.contains(mx, my);

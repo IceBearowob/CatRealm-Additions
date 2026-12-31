@@ -1,6 +1,10 @@
 package ice.catrealmsync.emoji.ui;
 
 import cat.realm.gateway.api.Emoji;
+import com.mojang.blaze3d.platform.InputConstants;
+import ice.catrealmcore.compat.CompatNarratableEntry;
+import ice.catrealmcore.compat.McGuiCompat;
+import ice.catrealmcore.compat.McTextureHandle;
 import ice.catrealmsync.config.CatRealmSyncConfig;
 import ice.catrealmsync.emoji.EmojiChatHelper;
 import ice.catrealmsync.emoji.EmojiImageCache;
@@ -11,9 +15,7 @@ import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.events.GuiEventListener;
-import net.minecraft.client.gui.narration.NarratableEntry;
 import net.minecraft.client.gui.narration.NarrationElementOutput;
-import net.minecraft.client.gui.narration.NarrationTrigger;
 import net.minecraft.client.input.CharacterEvent;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
@@ -30,7 +32,7 @@ import java.util.function.Supplier;
  * Floating emoji and sticker picker overlay anchored above the chat bar.
  * Renders visible cells lazily and plays animated GIFs only while hovered.
  */
-public final class EmojiPickerPanel implements GuiEventListener, NarratableEntry {
+public final class EmojiPickerPanel implements GuiEventListener, CompatNarratableEntry {
 	private static final int BG_COLOR = 0xEA14171D;
 	private static final int BORDER_COLOR = 0xFF3A4354;
 	private static final int HEADER_BG_COLOR = 0xFF1B202A;
@@ -158,16 +160,13 @@ public final class EmojiPickerPanel implements GuiEventListener, NarratableEntry
 		return open && draggingScrollbar;
 	}
 
-	public void render(GuiGraphicsExtractor guiGraphics) {
+	public void render(GuiGraphicsExtractor guiGraphics, int mouseX, int mouseY, float partialTick) {
 		if (!open) {
 			return;
 		}
 
 		EmojiImageCache.get().processPendingUploads();
 		syncEntriesIfSnapshotChanged();
-
-		int mouseX = guiGraphics.mouseX();
-		int mouseY = guiGraphics.mouseY();
 
 		// Panel background & border
 		guiGraphics.fill(x, y, x + width, y + height, BG_COLOR);
@@ -178,7 +177,7 @@ public final class EmojiPickerPanel implements GuiEventListener, NarratableEntry
 
 		// Search box & optional clear button
 		updateSearchBoxBounds();
-		searchBox.extractWidgetRenderState(guiGraphics);
+		McGuiCompat.extractEditBox(searchBox, guiGraphics, mouseX, mouseY, partialTick);
 		if (!searchBox.getValue().isEmpty()) {
 			int clearX = x + width - PADDING - 14;
 			int clearY = y + HEADER_HEIGHT + 3;
@@ -302,8 +301,7 @@ public final class EmojiPickerPanel implements GuiEventListener, NarratableEntry
 							float v1 = (fRow + 1) / (float) animTex.rows();
 							drawAspectFit(
 									guiGraphics,
-									animTex.resources().textureView(),
-									animTex.resources().sampler(),
+									animTex.texture(),
 									boxX,
 									boxY,
 									boxSize,
@@ -322,8 +320,7 @@ public final class EmojiPickerPanel implements GuiEventListener, NarratableEntry
 						if (staticTex != null) {
 							drawAspectFit(
 									guiGraphics,
-									staticTex.resources().textureView(),
-									staticTex.resources().sampler(),
+									staticTex.texture(),
 									boxX,
 									boxY,
 									boxSize,
@@ -536,7 +533,7 @@ public final class EmojiPickerPanel implements GuiEventListener, NarratableEntry
 		}
 
 		// Emoji cell click
-		if (event.isLeftMouse() && isInside(mx, my, grid.x(), grid.y(), grid.width(), grid.height())) {
+		if (event.button() == InputConstants.MOUSE_BUTTON_LEFT && isInside(mx, my, grid.x(), grid.y(), grid.width(), grid.height())) {
 			Emoji clicked = findEmojiAt(grid, mx, my);
 			if (clicked != null) {
 				onEmojiSelected.accept(clicked, event.hasShiftDown());
@@ -631,11 +628,6 @@ public final class EmojiPickerPanel implements GuiEventListener, NarratableEntry
 	@Override
 	public boolean isFocused() {
 		return focused;
-	}
-
-	@Override
-	public NarrationPriority narrationPriority(NarrationTrigger trigger) {
-		return NarrationPriority.NONE;
 	}
 
 	@Override
@@ -748,8 +740,7 @@ public final class EmojiPickerPanel implements GuiEventListener, NarratableEntry
 
 	private static void drawAspectFit(
 			GuiGraphicsExtractor guiGraphics,
-			com.mojang.renderpearl.api.textures.GpuTextureView view,
-			com.mojang.renderpearl.api.textures.GpuSampler sampler,
+			McTextureHandle texture,
 			int boxX,
 			int boxY,
 			int boxSize,
@@ -771,7 +762,7 @@ public final class EmojiPickerPanel implements GuiEventListener, NarratableEntry
 		}
 		int x0 = boxX + (boxSize - drawW) / 2;
 		int y0 = boxY + (boxSize - drawH) / 2;
-		guiGraphics.blit(view, sampler, x0, y0, x0 + drawW, y0 + drawH, u0, u1, v0, v1);
+		texture.blit(guiGraphics, x0, y0, x0 + drawW, y0 + drawH, u0, u1, v0, v1);
 	}
 
 	private static void drawBorder(GuiGraphicsExtractor guiGraphics, int x, int y, int w, int h, int color) {

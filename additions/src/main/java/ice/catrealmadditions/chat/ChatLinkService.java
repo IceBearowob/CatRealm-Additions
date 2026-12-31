@@ -2,6 +2,7 @@ package ice.catrealmadditions.chat;
 
 import ice.catrealmadditions.CatRealmAdditionsClient;
 import ice.catrealmadditions.config.CatRealmConfig;
+import ice.catrealmcore.compat.McScreenCompat;
 import ice.catrealmcore.server.CatRealmServerTracker;
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
@@ -111,7 +112,7 @@ public final class ChatLinkService {
 			return;
 		}
 		Minecraft client = Minecraft.getInstance();
-		if (client.gui == null || client.gui.hud == null || !(client.gui.hud.getChat() instanceof ChatHeadBackfill backfill)) {
+		if (!(McScreenCompat.getChat(client) instanceof ChatHeadBackfill backfill)) {
 			return;
 		}
 		Iterator<PendingHeadPatch> it = PENDING_HEAD_PATCHES.iterator();
@@ -224,7 +225,7 @@ public final class ChatLinkService {
 		}
 
 		if (CatRealmConfig.get().chatLinks.skipCommandConfirm) {
-			client.gui.setScreen(null);
+			McScreenCompat.setScreen(client, null);
 			if (client.player != null) {
 				client.player.connection.sendCommand(eval.withoutLeadingSlash());
 			}
@@ -244,7 +245,7 @@ public final class ChatLinkService {
 
 		ConfirmScreen confirmScreen = new ConfirmScreen(
 				confirmed -> {
-					client.gui.setScreen(null);
+					McScreenCompat.setScreen(client, null);
 					if (confirmed && client.player != null) {
 						client.player.connection.sendCommand(eval.withoutLeadingSlash());
 					}
@@ -254,7 +255,7 @@ public final class ChatLinkService {
 				Component.translatable("gui.catrealm-additions.chat_links.confirm.execute"),
 				CommonComponents.GUI_CANCEL
 		);
-		client.gui.setScreen(confirmScreen);
+		McScreenCompat.setScreen(client, confirmScreen);
 		return true;
 	}
 
@@ -285,7 +286,7 @@ public final class ChatLinkService {
 		if (directCommand == null) {
 			return false;
 		}
-		client.gui.setScreen(null);
+		McScreenCompat.setScreen(client, null);
 		client.player.connection.sendCommand(directCommand);
 		return true;
 	}

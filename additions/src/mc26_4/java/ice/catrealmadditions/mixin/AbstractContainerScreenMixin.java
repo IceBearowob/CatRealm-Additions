@@ -15,7 +15,7 @@ import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 
 /**
- * Captures left/right clicks on the CatRealm mail compose action slot before sending to the server.
+ * Captures left/right clicks on the CatRealm mail compose action slot before sending to the server (MC 26.4+).
  */
 @Mixin(AbstractContainerScreen.class)
 public abstract class AbstractContainerScreenMixin<T extends AbstractContainerMenu> {

@@ -1,11 +1,11 @@
 package ice.catrealmwiki.wiki;
 
+import ice.catrealmcore.compat.McGuiCompat;
+import ice.catrealmcore.compat.McTextureHandle;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.renderer.texture.TextureResources;
-import net.minecraft.client.resources.sounds.SimpleSoundInstance;
 import net.minecraft.network.chat.Component;
 import net.minecraft.sounds.SoundEvents;
 import org.jspecify.annotations.Nullable;
@@ -103,7 +103,7 @@ final class WikiUi {
 
 	static void blitFittedTexture(
 			GuiGraphicsExtractor guiGraphics,
-			TextureResources resources,
+			McTextureHandle texture,
 			int srcW,
 			int srcH,
 			int x,
@@ -119,9 +119,8 @@ final class WikiUi {
 		int drawH = Math.max(1, (int) Math.round(srcH * scale));
 		int drawX = x + (w - drawW) / 2;
 		int drawY = y + (h - drawH) / 2;
-		guiGraphics.blit(
-				resources.textureView(),
-				resources.sampler(),
+		texture.blit(
+				guiGraphics,
 				drawX,
 				drawY,
 				drawX + drawW,
@@ -155,7 +154,7 @@ final class WikiUi {
 
 	static void playClickSound(@Nullable Minecraft minecraft) {
 		if (minecraft != null) {
-			minecraft.getSoundManager().play(SimpleSoundInstance.forUI(SoundEvents.UI_BUTTON_CLICK));
+			minecraft.getSoundManager().play(McGuiCompat.uiSound(SoundEvents.UI_BUTTON_CLICK));
 		}
 	}
 }

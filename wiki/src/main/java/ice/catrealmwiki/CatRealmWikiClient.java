@@ -3,6 +3,8 @@ package ice.catrealmwiki;
 import cat.realm.gateway.api.CatrealmGateway;
 import com.mojang.blaze3d.platform.InputConstants;
 import ice.catrealmcore.CatRealmCoreClient;
+import ice.catrealmcore.compat.McInputCompat;
+import ice.catrealmcore.compat.McScreenCompat;
 import ice.catrealmcore.config.CatRealmConfigRegistry;
 import ice.catrealmwiki.command.WikiCommands;
 import ice.catrealmwiki.config.CatRealmWikiConfig;
@@ -44,7 +46,7 @@ public final class CatRealmWikiClient implements ClientModInitializer {
 		KeyMapping.Category keyCategory = CatRealmCoreClient.getMainKeyCategory();
 		openWikiIndexKey = KeyMappingHelper.registerKeyMapping(new KeyMapping(
 				"key.catrealm-wiki.open_wiki_index",
-				InputConstants.Type.KEYBOARD,
+				McInputCompat.keyboardType(),
 				InputConstants.UNKNOWN.getValue(),
 				keyCategory
 		));
@@ -59,11 +61,11 @@ public final class CatRealmWikiClient implements ClientModInitializer {
 					openWikiRequested = true;
 				}
 			}
-			if (client.gui.screen() == null && openWikiRequested && CatRealmWikiConfig.get().enabled) {
+			if (McScreenCompat.getScreen(client) == null && openWikiRequested && CatRealmWikiConfig.get().enabled) {
 				CatRealmWikiIndexScreen.Tab tab = (wikiQuery != null && !wikiQuery.isBlank())
 						? CatRealmWikiIndexScreen.Tab.ALL
 						: CatRealmWikiIndexScreen.Tab.CREATURES;
-				client.gui.setScreen(CatRealmWikiScreen.forCatalog(null, tab, wikiQuery));
+				McScreenCompat.setScreen(client, CatRealmWikiScreen.forCatalog(null, tab, wikiQuery));
 			}
 		});
 

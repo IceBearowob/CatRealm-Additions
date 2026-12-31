@@ -2,7 +2,6 @@ package ice.catrealmsync.compat.jade;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.gui.GuiPipeline;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.util.Mth;
@@ -70,12 +69,12 @@ final class CatRealmHealthElement extends Element {
 		for (int i = this.iconCount; i > 0; --i) {
 			int xPos = getX() + xOffset;
 			int yPos = getY() + yOffset;
-			helper.blitSprite(graphics, GuiPipeline.TEXTURED, HEART_CONTAINER, xPos, yPos, 9, 9);
+			JadeBlitCompat.blitSprite(helper, graphics, HEART_CONTAINER, xPos, yPos, 9, 9);
 
 			if (i <= Mth.floor(hearts)) {
-				helper.blitSprite(graphics, GuiPipeline.TEXTURED, HEART_FULL, xPos, yPos, 9, 9);
+				JadeBlitCompat.blitSprite(helper, graphics, HEART_FULL, xPos, yPos, 9, 9);
 			} else if (i < hearts + 1.0F) {
-				helper.blitSprite(graphics, GuiPipeline.TEXTURED, HEART_HALF, xPos, yPos, 9, 9);
+				JadeBlitCompat.blitSprite(helper, graphics, HEART_HALF, xPos, yPos, 9, 9);
 			}
 
 			xOffset -= 8;

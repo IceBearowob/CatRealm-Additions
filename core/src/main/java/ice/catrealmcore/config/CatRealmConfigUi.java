@@ -1,9 +1,9 @@
 package ice.catrealmcore.config;
 
+import ice.catrealmcore.compat.McGuiCompat;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.gui.GuiPipeline;
 import net.minecraft.client.gui.components.AbstractSliderButton;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.ContainerObjectSelectionList;
@@ -66,8 +66,8 @@ public final class CatRealmConfigUi {
 
 		@Override
 		protected void extractListSeparators(GuiGraphicsExtractor guiGraphics) {
-			guiGraphics.blit(
-					GuiPipeline.TEXTURED,
+			McGuiCompat.blitTextured(
+					guiGraphics,
 					Screen.FOOTER_SEPARATOR,
 					getX(),
 					getBottom(),
@@ -81,7 +81,7 @@ public final class CatRealmConfigUi {
 		}
 	}
 
-	public abstract static class ConfigRow extends ContainerObjectSelectionList.Entry<ConfigRow> {
+	public abstract static class ConfigRow extends ConfigRowBase {
 	}
 
 	public static final class FullWidthRow extends ConfigRow {
@@ -92,11 +92,17 @@ public final class CatRealmConfigUi {
 		}
 
 		@Override
-		public void extractContent(GuiGraphicsExtractor guiGraphics, boolean hovered) {
+		protected void extractRowContent(
+				GuiGraphicsExtractor guiGraphics,
+				int mouseX,
+				int mouseY,
+				boolean hovered,
+				float partialTick
+		) {
 			this.widget.setX(getContentX());
 			this.widget.setY(getContentY() + Math.max(0, (getContentHeight() - this.widget.getHeight()) / 2));
 			this.widget.setWidth(getContentWidth());
-			this.widget.extractRenderState(guiGraphics);
+			McGuiCompat.extractWidget(this.widget, guiGraphics, mouseX, mouseY, partialTick);
 		}
 
 		@Override
@@ -122,17 +128,23 @@ public final class CatRealmConfigUi {
 		}
 
 		@Override
-		public void extractContent(GuiGraphicsExtractor guiGraphics, boolean hovered) {
+		protected void extractRowContent(
+				GuiGraphicsExtractor guiGraphics,
+				int mouseX,
+				int mouseY,
+				boolean hovered,
+				float partialTick
+		) {
 			int x = getContentX();
 			int y = getContentY();
 			this.left.setX(x);
 			this.left.setY(y);
-			this.left.extractRenderState(guiGraphics);
+			McGuiCompat.extractWidget(this.left, guiGraphics, mouseX, mouseY, partialTick);
 
 			if (this.right != null) {
 				this.right.setX(x + HALF_WIDTH + COLUMN_GAP);
 				this.right.setY(y);
-				this.right.extractRenderState(guiGraphics);
+				McGuiCompat.extractWidget(this.right, guiGraphics, mouseX, mouseY, partialTick);
 			}
 		}
 

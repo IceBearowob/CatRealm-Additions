@@ -1,6 +1,7 @@
 package ice.catrealmsync.special;
 
 import cat.realm.gateway.api.CustomItem;
+import ice.catrealmcore.compat.McScreenCompat;
 import ice.catrealmsync.CatRealmSyncClient;
 import ice.catrealmsync.config.CatRealmSyncConfig;
 import ice.catrealmsync.gateway.SyncGatewayBridge;
@@ -324,8 +325,8 @@ public final class SpecialSyncManager {
 			connection.searchTrees().updateCreativeTags(searchItems);
 		}
 
-		if (client.gui.screen() instanceof CreativeModeInventoryScreen) {
-			client.gui.setScreen(new CreativeModeInventoryScreen(player, features, showOpTab));
+		if (McScreenCompat.getScreen(client) instanceof CreativeModeInventoryScreen) {
+			McScreenCompat.setScreen(client, new CreativeModeInventoryScreen(player, features, showOpTab));
 		}
 	}
 }

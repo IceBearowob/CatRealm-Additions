@@ -1,6 +1,9 @@
 package ice.catrealmwiki.wiki;
 
 import com.mojang.blaze3d.platform.InputConstants;
+import ice.catrealmcore.compat.CompatScreen;
+import ice.catrealmcore.compat.McScreenCompat;
+import ice.catrealmcore.compat.McTextureHandle;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.EditBox;
@@ -8,7 +11,6 @@ import net.minecraft.client.gui.screens.ConfirmLinkScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
-import net.minecraft.client.renderer.texture.TextureResources;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.ItemStack;
 import org.jspecify.annotations.Nullable;
@@ -24,7 +26,7 @@ import java.util.function.ToIntFunction;
  * {@link WikiSidebarPanel}, {@link WikiCategoryPopover}, {@link WikiMagicSkillView},
  * {@link WikiDocRenderer}, and {@link WikiPortraitLightbox}.
  */
-public final class CatRealmWikiScreen extends Screen {
+public final class CatRealmWikiScreen extends CompatScreen {
 	private static final int HEADER_HEIGHT = 38;
 	private static final int PADDING = 10;
 	private static final int NARROW_BREAKPOINT = 470;
@@ -341,7 +343,7 @@ public final class CatRealmWikiScreen extends Screen {
 	}
 
 	@Override
-	public void extractRenderState(GuiGraphicsExtractor guiGraphics) {
+	protected void extractScreen(GuiGraphicsExtractor guiGraphics, int mx, int my, float partialTick) {
 		WikiDataManager.get().processPendingImageUploads();
 		double openProgress = computeOpenAnimProgress(System.currentTimeMillis() - openedAtMs, OPEN_ANIM_DURATION_MS);
 		double eased = easeOutCubic(openProgress);
@@ -366,15 +368,13 @@ public final class CatRealmWikiScreen extends Screen {
 			guiGraphics.fill(panelX, panelY, panelX + panelW, panelY + panelH, WikiUi.PANEL_BG_COLOR);
 			WikiUi.drawBorder(guiGraphics, panelX, panelY, panelW, panelH, outerBorder);
 
-			int mx = guiGraphics.mouseX();
-			int my = guiGraphics.mouseY();
 			boolean overlayActive = this.categoryPopover.isOpen() || this.portraitLightbox.isOpen();
 			int effMx = overlayActive ? -1 : mx;
 			int effMy = overlayActive ? -1 : my;
 
 			if (this.showSidebar) {
 				String activeKey = this.entry != null ? this.entry.itemKey() : null;
-				this.sidebar.render(guiGraphics, this.font, activeKey, this.categoryPopover.isOpen(), effMx, effMy);
+				this.sidebar.render(guiGraphics, this.font, activeKey, this.categoryPopover.isOpen(), effMx, effMy, partialTick);
 			}
 			if (this.showBothColumns) {
 				guiGraphics.fill(panelX + sidebarW, panelY + 1, panelX + sidebarW + 1, panelY + panelH - 1, WikiUi.BORDER_SUBTLE);
@@ -395,7 +395,8 @@ public final class CatRealmWikiScreen extends Screen {
 						this.sidebar.currentCategories(),
 						this.sidebar.activeSubCategory(),
 						mx,
-						my
+						my,
+						partialTick
 				);
 			}
 			if (this.portraitLightbox.isOpen()) {
@@ -450,7 +451,7 @@ public final class CatRealmWikiScreen extends Screen {
 			if (this.entry.isMagicWeapon()) {
 				this.magicSkillView.pauseForOverview();
 			}
-			renderDocBody(guiGraphics);
+			renderDocBody(guiGraphics, mx, my);
 		}
 	}
 
@@ -570,7 +571,7 @@ public final class CatRealmWikiScreen extends Screen {
 		guiGraphics.text(this.font, WikiDocRenderer.trimToWidth(this.font, subtitle, maxHeaderW), textX, panelY + 23, WikiUi.TEXT_MUTED);
 	}
 
-	private void renderDocBody(GuiGraphicsExtractor guiGraphics) {
+	private void renderDocBody(GuiGraphicsExtractor guiGraphics, int mx, int my) {
 		if (this.docRenderer == null) {
 			return;
 		}
@@ -578,7 +579,7 @@ public final class CatRealmWikiScreen extends Screen {
 		int viewY = panelY + HEADER_HEIGHT + 6;
 		int viewW = detailW - PADDING * 2 + 4;
 		int viewH = Math.max(60, panelH - HEADER_HEIGHT - 22);
-		this.docRenderer.render(guiGraphics, this.font, viewX, viewY, viewW, viewH, activeImagePath(), this.selectedVariantIndex);
+		this.docRenderer.render(guiGraphics, this.font, viewX, viewY, viewW, viewH, activeImagePath(), this.selectedVariantIndex, mx, my);
 
 		Component tip = Component.translatable("gui.catrealm-wiki.wiki.item_footer_tip");
 		guiGraphics.text(this.font, WikiDocRenderer.trimToWidth(this.font, tip.getString(), detailW - PADDING * 2),
@@ -587,15 +588,15 @@ public final class CatRealmWikiScreen extends Screen {
 
 	@Override
 	public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
-		if (event.button() == 3) {
+		if (event.button() == InputConstants.MOUSE_BUTTON_4) {
 			goHistory(-1);
 			return true;
 		}
-		if (event.button() == 4) {
+		if (event.button() == InputConstants.MOUSE_BUTTON_5) {
 			goHistory(1);
 			return true;
 		}
-		if (!event.isLeftMouse()) {
+		if (event.button() != InputConstants.MOUSE_BUTTON_LEFT) {
 			return super.mouseClicked(event, doubleClick);
 		}
 		double mx = event.x();
@@ -900,7 +901,7 @@ public final class CatRealmWikiScreen extends Screen {
 	public void onClose() {
 		this.magicSkillView.close();
 		WikiPonderController.notifyWikiScreenClosed();
-		this.minecraft.gui.setScreen(this.parent);
+		McScreenCompat.setScreen(this.minecraft, this.parent);
 	}
 
 	@Override
@@ -910,7 +911,7 @@ public final class CatRealmWikiScreen extends Screen {
 
 	static void blitFittedTexture(
 			GuiGraphicsExtractor guiGraphics,
-			TextureResources resources,
+			McTextureHandle resources,
 			int srcW,
 			int srcH,
 			int x,

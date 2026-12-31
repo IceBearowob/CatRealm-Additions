@@ -1,7 +1,5 @@
 # Automatically build the project and run any configured tests for every push
-# and submitted pull request. This can help catch issues that only occur on
-# certain platforms or Java versions, and provides a first line of defence
-# against bad commits.
+# and submitted pull request across all supported Minecraft versions.
 
 name: build
 on:
@@ -13,6 +11,10 @@ on:
 jobs:
   build:
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        mc_version: ['26.4.1', '26.3', '26.2', '26.1.2']
     steps:
       - name: checkout repository
         uses: actions/checkout@v6
@@ -25,16 +27,16 @@ jobs:
           distribution: 'microsoft'
       - name: make gradle wrapper executable
         run: chmod +x ./gradlew
-      - name: build
-        run: ./gradlew build
-      - name: capture build artifacts
+      - name: build (${{ matrix.mc_version }})
+        run: ./gradlew build -Pmc_version=${{ matrix.mc_version }}
+      - name: capture build artifacts (${{ matrix.mc_version }})
         uses: actions/upload-artifact@v7
         with:
-          name: Artifacts
+          name: Artifacts-${{ matrix.mc_version }}
           path: |
-            additions/build/libs/catrealm-additions-*.jar
-            sync/build/libs/catrealm-sync-*.jar
-            wiki/build/libs/catrealm-wiki-*.jar
-            tools/build/libs/catrealm-tools-*.jar
+            additions/build/libs/catrealm-additions-*+${{ matrix.mc_version }}.jar
+            sync/build/libs/catrealm-sync-*+${{ matrix.mc_version }}.jar
+            wiki/build/libs/catrealm-wiki-*+${{ matrix.mc_version }}.jar
+            tools/build/libs/catrealm-tools-*+${{ matrix.mc_version }}.jar
             !**/build/libs/*-dev-slim.jar
             !**/build/libs/*-sources.jar

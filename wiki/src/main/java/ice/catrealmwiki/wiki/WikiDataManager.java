@@ -1,17 +1,13 @@
 package ice.catrealmwiki.wiki;
 
 import com.mojang.blaze3d.platform.NativeImage;
-import com.mojang.blaze3d.systems.RenderSystem;
-import com.mojang.renderpearl.api.textures.AddressMode;
-import com.mojang.renderpearl.api.textures.FilterMode;
-import com.mojang.renderpearl.api.textures.GpuSampler;
+import ice.catrealmcore.compat.McTextureHandle;
+import ice.catrealmcore.util.GifDecoder;
 import ice.catrealmwiki.CatRealmWikiClient;
 import ice.catrealmwiki.config.CatRealmWikiConfig;
-import ice.catrealmcore.util.GifDecoder;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.texture.TextureResources;
 import net.minecraft.network.chat.Component;
 import org.jspecify.annotations.Nullable;
 
@@ -66,7 +62,7 @@ public final class WikiDataManager {
 	private static final long FAILURE_RETRY_COOLDOWN_MS = 60_000L;
 	private static final long MIN_REMOTE_REFRESH_INTERVAL_MS = 60_000L;
 
-	public record LoadedImage(TextureResources resources, int width, int height) implements AutoCloseable {
+	public record LoadedImage(McTextureHandle resources, int width, int height) implements AutoCloseable {
 		@Override
 		public void close() {
 			resources.close();
@@ -396,14 +392,7 @@ public final class WikiDataManager {
 			return;
 		}
 		GifDecoder.DecodedImage img = pending.decoded();
-		FilterMode filter = pending.relativePath().startsWith("/textures/") ? FilterMode.NEAREST : FilterMode.LINEAR;
-		GpuSampler sampler = RenderSystem.getSamplerCache().getSampler(
-				AddressMode.CLAMP_TO_EDGE,
-				AddressMode.CLAMP_TO_EDGE,
-				filter,
-				filter,
-				false
-		);
+		boolean nearest = pending.relativePath().startsWith("/textures/");
 		try (NativeImage nativeImage = new NativeImage(img.width(), img.height(), false)) {
 			int[] pixels = img.argbPixels();
 			for (int y = 0; y < img.height(); y++) {
@@ -413,7 +402,7 @@ public final class WikiDataManager {
 				}
 			}
 			String label = "catrealm_wiki_img_" + sanitizeFileKey(pending.relativePath());
-			TextureResources resources = TextureResources.from2dImage(() -> label, nativeImage, sampler);
+			McTextureHandle resources = McTextureHandle.fromNativeImage(label, nativeImage, nearest);
 			imageGpuCache.put(pending.relativePath(), new LoadedImage(resources, img.width(), img.height()));
 			trimImageGpuCache();
 		}

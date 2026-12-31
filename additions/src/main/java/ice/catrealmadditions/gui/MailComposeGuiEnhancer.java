@@ -3,6 +3,7 @@ package ice.catrealmadditions.gui;
 import ice.catrealmadditions.CatRealmAdditionsClient;
 import ice.catrealmadditions.chat.ChatLinkIcons;
 import ice.catrealmadditions.config.CatRealmConfig;
+import ice.catrealmcore.compat.McScreenCompat;
 import ice.catrealmcore.server.CatRealmServerTracker;
 import net.fabricmc.fabric.api.client.item.v1.ItemTooltipCallback;
 import net.minecraft.ChatFormatting;
@@ -90,7 +91,7 @@ public final class MailComposeGuiEnhancer {
 			if (!client.isSameThread() || client.player == null) {
 				return;
 			}
-			if (!(client.gui.screen() instanceof AbstractContainerScreen<?> containerScreen)
+			if (!(McScreenCompat.getScreen(client) instanceof AbstractContainerScreen<?> containerScreen)
 					|| !isMailComposeScreen(containerScreen, client.player)
 					|| !isMailEditorStackInScreen(containerScreen, stack)) {
 				return;
@@ -459,8 +460,8 @@ public final class MailComposeGuiEnhancer {
 
 	private static void syncScreenIfDifferent(@Nullable Screen targetScreen) {
 		Minecraft client = Minecraft.getInstance();
-		if (client != null && client.gui.screen() != targetScreen) {
-			client.gui.setScreen(targetScreen);
+		if (client != null && McScreenCompat.getScreen(client) != targetScreen) {
+			McScreenCompat.setScreen(client, targetScreen);
 		}
 	}
 }

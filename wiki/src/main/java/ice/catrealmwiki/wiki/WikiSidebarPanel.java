@@ -1,5 +1,6 @@
 package ice.catrealmwiki.wiki;
 
+import ice.catrealmcore.compat.McGuiCompat;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -251,7 +252,8 @@ final class WikiSidebarPanel {
 			@Nullable String activeItemKey,
 			boolean popoverOpen,
 			int mx,
-			int my
+			int my,
+			float partialTick
 	) {
 		guiGraphics.fill(x + 1, y + 1, x + w, y + h - 1, WikiUi.SIDEBAR_BG_COLOR);
 
@@ -263,7 +265,7 @@ final class WikiSidebarPanel {
 				searchFrameRect.w(), searchFrameRect.h(), searchFocused ? WikiUi.ACCENT_GOLD : WikiUi.BORDER_SUBTLE);
 		guiGraphics.text(font, "⌕", searchFrameRect.x() + 4, searchFrameRect.y() + 5, WikiUi.TEXT_MUTED);
 		if (this.searchBox != null) {
-			this.searchBox.extractRenderState(guiGraphics);
+			McGuiCompat.extractWidget(this.searchBox, guiGraphics, mx, my, partialTick);
 		}
 		if (!this.searchQuery.isEmpty()) {
 			boolean hoverClear = searchClearRect.contains(mx, my);

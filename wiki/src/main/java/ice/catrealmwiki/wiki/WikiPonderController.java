@@ -1,6 +1,9 @@
 package ice.catrealmwiki.wiki;
 
 import com.mojang.blaze3d.platform.InputConstants;
+import ice.catrealmcore.compat.McInputCompat;
+import ice.catrealmcore.compat.McScreenCompat;
+import ice.catrealmcore.compat.McScreenEventsCompat;
 import ice.catrealmwiki.config.CatRealmWikiConfig;
 import net.fabricmc.fabric.api.client.item.v1.ItemTooltipCallback;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
@@ -51,7 +54,7 @@ public final class WikiPonderController {
 
 		ponderKey = KeyMappingHelper.registerKeyMapping(new KeyMapping(
 				"key.catrealm-wiki.wiki_ponder",
-				InputConstants.Type.KEYBOARD,
+				McInputCompat.keyboardType(),
 				InputConstants.KEY_W,
 				keyCategory
 		));
@@ -61,11 +64,11 @@ public final class WikiPonderController {
 				resetHoldState();
 				return;
 			}
-			ScreenEvents.beforeExtract(screen).register((s, graphics) -> {
+			McScreenEventsCompat.onBeforeExtract(screen, (s, graphics) -> {
 				extractingScreen = true;
 				activeScreen = s;
 			});
-			ScreenEvents.afterExtract(screen).register((s, graphics) -> {
+			McScreenEventsCompat.onAfterExtract(screen, (s, graphics) -> {
 				extractingScreen = false;
 				evaluateHoldState(client, s);
 			});
@@ -89,7 +92,7 @@ public final class WikiPonderController {
 			if (!client.isSameThread()) {
 				return;
 			}
-			Screen screen = client.gui.screen();
+			Screen screen = McScreenCompat.getScreen(client);
 			if (screen == null || screen instanceof CatRealmWikiScreen) {
 				return;
 			}
@@ -119,12 +122,12 @@ public final class WikiPonderController {
 	public static InputConstants.Key getDefaultPonderKey() {
 		return ponderKey != null
 				? ponderKey.getDefaultKey()
-				: InputConstants.Type.KEYBOARD.getOrCreate(InputConstants.KEY_W);
+				: McInputCompat.keyboardType().getOrCreate(InputConstants.KEY_W);
 	}
 
 	public static InputConstants.Key getPonderKey() {
 		if (ponderKey == null) {
-			return InputConstants.Type.KEYBOARD.getOrCreate(InputConstants.KEY_W);
+			return McInputCompat.keyboardType().getOrCreate(InputConstants.KEY_W);
 		}
 		return KeyMappingHelper.getBoundKeyOf(ponderKey);
 	}
@@ -193,8 +196,8 @@ public final class WikiPonderController {
 		resetHoldState();
 		requireKeyRelease = true;
 		client.execute(() -> {
-			if (client.gui.screen() == parentScreen) {
-				client.gui.setScreen(new CatRealmWikiScreen(
+			if (McScreenCompat.getScreen(client) == parentScreen) {
+				McScreenCompat.setScreen(client, new CatRealmWikiScreen(
 						parentScreen,
 						target.entry(),
 						targetStack,
@@ -272,10 +275,10 @@ public final class WikiPonderController {
 			return false;
 		}
 		InputConstants.Key bound = KeyMappingHelper.getBoundKeyOf(ponderKey);
-		if (bound.getType() != InputConstants.Type.KEYBOARD || bound.getValue() == InputConstants.UNKNOWN.getValue()) {
+		if (bound.getType() != McInputCompat.keyboardType() || bound.getValue() == InputConstants.UNKNOWN.getValue()) {
 			return false;
 		}
-		return InputConstants.isKeyDown(bound.getValue());
+		return McInputCompat.isKeyDown(Minecraft.getInstance(), bound.getValue());
 	}
 
 	private static boolean isTypingInTextField(Screen screen) {

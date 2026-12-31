@@ -1,12 +1,15 @@
 package ice.catrealmsync.mixin;
 
 import cat.realm.gateway.api.Emoji;
+import com.mojang.blaze3d.platform.InputConstants;
+import ice.catrealmcore.compat.McScreenCompat;
 import ice.catrealmsync.config.CatRealmSyncConfig;
 import ice.catrealmsync.emoji.EmojiChatDispatcher;
 import ice.catrealmsync.emoji.EmojiChatHelper;
 import ice.catrealmsync.emoji.EmojiSyncManager;
 import ice.catrealmsync.emoji.ui.EmojiPickerPanel;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.components.ChatComponent;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.ChatScreen;
 import net.minecraft.client.gui.screens.Screen;
@@ -29,7 +32,7 @@ import java.util.List;
  * split-sending for mixed text + Discord emoji/sticker chat messages.
  */
 @Mixin(ChatScreen.class)
-public abstract class EmojiChatScreenMixin extends Screen {
+public abstract class EmojiChatScreenMixin extends Screen implements EmojiChatScreenRenderBridge {
 	@Unique
 	private static final int ICON_BUTTON_SIZE = 12;
 	@Unique
@@ -116,15 +119,13 @@ public abstract class EmojiChatScreenMixin extends Screen {
 		this.addWidget(catrealmsync$picker);
 	}
 
-	@Inject(method = "extractRenderState", at = @At("TAIL"))
-	private void catrealmsync$onExtractRenderState(GuiGraphicsExtractor guiGraphics, CallbackInfo ci) {
+	@Override
+	public void catrealmsync$renderOverlay(GuiGraphicsExtractor guiGraphics, int mouseX, int mouseY, float partialTick) {
 		if (catrealmsync$picker == null || !EmojiSyncManager.shouldShowChatButton()) {
 			return;
 		}
 
 		guiGraphics.nextStratum();
-		int mouseX = guiGraphics.mouseX();
-		int mouseY = guiGraphics.mouseY();
 		boolean open = catrealmsync$picker.isOpen();
 		EmojiSyncManager.CategoryTab activeTab = catrealmsync$picker.getActiveTab();
 
@@ -166,7 +167,7 @@ public abstract class EmojiChatScreenMixin extends Screen {
 			);
 		}
 
-		catrealmsync$picker.render(guiGraphics);
+		catrealmsync$picker.render(guiGraphics, mouseX, mouseY, partialTick);
 	}
 
 	@Inject(method = "handleChatInput", at = @At("HEAD"), cancellable = true)
@@ -184,7 +185,10 @@ public abstract class EmojiChatScreenMixin extends Screen {
 		}
 
 		if (addToRecentChat) {
-			this.minecraft.gui.hud.getChat().addRecentChat(normalized);
+			ChatComponent chat = McScreenCompat.getChat(this.minecraft);
+			if (chat != null) {
+				chat.addRecentChat(normalized);
+			}
 		}
 		EmojiChatDispatcher.sendSequentially(segments);
 		ci.cancel();
@@ -200,7 +204,7 @@ public abstract class EmojiChatScreenMixin extends Screen {
 			return;
 		}
 
-		if (event.isLeftMouse() && catrealmsync$isOverStickerButton(event.x(), event.y())) {
+		if (event.button() == InputConstants.MOUSE_BUTTON_LEFT && catrealmsync$isOverStickerButton(event.x(), event.y())) {
 			catrealmsync$picker.toggleTab(EmojiSyncManager.CategoryTab.STICKER);
 			if (!catrealmsync$picker.isOpen()) {
 				this.setFocused(this.input);
@@ -209,7 +213,7 @@ public abstract class EmojiChatScreenMixin extends Screen {
 			return;
 		}
 
-		if (event.isLeftMouse() && catrealmsync$isOverEmojiButton(event.x(), event.y())) {
+		if (event.button() == InputConstants.MOUSE_BUTTON_LEFT && catrealmsync$isOverEmojiButton(event.x(), event.y())) {
 			catrealmsync$picker.toggleTab(EmojiSyncManager.CategoryTab.EMOJI);
 			if (!catrealmsync$picker.isOpen()) {
 				this.setFocused(this.input);

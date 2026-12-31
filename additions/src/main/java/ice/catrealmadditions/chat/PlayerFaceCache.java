@@ -1,16 +1,11 @@
 package ice.catrealmadditions.chat;
 
 import com.mojang.blaze3d.platform.NativeImage;
-import com.mojang.blaze3d.systems.RenderSystem;
-import com.mojang.renderpearl.api.textures.AddressMode;
-import com.mojang.renderpearl.api.textures.FilterMode;
-import com.mojang.renderpearl.api.textures.GpuSampler;
-import com.mojang.renderpearl.api.textures.GpuTextureView;
 import ice.catrealmadditions.CatRealmAdditionsClient;
+import ice.catrealmcore.compat.McTextureHandle;
 import ice.catrealmcore.util.GifDecoder;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.loader.api.FabricLoader;
-import net.minecraft.client.renderer.texture.TextureResources;
 import net.minecraft.resources.Identifier;
 import org.jspecify.annotations.Nullable;
 
@@ -81,10 +76,10 @@ public final class PlayerFaceCache {
 	private record PendingUpload(String cacheKey, GifDecoder.DecodedImage decoded, boolean notifyBackfill) {
 	}
 
-	private record LoadedFace(TextureResources resources) implements AutoCloseable {
+	private record LoadedFace(McTextureHandle texture) implements AutoCloseable {
 		@Override
 		public void close() {
-			this.resources.close();
+			this.texture.close();
 		}
 	}
 
@@ -97,7 +92,7 @@ public final class PlayerFaceCache {
 
 	// Render-thread only
 	private final LinkedHashMap<String, LoadedFace> gpuCache = new LinkedHashMap<>(64, 0.75f, true);
-	private @Nullable TextureResources transparentPlaceholder;
+	private @Nullable McTextureHandle transparentPlaceholder;
 
 	private volatile boolean initialized;
 	private volatile @Nullable Path cacheDir;
@@ -173,19 +168,19 @@ public final class PlayerFaceCache {
 	}
 
 	/**
-	 * Render-thread only: returns the GPU texture view for {@code cacheKey}, or a 1x1 transparent
+	 * Render-thread only: returns the GPU texture handle for {@code cacheKey}, or a 1x1 transparent
 	 * placeholder while a disk-cached face finishes loading to GPU.
 	 */
-	public GpuTextureView getTextureViewOrPlaceholder(String cacheKey) {
+	public McTextureHandle getTextureHandleOrPlaceholder(String cacheKey) {
 		LoadedFace loaded = this.gpuCache.get(cacheKey);
 		if (loaded != null) {
-			return loaded.resources().textureView();
+			return loaded.texture();
 		}
 		if (this.knownDiskKeys.contains(cacheKey)) {
 			String query = this.queryByKey.get(cacheKey);
 			scheduleDiskOrNetworkLoad(cacheKey, query, false, System.currentTimeMillis());
 		}
-		return getOrCreateTransparentPlaceholder().textureView();
+		return getOrCreateTransparentPlaceholder();
 	}
 
 	/**
@@ -419,13 +414,6 @@ public final class PlayerFaceCache {
 
 	private boolean uploadOnRenderThread(PendingUpload pending) {
 		GifDecoder.DecodedImage img = pending.decoded();
-		GpuSampler sampler = RenderSystem.getSamplerCache().getSampler(
-				AddressMode.CLAMP_TO_EDGE,
-				AddressMode.CLAMP_TO_EDGE,
-				FilterMode.NEAREST,
-				FilterMode.NEAREST,
-				false
-		);
 		try (NativeImage nativeImage = new NativeImage(img.width(), img.height(), false)) {
 			int[] pixels = img.argbPixels();
 			for (int y = 0; y < img.height(); y++) {
@@ -435,8 +423,8 @@ public final class PlayerFaceCache {
 				}
 			}
 			String label = "catrealm_player_face_" + pending.cacheKey();
-			TextureResources resources = TextureResources.from2dImage(() -> label, nativeImage, sampler);
-			LoadedFace previous = this.gpuCache.put(pending.cacheKey(), new LoadedFace(resources));
+			McTextureHandle texture = McTextureHandle.fromNativeImage(label, nativeImage, true);
+			LoadedFace previous = this.gpuCache.put(pending.cacheKey(), new LoadedFace(texture));
 			if (previous != null) {
 				previous.close();
 			}
@@ -448,20 +436,13 @@ public final class PlayerFaceCache {
 		}
 	}
 
-	private TextureResources getOrCreateTransparentPlaceholder() {
+	private McTextureHandle getOrCreateTransparentPlaceholder() {
 		if (this.transparentPlaceholder != null) {
 			return this.transparentPlaceholder;
 		}
-		GpuSampler sampler = RenderSystem.getSamplerCache().getSampler(
-				AddressMode.CLAMP_TO_EDGE,
-				AddressMode.CLAMP_TO_EDGE,
-				FilterMode.NEAREST,
-				FilterMode.NEAREST,
-				false
-		);
 		try (NativeImage img = new NativeImage(1, 1, false)) {
 			img.setPixel(0, 0, 0x00000000);
-			this.transparentPlaceholder = TextureResources.from2dImage(() -> "catrealm_player_face_empty", img, sampler);
+			this.transparentPlaceholder = McTextureHandle.fromNativeImage("catrealm_player_face_empty", img, true);
 			return this.transparentPlaceholder;
 		}
 	}

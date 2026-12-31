@@ -43,4 +43,4 @@ replay_*.log
 #docs
 
 ARCHITECTURE.md
-BACKPORT_26_2_26_3.md
+BACKPORT_GUIDE.md

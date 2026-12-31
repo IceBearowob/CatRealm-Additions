@@ -2,6 +2,8 @@ package ice.catrealmcore;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import ice.catrealmcore.command.CatRealmCommandRegistry;
+import ice.catrealmcore.compat.McInputCompat;
+import ice.catrealmcore.compat.McScreenCompat;
 import ice.catrealmcore.config.CatRealmConfigRegistry;
 import ice.catrealmcore.server.CatRealmServerTracker;
 import net.fabricmc.api.ClientModInitializer;
@@ -52,7 +54,7 @@ public final class CatRealmCoreClient implements ClientModInitializer {
 		KeyMapping.Category keyCategory = getMainKeyCategory();
 		openConfigKey = KeyMappingHelper.registerKeyMapping(new KeyMapping(
 				"key.catrealm-core.open_config",
-				InputConstants.Type.KEYBOARD,
+				McInputCompat.keyboardType(),
 				InputConstants.UNKNOWN.getValue(),
 				keyCategory
 		));
@@ -67,8 +69,8 @@ public final class CatRealmCoreClient implements ClientModInitializer {
 					openConfigRequested = true;
 				}
 			}
-			if (openConfigRequested && client.gui.screen() == null) {
-				client.gui.setScreen(CatRealmConfigRegistry.createScreen(null, targetTab));
+			if (openConfigRequested && McScreenCompat.getScreen(client) == null) {
+				McScreenCompat.setScreen(client, CatRealmConfigRegistry.createScreen(null, targetTab));
 			}
 		});
 

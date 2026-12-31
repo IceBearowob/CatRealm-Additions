@@ -1,5 +1,6 @@
 package ice.catrealmwiki.wiki;
 
+import ice.catrealmcore.compat.McScreenCompat;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import org.jspecify.annotations.Nullable;
@@ -75,7 +76,7 @@ public final class CatRealmWikiIndexScreen extends Screen {
 	@Override
 	protected void init() {
 		if (this.minecraft != null) {
-			this.minecraft.gui.setScreen(CatRealmWikiScreen.forCatalog(this.parent, this.initialTab, this.initialQuery));
+			McScreenCompat.setScreen(this.minecraft, CatRealmWikiScreen.forCatalog(this.parent, this.initialTab, this.initialQuery));
 		}
 	}
 

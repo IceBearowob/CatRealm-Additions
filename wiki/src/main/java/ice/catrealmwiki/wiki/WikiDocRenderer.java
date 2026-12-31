@@ -171,7 +171,9 @@ final class WikiDocRenderer {
 			int viewW,
 			int viewH,
 			@Nullable String activePortraitPath,
-			int selectedVariantIndex
+			int selectedVariantIndex,
+			int mouseX,
+			int mouseY
 	) {
 		this.lastViewX = viewX;
 		this.lastViewY = viewY;
@@ -191,8 +193,6 @@ final class WikiDocRenderer {
 		this.scrollOffset = Math.clamp(this.scrollOffset, 0, this.maxScroll);
 
 		int contentX = viewX + 2;
-		int mouseX = guiGraphics.mouseX();
-		int mouseY = guiGraphics.mouseY();
 		boolean pointerInView = !draggingScrollbar
 				&& isInside(mouseX, mouseY, viewX, viewY, viewW - (maxScroll > 0 ? 8 : 0), viewH);
 		List<Component> tooltipLines = null;

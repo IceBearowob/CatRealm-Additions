@@ -15,7 +15,7 @@ import snownee.jade.Jade;
 import java.util.Optional;
 
 /**
- * Allows Jade to target live confirmed CatRealm custom mobs (such as {@code minecraft:interaction}
+ * Allows Jade (26.3+) to target live confirmed CatRealm custom mobs (such as {@code minecraft:interaction}
  * entities) while hiding entity-skeleton display parts and dead/fallen custom mobs.
  */
 @Mixin(value = Jade.class, remap = false)

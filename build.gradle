@@ -4,25 +4,86 @@ plugins {
 	id 'com.gradleup.shadow' version '9.6.1' apply false
 }
 
+def targetMcVersion = (findProperty('mc_version') ?: '26.4.1').toString().trim()
+def versionPropsFile = layout.projectDirectory.file("versions/${targetMcVersion}.properties")
+if (!versionPropsFile.asFile.isFile()) {
+	throw new GradleException("Unsupported mc_version '${targetMcVersion}': missing ${versionPropsFile.asFile}")
+}
+
+def versionProps = new Properties()
+versionProps.load(new StringReader(providers.fileContents(versionPropsFile).asText.get()))
+versionProps.each { k, v ->
+	ext.set(k.toString(), v.toString().trim())
+}
+
+def activeCompatDirs = (ext.get('compat_dirs') ?: '')
+		.toString()
+		.split(',')
+		.collect { it.trim() }
+		.findAll { !it.isEmpty() }
+
 subprojects {
 	apply plugin: 'net.fabricmc.fabric-loom'
 
+	def baseModVersion = project.property('mod_version').toString()
+	def mcVer = rootProject.ext.minecraft_version
+	def mcRange = rootProject.ext.minecraft_version_range
+	def loaderVer = rootProject.ext.loader_version
+	def loaderRange = rootProject.ext.loader_version_range
+
 	group = rootProject.property('maven_group')
-	version = project.property('mod_version')
+	version = "${baseModVersion}+${mcVer}"
 
 	base {
 		archivesName = project.property('archives_base_name')
 	}
 
+	sourceSets {
+		main {
+			activeCompatDirs.each { dirName ->
+				def javaDir = file("src/${dirName}/java")
+				if (javaDir.isDirectory()) {
+					java.srcDir(javaDir)
+				}
+				def resDir = file("src/${dirName}/resources")
+				if (resDir.isDirectory()) {
+					resources.srcDir(resDir)
+				}
+			}
+		}
+		test {
+			activeCompatDirs.each { dirName ->
+				def testJavaDir = file("src/${dirName}/test/java")
+				if (testJavaDir.isDirectory()) {
+					java.srcDir(testJavaDir)
+				}
+			}
+		}
+	}
+
 	repositories {
 		mavenCentral()
 		// Local flatDir repository for bundled CatrealmGateway mod JAR
-		flatDir {
-			dirs rootProject.projectDir, rootProject.file('libs')
+		exclusiveContent {
+			forRepository {
+				flatDir {
+					dirs rootProject.projectDir, rootProject.file('libs')
+				}
+			}
+			filter {
+				includeGroup 'cat.realm'
+			}
 		}
-		maven {
-			name = 'TerraformersMC'
-			url = 'https://maven.terraformersmc.com/releases/'
+		exclusiveContent {
+			forRepository {
+				maven {
+					name = 'TerraformersMC'
+					url = 'https://maven.terraformersmc.com/releases/'
+				}
+			}
+			filter {
+				includeGroup 'com.terraformersmc'
+			}
 		}
 		exclusiveContent {
 			forRepository {
@@ -38,9 +99,9 @@ subprojects {
 	}
 
 	dependencies {
-		minecraft "com.mojang:minecraft:${rootProject.property('minecraft_version')}"
-		implementation "net.fabricmc:fabric-loader:${rootProject.property('loader_version')}"
-		implementation "net.fabricmc.fabric-api:fabric-api:${rootProject.property('fabric_api_version')}"
+		minecraft "com.mojang:minecraft:${mcVer}"
+		implementation "net.fabricmc:fabric-loader:${loaderVer}"
+		implementation "net.fabricmc.fabric-api:fabric-api:${rootProject.ext.fabric_api_version}"
 
 		testImplementation platform('org.junit:junit-bom:5.12.2')
 		testImplementation 'org.junit.jupiter:junit-jupiter'
@@ -54,9 +115,17 @@ subprojects {
 	processResources {
 		def modVersion = project.version
 		inputs.property 'version', modVersion
+		inputs.property 'minecraft_version', mcVer
+		inputs.property 'minecraft_version_range', mcRange
+		inputs.property 'loader_version_range', loaderRange
 
 		filesMatching('fabric.mod.json') {
-			expand 'version': modVersion
+			expand(
+				'version': modVersion,
+				'minecraft_version': mcVer,
+				'minecraft_version_range': mcRange,
+				'loader_version_range': loaderRange
+			)
 		}
 	}
 
@@ -82,9 +151,10 @@ subprojects {
 
 evaluationDependsOnChildren()
 
-tasks.register('collectJars', Sync) {
+tasks.register('collectJars', Copy) {
 	group = 'build'
-	description = 'Collects all publishable CatRealm mod JARs into root build/libs.'
+	description = "Collects publishable CatRealm mod JARs for Minecraft ${rootProject.ext.minecraft_version} into root build/libs."
+	duplicatesStrategy = DuplicatesStrategy.INCLUDE
 	from project(':additions').tasks.named('jar')
 	from project(':sync').tasks.named('jar')
 	from project(':wiki').tasks.named('shadowJar')

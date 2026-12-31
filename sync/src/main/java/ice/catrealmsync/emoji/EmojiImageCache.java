@@ -1,18 +1,13 @@
 package ice.catrealmsync.emoji;
 
-import ice.catrealmcore.util.GifDecoder;
-
 import cat.realm.gateway.api.Emoji;
 import com.mojang.blaze3d.platform.NativeImage;
-import com.mojang.blaze3d.systems.RenderSystem;
-import com.mojang.renderpearl.api.textures.AddressMode;
-import com.mojang.renderpearl.api.textures.FilterMode;
-import com.mojang.renderpearl.api.textures.GpuSampler;
+import ice.catrealmcore.compat.McTextureHandle;
+import ice.catrealmcore.util.GifDecoder;
 import ice.catrealmsync.CatRealmSyncClient;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.renderer.texture.TextureResources;
 import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
@@ -51,14 +46,14 @@ public final class EmojiImageCache {
 
 	private static final EmojiImageCache INSTANCE = new EmojiImageCache();
 
-	public record StaticTexture(TextureResources resources, int width, int height) {
+	public record StaticTexture(McTextureHandle texture, int width, int height) {
 		void close() {
-			resources.close();
+			texture.close();
 		}
 	}
 
 	public record AnimatedTexture(
-			TextureResources resources,
+			McTextureHandle texture,
 			int frameWidth,
 			int frameHeight,
 			int cols,
@@ -72,7 +67,7 @@ public final class EmojiImageCache {
 		}
 
 		void close() {
-			resources.close();
+			texture.close();
 		}
 	}
 
@@ -342,13 +337,13 @@ public final class EmojiImageCache {
 			return;
 		}
 		GifDecoder.DecodedImage img = pending.decoded();
-		TextureResources resources = uploadArgbToGpu(
+		McTextureHandle texture = uploadArgbToGpu(
 				"catrealm_emoji_" + pending.emojiId(),
 				img.width(),
 				img.height(),
 				img.argbPixels()
 		);
-		staticGpuCache.put(pending.emojiId(), new StaticTexture(resources, img.width(), img.height()));
+		staticGpuCache.put(pending.emojiId(), new StaticTexture(texture, img.width(), img.height()));
 		trimStaticGpuCache();
 	}
 
@@ -357,14 +352,14 @@ public final class EmojiImageCache {
 			return;
 		}
 		GifDecoder.DecodedSpriteSheet sheet = pending.decoded();
-		TextureResources resources = uploadArgbToGpu(
+		McTextureHandle texture = uploadArgbToGpu(
 				"catrealm_emoji_anim_" + pending.emojiId(),
 				sheet.sheetWidth(),
 				sheet.sheetHeight(),
 				sheet.argbPixels()
 		);
 		animGpuCache.put(pending.emojiId(), new AnimatedTexture(
-				resources,
+				texture,
 				sheet.frameWidth(),
 				sheet.frameHeight(),
 				sheet.cols(),
@@ -376,14 +371,7 @@ public final class EmojiImageCache {
 		trimAnimGpuCache();
 	}
 
-	private static TextureResources uploadArgbToGpu(String label, int width, int height, int[] argbPixels) {
-		GpuSampler sampler = RenderSystem.getSamplerCache().getSampler(
-				AddressMode.CLAMP_TO_EDGE,
-				AddressMode.CLAMP_TO_EDGE,
-				FilterMode.LINEAR,
-				FilterMode.LINEAR,
-				false
-		);
+	private static McTextureHandle uploadArgbToGpu(String label, int width, int height, int[] argbPixels) {
 		try (NativeImage nativeImage = new NativeImage(width, height, false)) {
 			for (int y = 0; y < height; y++) {
 				int rowOffset = y * width;
@@ -391,7 +379,7 @@ public final class EmojiImageCache {
 					nativeImage.setPixel(x, y, argbPixels[rowOffset + x]);
 				}
 			}
-			return TextureResources.from2dImage(() -> label, nativeImage, sampler);
+			return McTextureHandle.fromNativeImage(label, nativeImage, false);
 		}
 	}
 

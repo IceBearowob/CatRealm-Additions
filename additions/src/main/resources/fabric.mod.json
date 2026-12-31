@@ -27,11 +27,11 @@
 		}
 	},
 	"depends": {
-		"fabricloader": ">=0.20.1",
-		"minecraft": "~26.4.1",
+		"fabricloader": "${loader_version_range}",
+		"minecraft": "${minecraft_version_range}",
 		"java": ">=25",
 		"fabric-api": "*",
 		"catrealm_gateway": ">=26.12.1",
-		"catrealm-core": ">=1.0.0"
+		"catrealm-core": ">=1.1.0"
 	}
 }

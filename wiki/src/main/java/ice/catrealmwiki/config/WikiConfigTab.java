@@ -1,6 +1,7 @@
 package ice.catrealmwiki.config;
 
 import com.mojang.blaze3d.platform.InputConstants;
+import ice.catrealmcore.compat.McInputCompat;
 import ice.catrealmcore.config.CatRealmConfigRegistry;
 import ice.catrealmcore.config.CatRealmConfigUi;
 import ice.catrealmwiki.wiki.WikiPonderController;
@@ -114,7 +115,7 @@ public final class WikiConfigTab implements CatRealmConfigRegistry.ConfigTabProv
 			}
 			if (!event.isEscape()) {
 				InputConstants.Key pressed = InputConstants.getKey(event);
-				if (pressed.getType() == InputConstants.Type.KEYBOARD) {
+				if (pressed.getType() == McInputCompat.keyboardType()) {
 					this.draftPonderKey = pressed;
 				}
 			}

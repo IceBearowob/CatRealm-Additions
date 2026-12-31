@@ -1,12 +1,8 @@
 package ice.catrealmwiki.wiki;
 
 import com.mojang.blaze3d.platform.NativeImage;
-import com.mojang.blaze3d.systems.RenderSystem;
-import com.mojang.renderpearl.api.textures.AddressMode;
-import com.mojang.renderpearl.api.textures.FilterMode;
-import com.mojang.renderpearl.api.textures.GpuSampler;
+import ice.catrealmcore.compat.McTextureHandle;
 import ice.catrealmwiki.CatRealmWikiClient;
-import net.minecraft.client.renderer.texture.TextureResources;
 import org.jspecify.annotations.Nullable;
 
 import java.nio.file.Files;
@@ -69,7 +65,7 @@ public final class Mp4SkillPlayer implements AutoCloseable {
 
 	// Single reusable GPU texture + NativeImage (Render Thread only)
 	private @Nullable NativeImage reusableImage;
-	private @Nullable TextureResources reusableTexture;
+	private @Nullable McTextureHandle reusableTexture;
 	private int gpuWidth;
 	private int gpuHeight;
 
@@ -164,7 +160,7 @@ public final class Mp4SkillPlayer implements AutoCloseable {
 		return loaded && hasFrame && !failed && reusableTexture != null;
 	}
 
-	public @Nullable TextureResources textureResources() {
+	public @Nullable McTextureHandle textureResources() {
 		return reusableTexture;
 	}
 
@@ -416,9 +412,9 @@ public final class Mp4SkillPlayer implements AutoCloseable {
 			}
 		}
 		NativeImage image = this.reusableImage;
-		TextureResources texture = this.reusableTexture;
+		McTextureHandle texture = this.reusableTexture;
 		if (image != null && texture != null) {
-			image.writeToGpuTexture(RenderSystem.getDevice().createCommandEncoder(), texture.texture());
+			texture.update(image);
 		}
 	}
 
@@ -431,7 +427,7 @@ public final class Mp4SkillPlayer implements AutoCloseable {
 				reusableImage.setPixel(x, y, CLEAR_BG_ARGB);
 			}
 		}
-		reusableImage.writeToGpuTexture(RenderSystem.getDevice().createCommandEncoder(), reusableTexture.texture());
+		reusableTexture.update(reusableImage);
 	}
 
 	private void ensureGpuTextureOnRenderThread(int w, int h) {
@@ -440,14 +436,7 @@ public final class Mp4SkillPlayer implements AutoCloseable {
 		}
 		closeGpuResourcesOnRenderThread();
 		NativeImage image = new NativeImage(w, h, false);
-		GpuSampler sampler = RenderSystem.getSamplerCache().getSampler(
-				AddressMode.CLAMP_TO_EDGE,
-				AddressMode.CLAMP_TO_EDGE,
-				FilterMode.LINEAR,
-				FilterMode.LINEAR,
-				false
-		);
-		TextureResources resources = TextureResources.from2dImage(() -> "catrealm_wiki_mp4_preview", image, sampler);
+		McTextureHandle resources = McTextureHandle.fromNativeImage("catrealm_wiki_mp4_preview", image, false);
 		this.reusableImage = image;
 		this.reusableTexture = resources;
 		this.gpuWidth = w;

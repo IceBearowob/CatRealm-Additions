@@ -12,13 +12,20 @@ permissions:
   contents: write
 
 jobs:
-  release:
+  prepare:
     runs-on: ubuntu-24.04
+    outputs:
+      module: ${{ steps.meta.outputs.module }}
+      version: ${{ steps.meta.outputs.version }}
+      display_name: ${{ steps.meta.outputs.display_name }}
+      gradle_tasks: ${{ steps.meta.outputs.gradle_tasks }}
+      additions_ver: ${{ steps.meta.outputs.additions_ver }}
+      sync_ver: ${{ steps.meta.outputs.sync_ver }}
+      wiki_ver: ${{ steps.meta.outputs.wiki_ver }}
+      mc_versions: ${{ steps.meta.outputs.mc_versions }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
 
       - name: Parse tag and verify module version
         id: meta
@@ -38,30 +45,28 @@ jobs:
           SYNC_VER="$(grep -E '^mod_version=' sync/gradle.properties | head -n1 | cut -d'=' -f2 | tr -d '\r')"
           WIKI_VER="$(grep -E '^mod_version=' wiki/gradle.properties | head -n1 | cut -d'=' -f2 | tr -d '\r')"
 
+          RAW_VERSIONS="$(grep -E '^supported_mc_versions=' gradle.properties | head -n1 | cut -d'=' -f2 | tr -d '\r')"
+          if [[ -z "$RAW_VERSIONS" ]]; then
+            RAW_VERSIONS="26.4.1,26.3,26.2,26.1.2"
+          fi
+          MC_VERSIONS_JSON="$(printf '%s' "$RAW_VERSIONS" | awk -F',' 'BEGIN{printf "["} {for(i=1;i<=NF;i++){gsub(/^[ \t]+|[ \t]+$/,"",$i); if(i>1) printf ","; printf "\"%s\"",$i}} END{printf "]"}')"
+
           case "$MODULE" in
             additions)
               DISPLAY_NAME="CatRealm Additions"
               GRADLE_TASKS=":core:test :additions:test :additions:build"
-              ARTIFACT_PATHS="additions/build/libs/catrealm-additions-${VERSION}.jar"
               ;;
             sync)
               DISPLAY_NAME="CatRealm Sync"
               GRADLE_TASKS=":core:test :sync:test :sync:build"
-              ARTIFACT_PATHS="sync/build/libs/catrealm-sync-${VERSION}.jar"
               ;;
             wiki)
               DISPLAY_NAME="CatRealm Wiki"
               GRADLE_TASKS=":core:test :wiki:test :wiki:build"
-              ARTIFACT_PATHS="wiki/build/libs/catrealm-wiki-${VERSION}.jar"
               ;;
             tools)
               DISPLAY_NAME="CatRealm Tools"
               GRADLE_TASKS="test build"
-              ARTIFACT_PATHS=$(printf '%s\n%s\n%s\n%s' \
-                "tools/build/libs/catrealm-tools-${VERSION}.jar" \
-                "additions/build/libs/catrealm-additions-${ADDITIONS_VER}.jar" \
-                "sync/build/libs/catrealm-sync-${SYNC_VER}.jar" \
-                "wiki/build/libs/catrealm-wiki-${WIKI_VER}.jar")
               ;;
             *)
               echo "::error::Unsupported release tag format: $TAG"
@@ -74,10 +79,22 @@ jobs:
             echo "version=${VERSION}"
             echo "display_name=${DISPLAY_NAME}"
             echo "gradle_tasks=${GRADLE_TASKS}"
-            echo "artifact_paths<<EOF"
-            echo "${ARTIFACT_PATHS}"
-            echo "EOF"
+            echo "additions_ver=${ADDITIONS_VER}"
+            echo "sync_ver=${SYNC_VER}"
+            echo "wiki_ver=${WIKI_VER}"
+            echo "mc_versions=${MC_VERSIONS_JSON}"
           } >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        mc_version: ${{ fromJson(needs.prepare.outputs.mc_versions) }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
 
       - name: Validate Gradle wrapper
         uses: gradle/actions/wrapper-validation@v6
@@ -91,27 +108,78 @@ jobs:
       - name: Make Gradle wrapper executable
         run: chmod +x ./gradlew
 
-      - name: Build and test target module
-        run: ./gradlew ${{ steps.meta.outputs.gradle_tasks }}
+      - name: Build and test target module (${{ matrix.mc_version }})
+        run: ./gradlew ${{ needs.prepare.outputs.gradle_tasks }} -Pmc_version=${{ matrix.mc_version }}
 
-      - name: Verify release JARs exist
+      - name: Stage and verify release JARs (${{ matrix.mc_version }})
         shell: bash
         env:
-          ARTIFACT_PATHS: ${{ steps.meta.outputs.artifact_paths }}
+          MODULE: ${{ needs.prepare.outputs.module }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+          ADDITIONS_VER: ${{ needs.prepare.outputs.additions_ver }}
+          SYNC_VER: ${{ needs.prepare.outputs.sync_ver }}
+          WIKI_VER: ${{ needs.prepare.outputs.wiki_ver }}
+          MC: ${{ matrix.mc_version }}
         run: |
-          while IFS= read -r jar; do
-            [[ -z "$jar" ]] && continue
+          mkdir -p staged-jars
+          case "$MODULE" in
+            additions)
+              JARS=("additions/build/libs/catrealm-additions-${VERSION}+${MC}.jar")
+              ;;
+            sync)
+              JARS=("sync/build/libs/catrealm-sync-${VERSION}+${MC}.jar")
+              ;;
+            wiki)
+              JARS=("wiki/build/libs/catrealm-wiki-${VERSION}+${MC}.jar")
+              ;;
+            tools)
+              JARS=(
+                "tools/build/libs/catrealm-tools-${VERSION}+${MC}.jar"
+                "additions/build/libs/catrealm-additions-${ADDITIONS_VER}+${MC}.jar"
+                "sync/build/libs/catrealm-sync-${SYNC_VER}+${MC}.jar"
+                "wiki/build/libs/catrealm-wiki-${WIKI_VER}+${MC}.jar"
+              )
+              ;;
+          esac
+
+          for jar in "${JARS[@]}"; do
             if [[ ! -f "$jar" ]]; then
               echo "::error::Expected release JAR not found: $jar"
               exit 1
             fi
-            ls -lh "$jar"
-          done <<< "$ARTIFACT_PATHS"
+            cp "$jar" staged-jars/
+          done
+          ls -lh staged-jars/
+
+      - name: Upload staged release JARs (${{ matrix.mc_version }})
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-${{ matrix.mc_version }}
+          path: staged-jars/*.jar
+
+  publish:
+    needs: [prepare, build]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Download all staged release JARs
+        uses: actions/download-artifact@v7
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: release-artifacts
+
+      - name: List release artifacts
+        run: ls -lh release-artifacts/
 
       - name: Create draft GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          name: "${{ steps.meta.outputs.display_name }} v${{ steps.meta.outputs.version }}"
+          name: "${{ needs.prepare.outputs.display_name }} v${{ needs.prepare.outputs.version }}"
           draft: true
           generate_release_notes: true
-          files: ${{ steps.meta.outputs.artifact_paths }}
+          files: release-artifacts/*.jar
