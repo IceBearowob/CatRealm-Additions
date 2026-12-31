@@ -8,6 +8,7 @@
 		"ChatScreenMixin",
 		"ClientCommonPacketListenerImplMixin",
 		"ClientPacketListenerMixin",
+		"CommandSuggestionsMixin",
 		"FontManagerCachedFontProviderMixin",
 		"SoundEngineMixin",
 		"SoundOptionsScreenMixin"

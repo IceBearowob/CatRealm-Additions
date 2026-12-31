@@ -6,6 +6,7 @@ import com.google.gson.JsonParseException;
 import ice.catrealmadditions.CatRealmAdditionsClient;
 import ice.catrealmadditions.gui.MailComposeGuiEnhancer;
 import ice.catrealmadditions.sound.CatRealmSoundRouter;
+import ice.catrealmadditions.warp.PublicWarpSuggestionFeature;
 import ice.catrealmcore.util.LegacyConfigMigrator;
 import net.fabricmc.loader.api.FabricLoader;
 
@@ -26,6 +27,8 @@ public final class CatRealmConfig {
 	private static volatile CatRealmConfig instance = new CatRealmConfig();
 
 	public ChatLinksConfig chatLinks = new ChatLinksConfig();
+	public ChatLogConfig chatLog = new ChatLogConfig();
+	public PublicWarpConfig publicWarp = new PublicWarpConfig();
 	public SoundConfig sound = new SoundConfig();
 	public GuiConfig gui = new GuiConfig();
 
@@ -51,6 +54,26 @@ public final class CatRealmConfig {
 			copy.showPlayerHeads = showPlayerHeads;
 			copy.mailLinks = mailLinks;
 			copy.whisperReply = whisperReply;
+			return copy;
+		}
+	}
+
+	public static final class ChatLogConfig {
+		public boolean enabled = true;
+
+		public ChatLogConfig copy() {
+			ChatLogConfig copy = new ChatLogConfig();
+			copy.enabled = enabled;
+			return copy;
+		}
+	}
+
+	public static final class PublicWarpConfig {
+		public boolean enabled = true;
+
+		public PublicWarpConfig copy() {
+			PublicWarpConfig copy = new PublicWarpConfig();
+			copy.enabled = enabled;
 			return copy;
 		}
 	}
@@ -88,6 +111,8 @@ public final class CatRealmConfig {
 	public CatRealmConfig copy() {
 		CatRealmConfig copy = new CatRealmConfig();
 		copy.chatLinks = chatLinks != null ? chatLinks.copy() : new ChatLinksConfig();
+		copy.chatLog = chatLog != null ? chatLog.copy() : new ChatLogConfig();
+		copy.publicWarp = publicWarp != null ? publicWarp.copy() : new PublicWarpConfig();
 		copy.sound = sound != null ? sound.copy() : new SoundConfig();
 		copy.gui = gui != null ? gui.copy() : new GuiConfig();
 		copy.sanitize();
@@ -170,11 +195,20 @@ public final class CatRealmConfig {
 		if (previous.gui.mailComposeSplitClick && !current.gui.mailComposeSplitClick) {
 			MailComposeGuiEnhancer.clearState();
 		}
+		if (previous.publicWarp.enabled != current.publicWarp.enabled) {
+			PublicWarpSuggestionFeature.onEnabledChanged(current.publicWarp.enabled);
+		}
 	}
 
 	public void sanitize() {
 		if (chatLinks == null) {
 			chatLinks = new ChatLinksConfig();
+		}
+		if (chatLog == null) {
+			chatLog = new ChatLogConfig();
+		}
+		if (publicWarp == null) {
+			publicWarp = new PublicWarpConfig();
 		}
 		if (sound == null) {
 			sound = new SoundConfig();

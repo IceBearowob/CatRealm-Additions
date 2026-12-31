@@ -45,6 +45,8 @@ public final class AdditionsConfigTab implements CatRealmConfigRegistry.ConfigTa
 		private @Nullable CycleButton<Boolean> chatPlayerHeadsBtn;
 		private @Nullable CycleButton<Boolean> chatMailLinksBtn;
 		private @Nullable CycleButton<Boolean> chatWhisperReplyBtn;
+		private @Nullable CycleButton<Boolean> publicWarpEnabledBtn;
+		private @Nullable CycleButton<Boolean> chatLogCleanEnabledBtn;
 		private @Nullable CycleButton<Boolean> guiMailComposeSplitClickBtn;
 
 		@Override
@@ -130,6 +132,23 @@ public final class AdditionsConfigTab implements CatRealmConfigRegistry.ConfigTa
 			list.addRow(new CatRealmConfigUi.PairRow(this.chatPlayerLinksBtn, this.chatPlayerUuidBtn));
 			list.addRow(new CatRealmConfigUi.PairRow(this.chatMailLinksBtn, this.chatWhisperReplyBtn));
 			list.addRow(new CatRealmConfigUi.PairRow(this.chatPlayerHeadsBtn, null));
+
+			list.addRow(CatRealmConfigUi.headerEntry(host.font(),
+					Component.translatable("gui.catrealm-additions.config.section.chat_log_and_warp")
+							.withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD)));
+			this.publicWarpEnabledBtn = CatRealmConfigUi.toggle(
+					"gui.catrealm-additions.config.public_warp.enabled",
+					"gui.catrealm-additions.config.public_warp.enabled.tooltip",
+					this.draft.publicWarp.enabled,
+					val -> this.draft.publicWarp.enabled = val
+			);
+			this.chatLogCleanEnabledBtn = CatRealmConfigUi.toggle(
+					"gui.catrealm-additions.config.chat_log.enabled",
+					"gui.catrealm-additions.config.chat_log.enabled.tooltip",
+					this.draft.chatLog.enabled,
+					val -> this.draft.chatLog.enabled = val
+			);
+			list.addRow(new CatRealmConfigUi.PairRow(this.publicWarpEnabledBtn, this.chatLogCleanEnabledBtn));
 
 			list.addRow(CatRealmConfigUi.headerEntry(host.font(),
 					Component.translatable("gui.catrealm-additions.config.section.gui")

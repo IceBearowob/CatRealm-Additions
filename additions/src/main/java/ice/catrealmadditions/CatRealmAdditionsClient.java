@@ -1,12 +1,15 @@
 package ice.catrealmadditions;
 
 import ice.catrealmadditions.chat.ChatLinkService;
+import ice.catrealmadditions.chat.ChatLogCleanFeature;
 import ice.catrealmadditions.chat.GatewayPlayerIndex;
 import ice.catrealmadditions.chat.PlayerFaceCache;
 import ice.catrealmadditions.command.AdditionsCommands;
 import ice.catrealmadditions.config.AdditionsConfigTab;
 import ice.catrealmadditions.config.CatRealmConfig;
 import ice.catrealmadditions.gui.MailComposeGuiEnhancer;
+import ice.catrealmadditions.warp.CatRealmEnvironmentTracker;
+import ice.catrealmadditions.warp.PublicWarpSuggestionFeature;
 import ice.catrealmcore.CatRealmCoreClient;
 import ice.catrealmcore.compat.ModCompat;
 import ice.catrealmcore.config.CatRealmConfigRegistry;
@@ -33,8 +36,11 @@ public final class CatRealmAdditionsClient implements ClientModInitializer {
 			LOGGER.info("[CRAdd] Detected mod '{}'; disabling mail links and whisper quick-reply while keeping compatible chat links.", chatConflict);
 		}
 
+		CatRealmEnvironmentTracker.init();
 		GatewayPlayerIndex.init();
 		ChatLinkService.init();
+		ChatLogCleanFeature.init();
+		PublicWarpSuggestionFeature.init();
 		MailComposeGuiEnhancer.init();
 
 		CatRealmConfigRegistry.registerTab(new AdditionsConfigTab());

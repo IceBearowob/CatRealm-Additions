@@ -1,6 +1,9 @@
 package ice.catrealmadditions.mixin;
 
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import ice.catrealmadditions.chat.ChatLinkService;
+import ice.catrealmadditions.chat.ChatLogCleanFeature;
 import ice.catrealmadditions.chat.PlayerHeadEnhancer;
 import net.minecraft.client.gui.components.ChatComponent;
 import net.minecraft.client.multiplayer.chat.GuiMessage;
@@ -27,6 +30,22 @@ public abstract class ChatComponentMixin implements ChatLinkService.ChatHeadBack
 
 	@Shadow
 	private void refreshTrimmedMessages() {
+	}
+
+	@WrapOperation(
+			method = "logChatMessage",
+			at = @At(
+					value = "INVOKE",
+					target = "Lnet/minecraft/network/chat/Component;getString()Ljava/lang/String;"
+			)
+	)
+	private String catrealmadditions$cleanChatLogMessage(Component content, Operation<String> original) {
+		String cleaned = ChatLogCleanFeature.isActive() ? ChatLogCleanFeature.formatForLog(content) : null;
+		ChatLogCleanFeature.logDebugIfEnabled(content, cleaned);
+		if (cleaned != null) {
+			return cleaned;
+		}
+		return original.call(content);
 	}
 
 	@ModifyVariable(

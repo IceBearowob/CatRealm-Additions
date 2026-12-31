@@ -3,7 +3,7 @@
 	"id": "catrealm-additions",
 	"version": "${version}",
 	"name": "CatRealm Additions",
-	"description": "貓域伺服器聊天點擊增強、玩家頭像、郵件介面與音效分流模組",
+	"description": "貓域伺服器聊天點擊增強、玩家頭像、聊天 Log 淨化、公傳點離線補全、郵件介面與音效分流模組",
 	"authors": [
 		"IceBear"
 	],

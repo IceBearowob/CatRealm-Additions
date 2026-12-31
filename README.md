@@ -7,7 +7,7 @@
 | 模組 | Mod ID | 說明 |
 | --- | --- | --- |
 | **CatRealm Tools**（合集包） | `catrealm-tools` | 一次打包安裝 `Additions` + `Sync` + `Wiki`，適合想直接啟用全部功能的玩家 |
-| **CatRealm Additions** | `catrealm-additions` | 聊天點擊跳轉、聊天玩家頭像、私訊快捷回覆、寄信左右鍵編輯、貓域音樂／音效獨立音量 |
+| **CatRealm Additions** | `catrealm-additions` | 聊天點擊跳轉、聊天玩家頭像、私訊快捷回覆、聊天 Log 淨化、`/to by` 公傳點離線補全、寄信左右鍵編輯、貓域音樂／音效獨立音量 |
 | **CatRealm Sync** | `catrealm-sync` | 創造模式貓域物品欄（SpecialSync）、Discord 表情與貼圖（EmojiSync）、Jade 生物與自訂方塊顯示、Xaero 小地圖雷達 |
 | **CatRealm Wiki** | `catrealm-wiki` | 遊戲內 Create 風格長按思索（Ponder）Wiki、生物／武器／物品總目錄、合成表與 H.264 MP4 技能預覽影片 |
 
@@ -28,6 +28,8 @@
   - **連結與 Discord 圖片點擊**：將 `https://` 連結與內嵌 Discord 圖片／表情／貼圖轉為可懸停檢視網址與二次確認點擊。
   - **玩家名稱點擊與聊天頭像**：依 `CatrealmGateway`（好友、房間、屏蔽、領地成員）與線上玩家比對名稱與暱稱，點擊開啟 `/player show <玩家>`，懸停顯示關係徽章、備註與可選 UUID；另於發言標籤前方顯示貓域網頁 API 玩家頭像。
   - **新郵件通知點擊與私訊快捷回覆**：點擊新郵件通知標題開啟 `/mail`；於私訊尾端附掛回覆／再次傳送按鈕，點擊帶入 `/msg <玩家> `。
+- **公傳點離線補全（`/to by <玩家>`）**：依目前所在環境（正式服 `api.catrealm.net`／透過 Tab 補丁「試驗」或 `*.test.catrealm.net` 偵測之試驗服 `test-api.catrealm.net`）自動抓取活躍公傳點並快取，將線下玩家的公傳點合併進指令補全選單（支援基岩版 `.` 前綴與子字串比對）。
+- **聊天 Log 圖片預覽與頭像淨化**：僅影響寫入 `latest.log` 的聊天紀錄（遊戲內顯示不變），移除時間戳與特殊字體頭像亂碼、保留頻道前綴（`[^]`/`[!]`/`[@]`/`[#]`/`[$]`/`[M]`）與玩家真實 ID，並將大段圖片預覽像素字元折疊為 `[圖片]`（或 `[圖片: <URL>]`）。
 - **寄信左右鍵編輯**：在貓域 54 格寄信介面中，將標題／內文按鈕改為左鍵直接編輯標題、右鍵直接編輯內文，並自動略過中間的「選擇操作」選單。
 - **貓域音樂與音效獨立音量控制**：於原版「選項 → 音樂與音效」新增「貓域音樂」與「貓域音效」獨立滑桿（不更動原版 `options.txt`），並提供 `/cradd music` 瀏覽與播放資源包內的貓域音樂。
 
@@ -66,6 +68,8 @@
 - `/cradd sync`：重新同步貓域資料與遠端 Wiki 索引（安裝 Sync 或 Wiki 時顯示）
 - `/cradd cache clear [emoji|wiki|faces]`：清除全部或指定項目的本機快取（表情與貼圖／Wiki 索引與影片圖片／聊天頭像）
 - `/cradd chat test` / `/cradd chat debug`：聊天點擊測試訊息／切換聊天元件結構除錯紀錄（Additions）
+- `/cradd public [toggle|refresh|status]`：開關、立即更新或查看 `/to by` 公傳點離線補全狀態（Additions）
+- `/cradd log [toggle|debug|status]`：開關聊天 Log 淨化、原始 Component 除錯紀錄或查看狀態（Additions）
 - `/cradd music [曲目|stop]`：列出、篩選、播放或停止資源包內的貓域音樂（Additions）
 - `/cradd mob [near]` / `/cradd block`：查詢準心自訂生物、附近小地圖可見實體或準心自訂方塊（Sync）
 - `/cradd wiki [關鍵字]`：開啟貓域 Wiki 總目錄（Wiki）
