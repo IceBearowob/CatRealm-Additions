@@ -1,4 +1,4 @@
-package ice.catrealmsync.mixin;
+package ice.catrealmsync.emoji;
 
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 

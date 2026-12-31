@@ -6,6 +6,7 @@ import ice.catrealmcore.compat.McScreenCompat;
 import ice.catrealmsync.config.CatRealmSyncConfig;
 import ice.catrealmsync.emoji.EmojiChatDispatcher;
 import ice.catrealmsync.emoji.EmojiChatHelper;
+import ice.catrealmsync.emoji.EmojiChatScreenRenderBridge;
 import ice.catrealmsync.emoji.EmojiSyncManager;
 import ice.catrealmsync.emoji.ui.EmojiPickerPanel;
 import net.minecraft.client.gui.GuiGraphicsExtractor;

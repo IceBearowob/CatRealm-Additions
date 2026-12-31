@@ -1,5 +1,6 @@
 package ice.catrealmsync.mixin;
 
+import ice.catrealmsync.emoji.EmojiChatScreenRenderBridge;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.ChatScreen;
 import org.spongepowered.asm.mixin.Mixin;
