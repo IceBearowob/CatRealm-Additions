@@ -47,7 +47,7 @@ jobs:
 
           RAW_VERSIONS="$(grep -E '^supported_mc_versions=' gradle.properties | head -n1 | cut -d'=' -f2 | tr -d '\r')"
           if [[ -z "$RAW_VERSIONS" ]]; then
-            RAW_VERSIONS="26.4.1,26.3,26.2,26.1.2"
+            RAW_VERSIONS="26.4.1,26.4,26.3,26.2,26.1.2"
           fi
           MC_VERSIONS_JSON="$(printf '%s' "$RAW_VERSIONS" | awk -F',' 'BEGIN{printf "["} {for(i=1;i<=NF;i++){gsub(/^[ \t]+|[ \t]+$/,"",$i); if(i>1) printf ","; printf "\"%s\"",$i}} END{printf "]"}')"
 

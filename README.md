@@ -1,6 +1,6 @@
 # CatRealm Tools（CatRealm Additions / Sync / Wiki）
 
-貓域伺服器非官方專屬輔助模組套件（支援 Minecraft **26.4.1（主要版本）**、**26.3**、**26.2**、**26.1.2** Fabric 客戶端限定）。各模組皆已透過 Fabric Jar-in-Jar 內嵌共用核心（`catrealm-core`）與對應版本的 `CatrealmGateway`，**不需另外安裝前置模組**，可依需求單獨安裝或直接下載完整合集包。
+貓域伺服器非官方專屬輔助模組套件（支援 Minecraft **26.4.1（主要版本）**、**26.4**、**26.3**、**26.2**、**26.1.2** Fabric 客戶端限定）。各模組皆已透過 Fabric Jar-in-Jar 內嵌共用核心（`catrealm-core`）與對應版本的 `CatrealmGateway`，**不需另外安裝前置模組**，可依需求單獨安裝或直接下載完整合集包。
 
 ## 模組一覽
 
@@ -76,7 +76,7 @@
 
 ## 開發建置需求
 
-專案根目錄（或 `libs/`）需包含各支援版本對應的 `CatrealmGateway-26.12.2-<mc_version>.jar`（`26.1.2`、`26.2`、`26.3`、`26.4.1`），各 Minecraft 版本的相依與相容目錄配置於 `versions/<mc_version>.properties`。
+專案根目錄（或 `libs/`）需包含各支援版本對應的 `CatrealmGateway-26.12.2-<mc_version>.jar`（`26.1.2`、`26.2`、`26.3`、`26.4`、`26.4.1`），各 Minecraft 版本的相依與相容目錄配置於 `versions/<mc_version>.properties`。
 
 - 建置主要版本（預設 `26.4.1`）：`./gradlew build`
 - 建置指定版本：`./gradlew build -Pmc_version=26.1.2`（Windows PowerShell 請加引號：`.\gradlew.bat build "-Pmc_version=26.1.2"`）
