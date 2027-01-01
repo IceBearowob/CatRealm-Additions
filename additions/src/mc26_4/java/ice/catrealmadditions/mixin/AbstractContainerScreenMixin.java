@@ -2,7 +2,7 @@ package ice.catrealmadditions.mixin;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
-import ice.catrealmadditions.gui.MailComposeGuiEnhancer;
+import ice.catrealmadditions.gui.CatRealmGuiSplitClickEnhancer;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.client.multiplayer.MultiPlayerGameMode;
 import net.minecraft.world.entity.player.Player;
@@ -15,7 +15,7 @@ import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.injection.At;
 
 /**
- * Captures left/right clicks on the CatRealm mail compose action slot before sending to the server (MC 26.4+).
+ * Captures left/right clicks on supported CatRealm container action slots before sending to the server (MC 26.4+).
  */
 @Mixin(AbstractContainerScreen.class)
 public abstract class AbstractContainerScreenMixin<T extends AbstractContainerMenu> {
@@ -30,7 +30,7 @@ public abstract class AbstractContainerScreenMixin<T extends AbstractContainerMe
 					target = "Lnet/minecraft/client/multiplayer/MultiPlayerGameMode;handleContainerInput(IIILnet/minecraft/world/inventory/ContainerInput;Lnet/minecraft/world/entity/player/Player;)V"
 			)
 	)
-	private void catrealmadditions$captureMailComposeClick(
+	private void catrealmadditions$captureGuiSplitClick(
 			MultiPlayerGameMode gameMode,
 			int containerId,
 			int slotId,
@@ -40,7 +40,7 @@ public abstract class AbstractContainerScreenMixin<T extends AbstractContainerMe
 			Operation<Void> original
 	) {
 		Slot slot = (slotId >= 0 && slotId < this.menu.slots.size()) ? this.menu.slots.get(slotId) : null;
-		int forwardedButton = MailComposeGuiEnhancer.onContainerSlotClick(
+		int forwardedButton = CatRealmGuiSplitClickEnhancer.onContainerSlotClick(
 				(AbstractContainerScreen<?>) (Object) this,
 				slot,
 				button,

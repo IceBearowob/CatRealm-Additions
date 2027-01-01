@@ -4,7 +4,7 @@ import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonParseException;
 import ice.catrealmadditions.CatRealmAdditionsClient;
-import ice.catrealmadditions.gui.MailComposeGuiEnhancer;
+import ice.catrealmadditions.gui.CatRealmGuiSplitClickEnhancer;
 import ice.catrealmadditions.sound.CatRealmSoundRouter;
 import ice.catrealmadditions.warp.PublicWarpSuggestionFeature;
 import ice.catrealmcore.util.LegacyConfigMigrator;
@@ -196,7 +196,7 @@ public final class CatRealmConfig {
 			CatRealmSoundRouter.refreshVolumes();
 		}
 		if (previous.gui.mailComposeSplitClick && !current.gui.mailComposeSplitClick) {
-			MailComposeGuiEnhancer.clearState();
+			CatRealmGuiSplitClickEnhancer.clearState();
 		}
 		if (previous.publicWarp.enabled != current.publicWarp.enabled) {
 			PublicWarpSuggestionFeature.onEnabledChanged(current.publicWarp.enabled);

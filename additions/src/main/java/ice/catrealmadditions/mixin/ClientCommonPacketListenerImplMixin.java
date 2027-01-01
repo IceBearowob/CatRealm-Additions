@@ -1,6 +1,6 @@
 package ice.catrealmadditions.mixin;
 
-import ice.catrealmadditions.gui.MailComposeGuiEnhancer;
+import ice.catrealmadditions.gui.CatRealmGuiSplitClickEnhancer;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.dialog.DialogConnectionAccess;
 import net.minecraft.client.multiplayer.ClientCommonPacketListenerImpl;
@@ -13,7 +13,7 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 /**
- * Intercepts CatRealm's intermediate mail action dialog to auto-dispatch left/right click edits.
+ * Intercepts CatRealm's intermediate action dialogs to auto-dispatch left/right split-click actions.
  */
 @Mixin(ClientCommonPacketListenerImpl.class)
 public abstract class ClientCommonPacketListenerImplMixin {
@@ -22,13 +22,13 @@ public abstract class ClientCommonPacketListenerImplMixin {
 			at = @At("HEAD"),
 			cancellable = true
 	)
-	private void catrealmadditions$interceptMailActionDialog(
+	private void catrealmadditions$interceptSplitClickDialog(
 			Holder<Dialog> dialogHolder,
 			DialogConnectionAccess dialogAccess,
 			@Nullable Screen previousScreen,
 			CallbackInfo ci
 	) {
-		if (MailComposeGuiEnhancer.tryInterceptDialog(dialogHolder.value(), dialogAccess, previousScreen)) {
+		if (CatRealmGuiSplitClickEnhancer.tryInterceptDialog(dialogHolder.value(), dialogAccess, previousScreen)) {
 			ci.cancel();
 		}
 	}

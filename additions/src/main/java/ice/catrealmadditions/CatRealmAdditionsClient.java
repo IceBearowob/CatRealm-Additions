@@ -7,7 +7,7 @@ import ice.catrealmadditions.chat.PlayerFaceCache;
 import ice.catrealmadditions.command.AdditionsCommands;
 import ice.catrealmadditions.config.AdditionsConfigTab;
 import ice.catrealmadditions.config.CatRealmConfig;
-import ice.catrealmadditions.gui.MailComposeGuiEnhancer;
+import ice.catrealmadditions.gui.CatRealmGuiSplitClickEnhancer;
 import ice.catrealmadditions.warp.CatRealmEnvironmentTracker;
 import ice.catrealmadditions.warp.PublicWarpSuggestionFeature;
 import ice.catrealmcore.CatRealmCoreClient;
@@ -41,7 +41,7 @@ public final class CatRealmAdditionsClient implements ClientModInitializer {
 		ChatLinkService.init();
 		ChatLogCleanFeature.init();
 		PublicWarpSuggestionFeature.init();
-		MailComposeGuiEnhancer.init();
+		CatRealmGuiSplitClickEnhancer.init();
 
 		CatRealmConfigRegistry.registerTab(new AdditionsConfigTab());
 		CatRealmConfigRegistry.registerCacheClearAction(

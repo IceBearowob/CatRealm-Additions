@@ -112,7 +112,7 @@ public final class AdditionsCommands {
 						+ "）"
 		).withStyle(ChatFormatting.GRAY));
 		source.sendFeedback(Component.literal(
-				" - 介面增強: 寄信左右鍵編輯 " + (CatRealmConfig.get().gui.mailComposeSplitClick ? "開" : "關")
+				" - 介面增強: 左右鍵快捷操作 " + (CatRealmConfig.get().gui.mailComposeSplitClick ? "開" : "關")
 		).withStyle(ChatFormatting.GRAY));
 
 		CatRealmEnvironmentTracker.State envState = CatRealmEnvironmentTracker.getCurrentState();
