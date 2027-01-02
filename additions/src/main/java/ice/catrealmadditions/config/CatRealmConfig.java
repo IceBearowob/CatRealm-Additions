@@ -1,19 +1,15 @@
 package ice.catrealmadditions.config;
 
-import com.google.gson.Gson;
-import com.google.gson.GsonBuilder;
 import com.google.gson.JsonParseException;
 import ice.catrealmadditions.CatRealmAdditionsClient;
 import ice.catrealmadditions.gui.CatRealmGuiSplitClickEnhancer;
 import ice.catrealmadditions.sound.CatRealmSoundRouter;
 import ice.catrealmadditions.warp.PublicWarpSuggestionFeature;
+import ice.catrealmcore.util.JsonConfigIO;
 import ice.catrealmcore.util.LegacyConfigMigrator;
 import net.fabricmc.loader.api.FabricLoader;
 
 import java.io.IOException;
-import java.io.Reader;
-import java.io.Writer;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
@@ -21,7 +17,6 @@ import java.nio.file.Path;
  * JSON configuration for CatRealm Additions stored in config/catrealm-additions.json.
  */
 public final class CatRealmConfig {
-	private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
 	private static final String FILE_NAME = "catrealm-additions.json";
 
 	private static volatile CatRealmConfig instance = new CatRealmConfig();
@@ -38,7 +33,6 @@ public final class CatRealmConfig {
 		public boolean skipCommandConfirm = false;
 		public boolean webLinks = true;
 		public boolean playerLinks = true;
-		public boolean showPlayerUuid = true;
 		public boolean showPlayerHeads = true;
 		public boolean mailLinks = true;
 		public boolean whisperReply = true;
@@ -50,7 +44,6 @@ public final class CatRealmConfig {
 			copy.skipCommandConfirm = skipCommandConfirm;
 			copy.webLinks = webLinks;
 			copy.playerLinks = playerLinks;
-			copy.showPlayerUuid = showPlayerUuid;
 			copy.showPlayerHeads = showPlayerHeads;
 			copy.mailLinks = mailLinks;
 			copy.whisperReply = whisperReply;
@@ -122,7 +115,7 @@ public final class CatRealmConfig {
 	}
 
 	public static CatRealmConfig fromJson(String json) {
-		CatRealmConfig parsed = GSON.fromJson(json, CatRealmConfig.class);
+		CatRealmConfig parsed = JsonConfigIO.PRETTY_GSON.fromJson(json, CatRealmConfig.class);
 		CatRealmConfig loaded = parsed != null ? parsed : new CatRealmConfig();
 		loaded.sanitize();
 		return loaded;
@@ -130,7 +123,7 @@ public final class CatRealmConfig {
 
 	public String toJson() {
 		sanitize();
-		return GSON.toJson(this);
+		return JsonConfigIO.PRETTY_GSON.toJson(this);
 	}
 
 	public static void load() {
@@ -140,14 +133,14 @@ public final class CatRealmConfig {
 		LegacyConfigMigrator.preloadLegacyRoot(path.getParent());
 		CatRealmConfig loaded = readFromPath(path);
 		instance = loaded;
-		save();
+		saveIfChanged();
 	}
 
 	public static void reloadAndApply() {
 		CatRealmConfig previous = instance.copy();
 		CatRealmConfig loaded = readFromPath(getConfigPath());
 		instance = loaded;
-		save();
+		saveIfChanged();
 		applyRuntimeChanges(previous, loaded);
 	}
 
@@ -164,10 +157,18 @@ public final class CatRealmConfig {
 		CatRealmConfig current = instance;
 		current.sanitize();
 		try {
-			Files.createDirectories(path.getParent());
-			try (Writer writer = Files.newBufferedWriter(path, StandardCharsets.UTF_8)) {
-				GSON.toJson(current, writer);
-			}
+			JsonConfigIO.saveAtomic(path, current);
+		} catch (IOException e) {
+			CatRealmAdditionsClient.LOGGER.warn("[CRAdd] Failed to save config {}", path, e);
+		}
+	}
+
+	private static void saveIfChanged() {
+		Path path = getConfigPath();
+		CatRealmConfig current = instance;
+		current.sanitize();
+		try {
+			JsonConfigIO.saveAtomicIfChanged(path, current);
 		} catch (IOException e) {
 			CatRealmAdditionsClient.LOGGER.warn("[CRAdd] Failed to save config {}", path, e);
 		}
@@ -176,8 +177,8 @@ public final class CatRealmConfig {
 	private static CatRealmConfig readFromPath(Path path) {
 		CatRealmConfig loaded = new CatRealmConfig();
 		if (Files.exists(path)) {
-			try (Reader reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
-				CatRealmConfig parsed = GSON.fromJson(reader, CatRealmConfig.class);
+			try {
+				CatRealmConfig parsed = JsonConfigIO.read(path, CatRealmConfig.class);
 				if (parsed != null) {
 					loaded = parsed;
 				}

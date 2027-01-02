@@ -66,6 +66,14 @@ class EmojiChatHelperTest {
 		assertTrue(EmojiChatHelper.matchesQuery(SAMPLE_EMOJI, "CAT"));
 		assertTrue(EmojiChatHelper.matchesQuery(SAMPLE_STICKER, "敬禮 😺"));
 		assertFalse(EmojiChatHelper.matchesQuery(SAMPLE_STICKER, "敬禮 dog"));
+
+		String[] tokens = EmojiChatHelper.tokenizeQuery("  敬禮\t😺  ");
+		assertEquals(2, tokens.length);
+		assertEquals("敬禮", tokens[0]);
+		assertEquals("😺", tokens[1]);
+		assertTrue(EmojiChatHelper.matchesPrecomputed("貓咪敬禮", "😺 🫡", tokens));
+		assertFalse(EmojiChatHelper.matchesPrecomputed("cat_wave", "", tokens));
+		assertEquals(0, EmojiChatHelper.tokenizeQuery("   ").length);
 	}
 
 	@Test
@@ -107,6 +115,8 @@ class EmojiChatHelperTest {
 		assertEquals(1, snapshot.stickerCount());
 		assertEquals("cat_wave", snapshot.emojis().getFirst().name());
 		assertEquals("貓咪敬禮", snapshot.stickers().getFirst().name());
+		assertEquals("cat_wave", snapshot.searchIndex().get(SAMPLE_EMOJI.id()).lowerName());
+		assertEquals("😺 🫡", snapshot.searchIndex().get(SAMPLE_STICKER.id()).lowerTags());
 	}
 
 	@Test

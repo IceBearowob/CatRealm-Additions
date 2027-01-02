@@ -3,7 +3,6 @@ package ice.catrealmwiki.wiki;
 import com.mojang.blaze3d.platform.InputConstants;
 import ice.catrealmcore.compat.CompatScreen;
 import ice.catrealmcore.compat.McScreenCompat;
-import ice.catrealmcore.compat.McTextureHandle;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.EditBox;
@@ -30,6 +29,7 @@ public final class CatRealmWikiScreen extends CompatScreen {
 	private static final int HEADER_HEIGHT = 38;
 	private static final int PADDING = 10;
 	private static final int NARROW_BREAKPOINT = 470;
+	private static final int MAX_HISTORY = 64;
 	static final long OPEN_ANIM_DURATION_MS = 220L;
 
 	private record HistoryItem(WikiData.ResolvedEntry entry, ItemStack stack, int variantIndex) {
@@ -263,6 +263,9 @@ public final class CatRealmWikiScreen extends CompatScreen {
 				this.history.removeLast();
 			}
 			this.history.add(new HistoryItem(target, this.displayStack.copy(), this.selectedVariantIndex));
+			while (this.history.size() > MAX_HISTORY) {
+				this.history.removeFirst();
+			}
 			this.historyIndex = this.history.size() - 1;
 		}
 		if (this.font != null) {
@@ -747,7 +750,7 @@ public final class CatRealmWikiScreen extends CompatScreen {
 		if (this.docRenderer != null && this.docRenderer.mouseDragged(event.y())) {
 			return true;
 		}
-		if (this.magicSkillView.mouseDragged(event.x())) {
+		if (this.magicSkillView.mouseDragged(event.x(), event.y())) {
 			return true;
 		}
 		return super.mouseDragged(event, dragX, dragY);
@@ -907,19 +910,6 @@ public final class CatRealmWikiScreen extends CompatScreen {
 	@Override
 	public boolean isPauseScreen() {
 		return false;
-	}
-
-	static void blitFittedTexture(
-			GuiGraphicsExtractor guiGraphics,
-			McTextureHandle resources,
-			int srcW,
-			int srcH,
-			int x,
-			int y,
-			int w,
-			int h
-	) {
-		WikiUi.blitFittedTexture(guiGraphics, resources, srcW, srcH, x, y, w, h);
 	}
 
 	static String formatPlaybackTime(double currentSec, double durationSec) {

@@ -19,10 +19,13 @@ import java.util.function.Consumer;
 public final class CatRealmServerTracker {
 	public static final String BASE_DOMAIN = "catrealm.net";
 
+	private record ConnectionState(boolean onCatRealm, String rawAddress) {
+		static final ConnectionState DISCONNECTED = new ConnectionState(false, "");
+	}
+
 	private static final List<Consumer<Boolean>> LISTENERS = new CopyOnWriteArrayList<>();
 	private static boolean initialized;
-	private static volatile boolean onCatRealm;
-	private static volatile String currentRawAddress = "";
+	private static volatile ConnectionState state = ConnectionState.DISCONNECTED;
 
 	private CatRealmServerTracker() {
 	}
@@ -37,11 +40,11 @@ public final class CatRealmServerTracker {
 	}
 
 	public static boolean isOnCatRealm() {
-		return onCatRealm;
+		return state.onCatRealm();
 	}
 
 	public static String getCurrentRawAddress() {
-		return currentRawAddress;
+		return state.rawAddress();
 	}
 
 	public static void registerListener(@Nullable Consumer<Boolean> listener) {
@@ -61,31 +64,32 @@ public final class CatRealmServerTracker {
 			serverData = handler.getServerData();
 		}
 
-		boolean nextOnCatRealm;
+		ConnectionState next;
 		if (serverData != null && !serverData.ip.isBlank()) {
-			currentRawAddress = serverData.ip;
-			nextOnCatRealm = isCatRealmAddress(serverData.ip);
+			next = new ConnectionState(isCatRealmAddress(serverData.ip), serverData.ip);
 		} else {
-			currentRawAddress = "";
-			nextOnCatRealm = false;
+			next = ConnectionState.DISCONNECTED;
 		}
 
-		onCatRealm = nextOnCatRealm;
-		if (nextOnCatRealm) {
-			CatRealmCoreClient.LOGGER.info("[CRCore] Connected to CatRealm ({})", currentRawAddress);
+		state = next;
+		if (next.onCatRealm()) {
+			CatRealmCoreClient.LOGGER.info("[CRCore] Connected to CatRealm ({})", next.rawAddress());
 		}
-		notifyListeners(nextOnCatRealm);
+		notifyListeners(next.onCatRealm());
 	}
 
 	private static void reset() {
-		onCatRealm = false;
-		currentRawAddress = "";
+		state = ConnectionState.DISCONNECTED;
 		notifyListeners(false);
 	}
 
 	private static void notifyListeners(boolean connected) {
 		for (Consumer<Boolean> listener : LISTENERS) {
-			listener.accept(connected);
+			try {
+				listener.accept(connected);
+			} catch (RuntimeException e) {
+				CatRealmCoreClient.LOGGER.error("[CRCore] Server connection listener failed.", e);
+			}
 		}
 	}
 

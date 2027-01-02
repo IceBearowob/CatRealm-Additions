@@ -20,18 +20,7 @@ import java.util.function.ToIntFunction;
  * structured tables, and JEI-style clickable 3x3 crafting recipe grids.
  */
 final class WikiDocRenderer {
-	private static final int CARD_BG_COLOR = 0xFF1A202B;
-	private static final int DEEP_SURFACE_COLOR = 0xFF11151D;
-	private static final int BORDER_SUBTLE = 0xFF262F3F;
-	private static final int BORDER_STRONG = 0xFF3E4A60;
-	private static final int ACCENT_GOLD = 0xFFF5B041;
-	private static final int ACCENT_GOLD_SOFT = 0x26F5B041;
 	private static final int LINK_COLOR = 0xFFF5D08A;
-	private static final int TEXT_PRIMARY = 0xFFF2F5FA;
-	private static final int TEXT_SECONDARY = 0xFFC5D0E2;
-	private static final int TEXT_MUTED = 0xFF8390A6;
-	private static final int SCROLLBAR_TRACK = 0x28FFFFFF;
-	private static final int SCROLLBAR_THUMB = 0x999AA7BE;
 	private static final int RECIPE_BOX_HEIGHT = 72;
 	private static final int CARD_PAD = 8;
 	private static final int SECTION_GAP = 7;
@@ -83,8 +72,7 @@ final class WikiDocRenderer {
 
 	private record LaidOutCell(
 			List<FormattedCharSequence> lines,
-			@Nullable String rawText,
-			boolean linkable
+			WikiData.@Nullable ResolvedEntry linkedEntry
 	) {
 	}
 
@@ -94,8 +82,16 @@ final class WikiDocRenderer {
 	private record LaidOutTable(int[] colWidths, List<LaidOutRow> rows, int xOffset, int yOffset, int totalHeight) {
 	}
 
+	private record ResolvedRecipeSlot(
+			WikiData.@Nullable RecipeSlot slot,
+			WikiData.@Nullable ResolvedEntry linkedEntry,
+			@Nullable String displayStackKey
+	) {
+	}
+
 	private record LaidOutRecipe(
-			WikiData.CraftingRecipe recipe,
+			List<ResolvedRecipeSlot> slots,
+			ResolvedRecipeSlot output,
 			int xOffset,
 			int yOffset,
 			int boxWidth,
@@ -133,16 +129,9 @@ final class WikiDocRenderer {
 
 	private @Nullable DocLayout cachedLayout;
 	private @Nullable Font cachedFont;
+	private WikiData.@Nullable WikiIndex cachedIndex;
 
-	private int scrollOffset;
-	private int maxScroll;
-	private boolean draggingScrollbar;
-	private double scrollGrabOffsetY;
-	private int scrollTrackX;
-	private int scrollTrackY;
-	private int scrollTrackH;
-	private int scrollThumbY;
-	private int scrollThumbH;
+	private final WikiScrollbar scrollbar = new WikiScrollbar(4, 18);
 	private int lastViewX;
 	private int lastViewY;
 	private int lastViewW;
@@ -154,13 +143,13 @@ final class WikiDocRenderer {
 	}
 
 	void resetScroll() {
-		this.scrollOffset = 0;
-		this.draggingScrollbar = false;
+		this.scrollbar.reset();
 	}
 
 	void invalidateLayout() {
 		this.cachedLayout = null;
 		this.cachedFont = null;
+		this.cachedIndex = null;
 	}
 
 	void render(
@@ -181,22 +170,22 @@ final class WikiDocRenderer {
 		this.lastViewH = viewH;
 		this.activeHitBoxes.clear();
 
+		WikiData.WikiIndex index = WikiDataManager.get().getIndex();
 		int innerW = Math.max(120, viewW - 14);
 		boolean hasCreaturePortrait = entry.creature() != null && activePortraitPath != null && innerW >= 220;
-		DocLayout layout = getOrBuildLayout(font, innerW, hasCreaturePortrait);
+		DocLayout layout = getOrBuildLayout(font, innerW, hasCreaturePortrait, index);
 
 		WikiDataManager.LoadedImage portrait = hasCreaturePortrait
 				? WikiDataManager.get().getOrRequestImage(activePortraitPath, entry.baseUrl())
 				: null;
 
-		this.maxScroll = Math.max(0, layout.totalContentH() - viewH);
-		this.scrollOffset = Math.clamp(this.scrollOffset, 0, this.maxScroll);
+		this.scrollbar.updateBounds(layout.totalContentH(), viewH);
+		int scrollOffset = this.scrollbar.offset();
 
 		int contentX = viewX + 2;
-		boolean pointerInView = !draggingScrollbar
-				&& isInside(mouseX, mouseY, viewX, viewY, viewW - (maxScroll > 0 ? 8 : 0), viewH);
+		boolean pointerInView = !this.scrollbar.isDragging()
+				&& WikiUi.isInside(mouseX, mouseY, viewX, viewY, viewW - (this.scrollbar.isScrollable() ? 8 : 0), viewH);
 		List<Component> tooltipLines = null;
-		WikiData.WikiIndex index = WikiDataManager.get().getIndex();
 
 		guiGraphics.enableScissor(viewX, viewY, viewX + viewW, viewY + viewH);
 		try {
@@ -207,7 +196,7 @@ final class WikiDocRenderer {
 				if (bottom < viewY || top > viewY + viewH) {
 					continue;
 				}
-				guiGraphics.fill(contentX, top, contentX + innerW, bottom, CARD_BG_COLOR);
+				guiGraphics.fill(contentX, top, contentX + innerW, bottom, WikiUi.SURFACE_BG_COLOR);
 			}
 
 			// 2. Creature portrait (88x88) + clickable lightbox trigger + inline variant pills
@@ -216,11 +205,11 @@ final class WikiDocRenderer {
 				int px = contentX + layout.portraitXOffset();
 				int py = viewY + layout.portraitYOffset() - scrollOffset;
 				if (py + portraitSize >= viewY && py <= viewY + viewH) {
-					boolean hovered = pointerInView && isInside(mouseX, mouseY, px, py, portraitSize, portraitSize);
-					guiGraphics.fill(px, py, px + portraitSize, py + portraitSize, DEEP_SURFACE_COLOR);
-					drawBorder(guiGraphics, px, py, portraitSize, portraitSize, hovered ? ACCENT_GOLD : BORDER_SUBTLE);
+					boolean hovered = pointerInView && WikiUi.isInside(mouseX, mouseY, px, py, portraitSize, portraitSize);
+					guiGraphics.fill(px, py, px + portraitSize, py + portraitSize, WikiUi.SURFACE_DEEP_COLOR);
+					WikiUi.drawBorder(guiGraphics, px, py, portraitSize, portraitSize, hovered ? WikiUi.ACCENT_GOLD : WikiUi.BORDER_SUBTLE);
 					if (portrait != null) {
-						CatRealmWikiScreen.blitFittedTexture(
+						WikiUi.blitFittedTexture(
 								guiGraphics,
 								portrait.resources(),
 								portrait.width(),
@@ -236,11 +225,11 @@ final class WikiDocRenderer {
 						int zx = px + portraitSize - zw - 2;
 						int zy = py + portraitSize - 12;
 						guiGraphics.fill(zx, zy, zx + zw, zy + 10, hovered ? 0xCC1B2230 : 0x9910141C);
-						guiGraphics.text(font, zoomLabel, zx + 3, zy + 1, hovered ? ACCENT_GOLD : TEXT_MUTED);
+						guiGraphics.text(font, zoomLabel, zx + 3, zy + 1, hovered ? WikiUi.ACCENT_GOLD : WikiUi.TEXT_MUTED);
 					} else {
 						int accent = entry.creature() != null
 								? CatRealmWikiIndexScreen.creatureAccentColor(entry.creature().category())
-								: ACCENT_GOLD;
+								: WikiUi.ACCENT_GOLD;
 						String glyph = entry.title().isEmpty() ? "?" : entry.title().substring(0, 1);
 						guiGraphics.centeredText(
 								font,
@@ -260,12 +249,12 @@ final class WikiDocRenderer {
 					continue;
 				}
 				boolean active = pill.index() == selectedVariantIndex;
-				boolean hovered = pointerInView && isInside(mouseX, mouseY, px, py, pill.width(), pill.height());
-				int bg = active ? ACCENT_GOLD_SOFT : (hovered ? 0xFF283244 : DEEP_SURFACE_COLOR);
-				int border = active ? ACCENT_GOLD : (hovered ? BORDER_STRONG : BORDER_SUBTLE);
-				int textColor = active ? ACCENT_GOLD : (hovered ? TEXT_PRIMARY : TEXT_SECONDARY);
+				boolean hovered = pointerInView && WikiUi.isInside(mouseX, mouseY, px, py, pill.width(), pill.height());
+				int bg = active ? WikiUi.ACCENT_GOLD_BG : (hovered ? 0xFF283244 : WikiUi.SURFACE_DEEP_COLOR);
+				int border = active ? WikiUi.ACCENT_GOLD : (hovered ? WikiUi.BORDER_STRONG : WikiUi.BORDER_SUBTLE);
+				int textColor = active ? WikiUi.ACCENT_GOLD : (hovered ? WikiUi.TEXT_PRIMARY : WikiUi.TEXT_SECONDARY);
 				guiGraphics.fill(px, py, px + pill.width(), py + pill.height(), bg);
-				drawBorder(guiGraphics, px, py, pill.width(), pill.height(), border);
+				WikiUi.drawBorder(guiGraphics, px, py, pill.width(), pill.height(), border);
 				guiGraphics.centeredText(font, pill.label(), px + pill.width() / 2, py + 3, textColor);
 				this.activeHitBoxes.add(new HitBox(px, py, pill.width(), pill.height(), new ClickResult.SelectVariant(pill.index())));
 			}
@@ -276,8 +265,8 @@ final class WikiDocRenderer {
 				if (ty + 12 < viewY || ty > viewY + viewH) {
 					continue;
 				}
-				guiGraphics.fill(contentX + CARD_PAD, ty, contentX + CARD_PAD + 2, ty + 9, ACCENT_GOLD);
-				guiGraphics.text(font, title.text(), contentX + CARD_PAD + 6, ty, ACCENT_GOLD);
+				guiGraphics.fill(contentX + CARD_PAD, ty, contentX + CARD_PAD + 2, ty + 9, WikiUi.ACCENT_GOLD);
+				guiGraphics.text(font, title.text(), contentX + CARD_PAD + 6, ty, WikiUi.ACCENT_GOLD);
 			}
 
 			// 4. Text lines
@@ -296,8 +285,8 @@ final class WikiDocRenderer {
 				int bottom = top + infobox.height();
 				if (bottom >= viewY && top <= viewY + viewH) {
 					int left = contentX + infobox.xOffset();
-					guiGraphics.fill(left, top, left + infobox.width(), bottom, DEEP_SURFACE_COLOR);
-					drawBorder(guiGraphics, left, top, infobox.width(), infobox.height(), BORDER_SUBTLE);
+					guiGraphics.fill(left, top, left + infobox.width(), bottom, WikiUi.SURFACE_DEEP_COLOR);
+					WikiUi.drawBorder(guiGraphics, left, top, infobox.width(), infobox.height(), WikiUi.BORDER_SUBTLE);
 					for (int divY : infobox.rowDividers()) {
 						guiGraphics.fill(left + 5, top + divY, left + infobox.width() - 5, top + divY + 1, 0xFF1D2432);
 					}
@@ -309,20 +298,20 @@ final class WikiDocRenderer {
 						int ry = top + row.yOffset();
 						int keyY = ry;
 						for (FormattedCharSequence keySeq : row.keyLines()) {
-							guiGraphics.text(font, keySeq, rx, keyY, TEXT_MUTED);
+							guiGraphics.text(font, keySeq, rx, keyY, WikiUi.TEXT_MUTED);
 							keyY += 10;
 						}
 						int valY = ry;
 						int valX = rx + row.keyWidth() + 6;
 						for (FormattedCharSequence seq : row.valueLines()) {
-							guiGraphics.text(font, seq, valX, valY, TEXT_PRIMARY);
+							guiGraphics.text(font, seq, valX, valY, WikiUi.TEXT_PRIMARY);
 							valY += 10;
 						}
 					}
 				}
 			}
 
-			// 6. Structured tables with clickable Wiki cross-links
+			// 6. Structured tables with pre-resolved clickable Wiki cross-links
 			for (LaidOutTable table : layout.tables()) {
 				int tableTop = viewY + table.yOffset() - scrollOffset;
 				int tableBottom = tableTop + table.totalHeight();
@@ -352,15 +341,13 @@ final class WikiDocRenderer {
 						}
 						LaidOutCell cell = c < row.cells().size() ? row.cells().get(c) : null;
 						if (cell != null) {
-							WikiData.ResolvedEntry linked = (!row.header() && cell.linkable() && cell.rawText() != null)
-									? resolveLinkedEntry(cell.rawText(), index)
-									: null;
+							WikiData.ResolvedEntry linked = cell.linkedEntry();
 							boolean cellHovered = linked != null && pointerInView
-									&& isInside(mouseX, mouseY, colX, rowY, cw, row.height());
+									&& WikiUi.isInside(mouseX, mouseY, colX, rowY, cw, row.height());
 							if (linked != null) {
 								this.activeHitBoxes.add(new HitBox(colX, rowY, cw, row.height(), new ClickResult.Navigate(linked)));
 								if (cellHovered) {
-									guiGraphics.fill(colX + 1, rowY + 1, colX + cw, rowY + row.height(), ACCENT_GOLD_SOFT);
+									guiGraphics.fill(colX + 1, rowY + 1, colX + cw, rowY + row.height(), WikiUi.ACCENT_GOLD_BG);
 									tooltipLines = List.of(
 											Component.literal(linked.title()).withStyle(ChatFormatting.GOLD),
 											Component.translatable("gui.catrealm-wiki.wiki.recipe.click_hint")
@@ -370,11 +357,11 @@ final class WikiDocRenderer {
 							}
 							int cellColor;
 							if (row.header()) {
-								cellColor = ACCENT_GOLD;
+								cellColor = WikiUi.ACCENT_GOLD;
 							} else if (linked != null) {
-								cellColor = cellHovered ? ACCENT_GOLD : LINK_COLOR;
+								cellColor = cellHovered ? WikiUi.ACCENT_GOLD : LINK_COLOR;
 							} else {
-								cellColor = c == 0 ? TEXT_PRIMARY : TEXT_SECONDARY;
+								cellColor = c == 0 ? WikiUi.TEXT_PRIMARY : WikiUi.TEXT_SECONDARY;
 							}
 							int textY = rowY + 3;
 							for (FormattedCharSequence seq : cell.lines()) {
@@ -386,7 +373,7 @@ final class WikiDocRenderer {
 					}
 					rowY += row.height();
 				}
-				drawBorder(guiGraphics, tableLeft, tableTop, tableW, table.totalHeight(), BORDER_SUBTLE);
+				WikiUi.drawBorder(guiGraphics, tableLeft, tableTop, tableW, table.totalHeight(), WikiUi.BORDER_SUBTLE);
 			}
 
 			// 7. Clickable 3x3 Crafting Recipes
@@ -403,8 +390,7 @@ final class WikiDocRenderer {
 						contentX + item.xOffset(),
 						boxTop,
 						pointerInView ? mouseX : -1,
-						pointerInView ? mouseY : -1,
-						index
+						pointerInView ? mouseY : -1
 				);
 				if (slotTip != null) {
 					tooltipLines = slotTip;
@@ -418,39 +404,17 @@ final class WikiDocRenderer {
 			guiGraphics.setComponentTooltipForNextFrame(font, tooltipLines, mouseX, mouseY);
 		}
 
-		if (maxScroll > 0) {
-			scrollTrackX = viewX + viewW - 6;
-			scrollTrackY = viewY + 2;
-			scrollTrackH = Math.max(1, viewH - 4);
-			scrollThumbH = Math.max(18, (int) ((long) scrollTrackH * viewH / Math.max(1, layout.totalContentH())));
-			int travel = Math.max(1, scrollTrackH - scrollThumbH);
-			scrollThumbY = scrollTrackY + (int) ((long) travel * scrollOffset / maxScroll);
-			boolean overTrack = draggingScrollbar
-					|| isInside(mouseX, mouseY, scrollTrackX - 3, scrollTrackY, 10, scrollTrackH);
-			guiGraphics.fill(scrollTrackX, scrollTrackY, scrollTrackX + 4, scrollTrackY + scrollTrackH, SCROLLBAR_TRACK);
-			int thumbColor = draggingScrollbar ? ACCENT_GOLD : (overTrack ? 0xDDCCD7EA : SCROLLBAR_THUMB);
-			guiGraphics.fill(scrollTrackX, scrollThumbY, scrollTrackX + 4, scrollThumbY + scrollThumbH, thumbColor);
-		} else {
-			scrollTrackH = 0;
-		}
+		this.scrollbar.render(guiGraphics, viewX + viewW - 6, viewY + 2, viewH - 4, viewH, mouseX, mouseY);
 	}
 
 	@Nullable ClickResult mouseClicked(double mx, double my) {
-		if (maxScroll > 0 && scrollTrackH > 0
-				&& isInside(mx, my, scrollTrackX - 3, scrollTrackY, 10, scrollTrackH)) {
-			draggingScrollbar = true;
-			if (my >= scrollThumbY && my < scrollThumbY + scrollThumbH) {
-				scrollGrabOffsetY = my - scrollThumbY;
-			} else {
-				scrollGrabOffsetY = scrollThumbH * 0.5;
-				updateScrollFromMouseY(my);
-			}
+		if (this.scrollbar.mouseClicked(mx, my)) {
 			return new ClickResult.Handled();
 		}
-		if (isInside(mx, my, lastViewX, lastViewY, lastViewW, lastViewH)) {
+		if (WikiUi.isInside(mx, my, lastViewX, lastViewY, lastViewW, lastViewH)) {
 			for (int i = activeHitBoxes.size() - 1; i >= 0; i--) {
 				HitBox hit = activeHitBoxes.get(i);
-				if (isInside(mx, my, hit.x(), hit.y(), hit.w(), hit.h())) {
+				if (WikiUi.isInside(mx, my, hit.x(), hit.y(), hit.w(), hit.h())) {
 					return hit.action();
 				}
 			}
@@ -459,54 +423,34 @@ final class WikiDocRenderer {
 	}
 
 	boolean mouseDragged(double mouseY) {
-		if (draggingScrollbar) {
-			updateScrollFromMouseY(mouseY);
-			return true;
-		}
-		return false;
+		return this.scrollbar.mouseDragged(mouseY);
 	}
 
 	boolean mouseReleased() {
-		if (draggingScrollbar) {
-			draggingScrollbar = false;
-			return true;
-		}
-		return false;
+		return this.scrollbar.mouseReleased();
 	}
 
 	boolean mouseScrolled(double verticalAmount) {
-		if (maxScroll > 0) {
-			this.scrollOffset = Math.clamp(this.scrollOffset - (int) Math.round(verticalAmount * 24), 0, maxScroll);
-			return true;
-		}
-		return false;
+		return this.scrollbar.scrollByWheel(verticalAmount, 24);
 	}
 
-	private void updateScrollFromMouseY(double mouseY) {
-		if (maxScroll <= 0 || scrollTrackH <= 0) {
-			return;
-		}
-		int travel = Math.max(1, scrollTrackH - scrollThumbH);
-		double thumbTop = mouseY - scrollGrabOffsetY;
-		double fraction = Math.clamp((thumbTop - scrollTrackY) / (double) travel, 0.0, 1.0);
-		this.scrollOffset = Math.clamp((int) Math.round(fraction * maxScroll), 0, maxScroll);
-	}
-
-	private DocLayout getOrBuildLayout(Font font, int innerW, boolean hasCreaturePortrait) {
+	private DocLayout getOrBuildLayout(Font font, int innerW, boolean hasCreaturePortrait, WikiData.WikiIndex index) {
 		DocLayout existing = this.cachedLayout;
 		if (existing != null
 				&& this.cachedFont == font
+				&& this.cachedIndex == index
 				&& existing.innerW() == innerW
 				&& existing.hasCreaturePortrait() == hasCreaturePortrait) {
 			return existing;
 		}
-		DocLayout built = buildLayout(font, innerW, hasCreaturePortrait);
+		DocLayout built = buildLayout(font, innerW, hasCreaturePortrait, index);
 		this.cachedLayout = built;
 		this.cachedFont = font;
+		this.cachedIndex = index;
 		return built;
 	}
 
-	private DocLayout buildLayout(Font font, int innerW, boolean hasCreaturePortrait) {
+	private DocLayout buildLayout(Font font, int innerW, boolean hasCreaturePortrait, WikiData.WikiIndex index) {
 		List<SectionCard> cards = new ArrayList<>();
 		List<AccentTitle> titles = new ArrayList<>();
 		List<RenderedLine> renderedLines = new ArrayList<>();
@@ -571,7 +515,7 @@ final class WikiDocRenderer {
 			int rightY = hasCreaturePortrait ? (cursorY + CARD_PAD) : (variants.size() > 1 ? leftColBottom + 4 : cursorY + CARD_PAD);
 			if (!what.isBlank()) {
 				for (String line : wrapLines(what, rightW, font::width)) {
-					renderedLines.add(new RenderedLine(Component.literal(line).getVisualOrderText(), TEXT_PRIMARY, textX, rightY));
+					renderedLines.add(new RenderedLine(Component.literal(line).getVisualOrderText(), WikiUi.TEXT_PRIMARY, textX, rightY));
 					rightY += 11;
 				}
 				rightY += 6;
@@ -600,6 +544,7 @@ final class WikiDocRenderer {
 					: "gui.catrealm-wiki.wiki.field.obtain";
 			cursorY = appendSectionCard(
 					font,
+					index,
 					obtainTitleKey,
 					obtain,
 					obtainRecipe,
@@ -624,6 +569,7 @@ final class WikiDocRenderer {
 					: "gui.catrealm-wiki.wiki.field.usage";
 			cursorY = appendSectionCard(
 					font,
+					index,
 					usageTitleKey,
 					usage,
 					usageRecipe,
@@ -743,8 +689,9 @@ final class WikiDocRenderer {
 		return new LaidOutInfoboxRow(List.copyOf(keySeqs), List.copyOf(valSeqs), xOffset, yOffset, keyW, colW, lines * 10);
 	}
 
-	private static int appendSectionCard(
+	private int appendSectionCard(
 			Font font,
+			WikiData.WikiIndex index,
 			String titleKey,
 			List<String> lines,
 			WikiData.@Nullable CraftingRecipe recipe,
@@ -766,22 +713,22 @@ final class WikiDocRenderer {
 			int textX = CARD_PAD + (bulleted ? 8 : 0);
 			int wrapW = cardInnerW - (bulleted ? 8 : 0);
 			if (bulleted) {
-				outLines.add(new RenderedLine(Component.literal("•").getVisualOrderText(), TEXT_MUTED, CARD_PAD, cursorY));
+				outLines.add(new RenderedLine(Component.literal("•").getVisualOrderText(), WikiUi.TEXT_MUTED, CARD_PAD, cursorY));
 			}
 			for (String wrapped : wrapLines(line, wrapW, font::width)) {
-				outLines.add(new RenderedLine(Component.literal(wrapped).getVisualOrderText(), TEXT_SECONDARY, textX, cursorY));
+				outLines.add(new RenderedLine(Component.literal(wrapped).getVisualOrderText(), WikiUi.TEXT_SECONDARY, textX, cursorY));
 				cursorY += 11;
 			}
 			cursorY += 2;
 		}
 		if (recipe != null) {
 			cursorY += 2;
-			outRecipes.add(layoutRecipe(font, recipe, CARD_PAD, cursorY, cardInnerW, RECIPE_BOX_HEIGHT));
+			outRecipes.add(layoutRecipe(font, index, recipe, CARD_PAD, cursorY, cardInnerW, RECIPE_BOX_HEIGHT));
 			cursorY += RECIPE_BOX_HEIGHT + 5;
 		}
 		if (table != null) {
 			cursorY += 2;
-			LaidOutTable laid = layoutTable(font, table.headers(), table.rows(), cardInnerW, CARD_PAD, cursorY);
+			LaidOutTable laid = layoutTable(font, index, table.headers(), table.rows(), cardInnerW, CARD_PAD, cursorY);
 			outTables.add(laid);
 			cursorY += laid.totalHeight() + 3;
 		}
@@ -790,19 +737,27 @@ final class WikiDocRenderer {
 		return endY + SECTION_GAP;
 	}
 
-	private static LaidOutRecipe layoutRecipe(
+	private LaidOutRecipe layoutRecipe(
 			Font font,
+			WikiData.WikiIndex index,
 			WikiData.CraftingRecipe recipe,
 			int xOffset,
 			int yOffset,
 			int boxWidth,
 			int boxHeight
 	) {
+		List<ResolvedRecipeSlot> resolvedSlots = new ArrayList<>(WikiData.CraftingRecipe.GRID_SIZE);
+		for (int i = 0; i < WikiData.CraftingRecipe.GRID_SIZE; i++) {
+			WikiData.RecipeSlot slot = i < recipe.slots().size() ? recipe.slots().get(i) : null;
+			resolvedSlots.add(resolveRecipeSlot(slot, index));
+		}
+		ResolvedRecipeSlot resolvedOutput = resolveRecipeSlot(recipe.output(), index);
+
 		int gridSize = 18 * 3 + 2 * 2;
 		int infoOffset = 7 + gridSize + 8 + 18 + 22 + 10;
 		int infoW = boxWidth - infoOffset - 7;
 		if (infoW < 64) {
-			return new LaidOutRecipe(recipe, xOffset, yOffset, boxWidth, boxHeight, "", "", List.of());
+			return new LaidOutRecipe(List.copyOf(resolvedSlots), resolvedOutput, xOffset, yOffset, boxWidth, boxHeight, "", "", List.of());
 		}
 		String title = trimToWidth(font, Component.translatable(
 				recipe.shapeless()
@@ -814,7 +769,18 @@ final class WikiDocRenderer {
 				recipe.output().displayLabel()
 		).getString(), infoW);
 		List<String> summaryLines = List.copyOf(wrapLines(summarizeRecipeIngredients(recipe), infoW, font::width));
-		return new LaidOutRecipe(recipe, xOffset, yOffset, boxWidth, boxHeight, title, output, summaryLines);
+		return new LaidOutRecipe(List.copyOf(resolvedSlots), resolvedOutput, xOffset, yOffset, boxWidth, boxHeight, title, output, summaryLines);
+	}
+
+	private ResolvedRecipeSlot resolveRecipeSlot(WikiData.@Nullable RecipeSlot slot, WikiData.WikiIndex index) {
+		if (slot == null) {
+			return new ResolvedRecipeSlot(null, null, null);
+		}
+		String normalized = WikiItemResolver.normalizeDisplayName(slot.name());
+		WikiData.ResolvedEntry exact = normalized.isEmpty() ? null : index.resolveByNormalizedName(normalized);
+		WikiData.ResolvedEntry linked = (exact != null && !exact.itemKey().equals(this.entry.itemKey())) ? exact : null;
+		String displayStackKey = (exact != null && !exact.isCreature()) ? exact.itemKey() : null;
+		return new ResolvedRecipeSlot(slot, linked, displayStackKey);
 	}
 
 	private @Nullable List<Component> renderCraftingRecipeBox(
@@ -824,15 +790,13 @@ final class WikiDocRenderer {
 			int x,
 			int y,
 			int mouseX,
-			int mouseY,
-			WikiData.WikiIndex index
+			int mouseY
 	) {
-		WikiData.CraftingRecipe recipe = laid.recipe();
 		int w = laid.boxWidth();
 		int h = laid.boxHeight();
 
-		guiGraphics.fill(x, y, x + w, y + h, DEEP_SURFACE_COLOR);
-		drawBorder(guiGraphics, x, y, w, h, BORDER_SUBTLE);
+		guiGraphics.fill(x, y, x + w, y + h, WikiUi.SURFACE_DEEP_COLOR);
+		WikiUi.drawBorder(guiGraphics, x, y, w, h, WikiUi.BORDER_SUBTLE);
 
 		int slotSize = 18;
 		int slotGap = 2;
@@ -841,13 +805,12 @@ final class WikiDocRenderer {
 		int gridY = y + (h - gridSize) / 2;
 
 		List<Component> hoveredTip = null;
-		for (int i = 0; i < WikiData.CraftingRecipe.GRID_SIZE; i++) {
+		for (int i = 0; i < laid.slots().size(); i++) {
 			int col = i % 3;
 			int row = i / 3;
 			int sx = gridX + col * (slotSize + slotGap);
 			int sy = gridY + row * (slotSize + slotGap);
-			WikiData.RecipeSlot slot = i < recipe.slots().size() ? recipe.slots().get(i) : null;
-			List<Component> tip = renderRecipeSlotCell(guiGraphics, font, slot, sx, sy, slotSize, false, mouseX, mouseY, index);
+			List<Component> tip = renderRecipeSlotCell(guiGraphics, font, laid.slots().get(i), sx, sy, slotSize, false, mouseX, mouseY);
 			if (tip != null) {
 				hoveredTip = tip;
 			}
@@ -855,12 +818,12 @@ final class WikiDocRenderer {
 
 		int arrowX = gridX + gridSize + 8;
 		int arrowCenterY = y + h / 2;
-		guiGraphics.centeredText(font, "→", arrowX + 6, arrowCenterY - 4, TEXT_MUTED);
+		guiGraphics.centeredText(font, "→", arrowX + 6, arrowCenterY - 4, WikiUi.TEXT_MUTED);
 
 		int outSize = 22;
 		int outX = arrowX + 18;
 		int outY = y + (h - outSize) / 2;
-		List<Component> outTip = renderRecipeSlotCell(guiGraphics, font, recipe.output(), outX, outY, outSize, true, mouseX, mouseY, index);
+		List<Component> outTip = renderRecipeSlotCell(guiGraphics, font, laid.output(), outX, outY, outSize, true, mouseX, mouseY);
 		if (outTip != null) {
 			hoveredTip = outTip;
 		}
@@ -868,15 +831,15 @@ final class WikiDocRenderer {
 		if (!laid.titleText().isEmpty()) {
 			int infoX = outX + outSize + 10;
 			int curY = y + 8;
-			guiGraphics.text(font, laid.titleText(), infoX, curY, ACCENT_GOLD);
+			guiGraphics.text(font, laid.titleText(), infoX, curY, WikiUi.ACCENT_GOLD);
 			curY += 12;
-			guiGraphics.text(font, laid.outputText(), infoX, curY, TEXT_PRIMARY);
+			guiGraphics.text(font, laid.outputText(), infoX, curY, WikiUi.TEXT_PRIMARY);
 			curY += 12;
 			for (String line : laid.summaryLines()) {
 				if (curY + 10 > y + h - 5) {
 					break;
 				}
-				guiGraphics.text(font, line, infoX, curY, TEXT_MUTED);
+				guiGraphics.text(font, line, infoX, curY, WikiUi.TEXT_MUTED);
 				curY += 10;
 			}
 		}
@@ -887,32 +850,32 @@ final class WikiDocRenderer {
 	private @Nullable List<Component> renderRecipeSlotCell(
 			GuiGraphicsExtractor guiGraphics,
 			Font font,
-			WikiData.@Nullable RecipeSlot slot,
+			ResolvedRecipeSlot resolvedSlot,
 			int x,
 			int y,
 			int size,
 			boolean output,
 			int mouseX,
-			int mouseY,
-			WikiData.WikiIndex index
+			int mouseY
 	) {
-		boolean hovered = slot != null && isInside(mouseX, mouseY, x, y, size, size);
-		WikiData.ResolvedEntry linked = slot != null ? resolveLinkedEntry(slot.name(), index) : null;
+		WikiData.RecipeSlot slot = resolvedSlot.slot();
+		boolean hovered = slot != null && WikiUi.isInside(mouseX, mouseY, x, y, size, size);
+		WikiData.ResolvedEntry linked = resolvedSlot.linkedEntry();
 		boolean clickable = linked != null;
 
 		int bg = slot == null ? 0xFF0C0F15 : (hovered ? 0xFF283244 : 0xFF171D28);
 		int border;
 		if (hovered) {
-			border = ACCENT_GOLD;
+			border = WikiUi.ACCENT_GOLD;
 		} else if (output) {
 			border = 0xAAF5B041;
 		} else if (clickable) {
 			border = 0x77F5B041;
 		} else {
-			border = BORDER_SUBTLE;
+			border = WikiUi.BORDER_SUBTLE;
 		}
 		guiGraphics.fill(x, y, x + size, y + size, bg);
-		drawBorder(guiGraphics, x, y, size, size, border);
+		WikiUi.drawBorder(guiGraphics, x, y, size, size, border);
 		if (slot == null) {
 			return null;
 		}
@@ -922,7 +885,9 @@ final class WikiDocRenderer {
 		}
 
 		// Prefer instant in-game ItemStack rendering before remote PNG download
-		ItemStack liveStack = resolveSlotDisplayStack(slot.name(), linked, index);
+		ItemStack liveStack = resolvedSlot.displayStackKey() != null
+				? WikiItemResolver.getDisplayStackView(resolvedSlot.displayStackKey())
+				: ItemStack.EMPTY;
 		if (!liveStack.isEmpty()) {
 			guiGraphics.fakeItem(liveStack, x + (size - 16) / 2, y + (size - 16) / 2);
 		} else {
@@ -932,7 +897,7 @@ final class WikiDocRenderer {
 					? WikiDataManager.get().getOrRequestImage(slot.icon(), entry.baseUrl())
 					: null;
 			if (img != null) {
-				CatRealmWikiScreen.blitFittedTexture(
+				WikiUi.blitFittedTexture(
 						guiGraphics,
 						img.resources(),
 						img.width(),
@@ -949,19 +914,19 @@ final class WikiDocRenderer {
 						Component.literal(glyph).withStyle(ChatFormatting.BOLD),
 						x + size / 2,
 						y + (size - 8) / 2,
-						output ? ACCENT_GOLD : TEXT_SECONDARY
+						output ? WikiUi.ACCENT_GOLD : WikiUi.TEXT_SECONDARY
 				);
 			}
 		}
 
 		if (clickable) {
-			guiGraphics.fill(x + size - 3, y + 1, x + size - 1, y + 3, ACCENT_GOLD);
+			guiGraphics.fill(x + size - 3, y + 1, x + size - 1, y + 3, WikiUi.ACCENT_GOLD);
 		}
 
 		if (slot.count() > 1) {
 			String countStr = Integer.toString(slot.count());
 			int cw = font.width(countStr);
-			guiGraphics.text(font, countStr, x + size - cw - 1, y + size - 9, TEXT_PRIMARY);
+			guiGraphics.text(font, countStr, x + size - cw - 1, y + size - 9, WikiUi.TEXT_PRIMARY);
 		}
 
 		if (!hovered) {
@@ -991,29 +956,9 @@ final class WikiDocRenderer {
 		return found;
 	}
 
-	private ItemStack resolveSlotDisplayStack(
-			String slotName,
-			WikiData.@Nullable ResolvedEntry linked,
-			WikiData.WikiIndex index
-	) {
-		if (linked != null && !linked.isCreature()) {
-			ItemStack stack = WikiItemResolver.getDisplayStackView(linked.itemKey());
-			if (!stack.isEmpty()) {
-				return stack;
-			}
-		}
-		String normalized = WikiItemResolver.normalizeDisplayName(slotName);
-		if (!normalized.isEmpty()) {
-			WikiData.ResolvedEntry exact = index.resolveByNormalizedName(normalized);
-			if (exact != null && !exact.isCreature()) {
-				return WikiItemResolver.getDisplayStackView(exact.itemKey());
-			}
-		}
-		return ItemStack.EMPTY;
-	}
-
-	private static LaidOutTable layoutTable(
+	private LaidOutTable layoutTable(
 			Font font,
+			WikiData.WikiIndex index,
 			List<String> headers,
 			List<List<String>> rows,
 			int totalW,
@@ -1025,19 +970,19 @@ final class WikiDocRenderer {
 		int totalH = 0;
 
 		if (!headers.isEmpty()) {
-			LaidOutRow headerRow = layoutSingleRow(font, headers, colWidths, true);
+			LaidOutRow headerRow = layoutSingleRow(font, index, headers, colWidths, true);
 			laidRows.add(headerRow);
 			totalH += headerRow.height();
 		}
 		for (List<String> row : rows) {
-			LaidOutRow dataRow = layoutSingleRow(font, row, colWidths, false);
+			LaidOutRow dataRow = layoutSingleRow(font, index, row, colWidths, false);
 			laidRows.add(dataRow);
 			totalH += dataRow.height();
 		}
 		return new LaidOutTable(colWidths, List.copyOf(laidRows), xOffset, yOffset, totalH);
 	}
 
-	private static LaidOutRow layoutSingleRow(Font font, List<String> rawCells, int[] colWidths, boolean header) {
+	private LaidOutRow layoutSingleRow(Font font, WikiData.WikiIndex index, List<String> rawCells, int[] colWidths, boolean header) {
 		List<LaidOutCell> wrappedCells = new ArrayList<>(colWidths.length);
 		int maxLines = 1;
 		for (int c = 0; c < colWidths.length; c++) {
@@ -1051,8 +996,10 @@ final class WikiDocRenderer {
 						: Component.literal(rawLine);
 				lines.add(comp.getVisualOrderText());
 			}
-			boolean linkable = !header && !text.isBlank() && text.length() <= 24;
-			wrappedCells.add(new LaidOutCell(List.copyOf(lines), text, linkable));
+			WikiData.ResolvedEntry linked = (!header && !text.isBlank() && text.length() <= 24)
+					? resolveLinkedEntry(text, index)
+					: null;
+			wrappedCells.add(new LaidOutCell(List.copyOf(lines), linked));
 			maxLines = Math.max(maxLines, lines.size());
 		}
 		int rowHeight = maxLines * 10 + 6;
@@ -1074,29 +1021,55 @@ final class WikiDocRenderer {
 			}
 			desired[c] = Math.max(36, maxW);
 		}
+		return computeColumnWidths(desired, totalW);
+	}
+
+	static int[] computeColumnWidths(int[] desired, int totalW) {
+		int cols = desired.length;
+		if (cols <= 0) {
+			return new int[0];
+		}
+		int safeTotalW = Math.max(cols, totalW);
 		int sumDesired = 0;
 		for (int d : desired) {
-			sumDesired += d;
+			sumDesired += Math.max(1, d);
 		}
 		int[] widths = new int[cols];
 		int used = 0;
-		int minColW = Math.max(32, totalW / (cols * 3));
+		int minColW = Math.min(32, Math.max(1, safeTotalW / cols));
 		for (int c = 0; c < cols; c++) {
 			int w = (c == cols - 1)
-					? Math.max(minColW, totalW - used)
-					: Math.max(minColW, (int) Math.round((double) desired[c] * totalW / Math.max(1, sumDesired)));
+					? Math.max(minColW, safeTotalW - used)
+					: Math.max(minColW, (int) Math.round((double) Math.max(1, desired[c]) * safeTotalW / Math.max(1, sumDesired)));
 			widths[c] = w;
 			used += w;
 		}
-		if (used > totalW && cols > 1) {
-			int excess = used - totalW;
-			int widestIdx = 0;
-			for (int c = 1; c < cols; c++) {
-				if (widths[c] > widths[widestIdx]) {
-					widestIdx = c;
+		while (used > safeTotalW) {
+			int excess = used - safeTotalW;
+			int reducibleTotal = 0;
+			for (int w : widths) {
+				if (w > minColW) {
+					reducibleTotal += (w - minColW);
 				}
 			}
-			widths[widestIdx] = Math.max(minColW, widths[widestIdx] - excess);
+			if (reducibleTotal <= 0) {
+				break;
+			}
+			int trimmed = 0;
+			for (int c = 0; c < cols && trimmed < excess; c++) {
+				int avail = widths[c] - minColW;
+				if (avail <= 0) {
+					continue;
+				}
+				int share = Math.max(1, (int) Math.round((double) avail * excess / reducibleTotal));
+				int cut = Math.min(avail, Math.min(share, excess - trimmed));
+				widths[c] -= cut;
+				trimmed += cut;
+			}
+			used -= trimmed;
+			if (trimmed == 0) {
+				break;
+			}
 		}
 		return widths;
 	}
@@ -1121,6 +1094,7 @@ final class WikiDocRenderer {
 	/**
 	 * CJK-aware line wrapper that avoids vanilla Font.split's habit of breaking right after
 	 * short prefixes or ASCII spaces when followed by a long unbroken CJK clause.
+	 * Tracks incremental line width in O(L) instead of re-measuring from index 0 per token.
 	 */
 	static List<String> wrapLines(String text, int maxWidth, ToIntFunction<String> widthFn) {
 		if (text == null || text.isEmpty()) {
@@ -1129,6 +1103,7 @@ final class WikiDocRenderer {
 		int limit = Math.max(16, maxWidth);
 		List<String> result = new ArrayList<>();
 		StringBuilder current = new StringBuilder();
+		int lineWidth = 0;
 		int i = 0;
 		int len = text.length();
 
@@ -1137,6 +1112,7 @@ final class WikiDocRenderer {
 			if (c == '\n') {
 				result.add(current.toString().stripTrailing());
 				current.setLength(0);
+				lineWidth = 0;
 				i++;
 				continue;
 			}
@@ -1152,10 +1128,11 @@ final class WikiDocRenderer {
 				}
 			}
 			String token = text.substring(i, tokenEnd);
-			String candidate = current + token;
+			int tokenWidth = widthFn.applyAsInt(token);
 
-			if (widthFn.applyAsInt(candidate) <= limit) {
+			if (lineWidth + tokenWidth <= limit) {
 				current.append(token);
+				lineWidth += tokenWidth;
 				i = tokenEnd;
 				continue;
 			}
@@ -1163,6 +1140,7 @@ final class WikiDocRenderer {
 			if (!current.isEmpty() && !isClosingPunctuation(c)) {
 				result.add(current.toString().stripTrailing());
 				current.setLength(0);
+				lineWidth = 0;
 				if (token.equals(" ")) {
 					i = tokenEnd;
 				}
@@ -1171,7 +1149,13 @@ final class WikiDocRenderer {
 
 			if (token.length() > 1 && current.isEmpty()) {
 				int cut = 1;
-				while (cut < token.length() && widthFn.applyAsInt(token.substring(0, cut + 1)) <= limit) {
+				int cutWidth = widthFn.applyAsInt(token.substring(0, 1));
+				while (cut < token.length()) {
+					int charW = widthFn.applyAsInt(token.substring(cut, cut + 1));
+					if (cutWidth + charW > limit) {
+						break;
+					}
+					cutWidth += charW;
 					cut++;
 				}
 				result.add(token.substring(0, cut));
@@ -1180,6 +1164,7 @@ final class WikiDocRenderer {
 				current.append(token);
 				result.add(current.toString().stripTrailing());
 				current.setLength(0);
+				lineWidth = 0;
 				i = tokenEnd;
 			}
 		}
@@ -1208,16 +1193,5 @@ final class WikiDocRenderer {
 			return text;
 		}
 		return font.plainSubstrByWidth(text, Math.max(8, maxWidth - font.width("..."))) + "...";
-	}
-
-	static boolean isInside(double mx, double my, int x, int y, int w, int h) {
-		return mx >= x && mx < x + w && my >= y && my < y + h;
-	}
-
-	static void drawBorder(GuiGraphicsExtractor guiGraphics, int x, int y, int w, int h, int color) {
-		guiGraphics.fill(x, y, x + w, y + 1, color);
-		guiGraphics.fill(x, y + h - 1, x + w, y + h, color);
-		guiGraphics.fill(x, y + 1, x + 1, y + h - 1, color);
-		guiGraphics.fill(x + w - 1, y + 1, x + w, y + h - 1, color);
 	}
 }

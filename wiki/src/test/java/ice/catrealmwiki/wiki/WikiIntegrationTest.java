@@ -732,4 +732,100 @@ class WikiIntegrationTest {
 			assertNull(WikiItemResolver.resolveCreatureTargetByModelPath("minecraft:custom/boss_trial/spawn_egg_core_fire", index));
 		}
 	}
+
+	@Test
+	void wikiDataParseToleratesNullAndMalformedFields() {
+		String malformed = """
+				{
+				  "schemaVersion": "not-an-int",
+				  "dataVersion": null,
+				  "baseUrl": 123,
+				  "elements": "bad-type",
+				  "magicWeapons": {
+				    "magic_system.weapon.test": {
+				      "key": "test",
+				      "itemKey": "magic_system.weapon.test",
+				      "name": "測試法杖",
+				      "elements": "not-an-array",
+				      "skills": [
+				        {
+				          "key": "bolt",
+				          "name": "測試彈",
+				          "stage": "bad",
+				          "cooldown": "NaN",
+				          "costs": { "fire": "oops", "ice": 10 },
+				          "previewMeta": { "width": "bad", "height": 540, "fps": "inf" }
+				        }
+				      ]
+				    }
+				  },
+				  "items": {
+				    "test.item": {
+				      "itemKey": "test.item",
+				      "name": "測試物品",
+				      "infobox": null,
+				      "usage": "not-an-array",
+				      "obtainTable": "not-an-object"
+				    }
+				  },
+				  "pages": null,
+				  "creatures": [],
+				  "modelAliases": {
+				    "nekodragon/whistle_fire": "test.item",
+				    "bad_alias": { "nested": true }
+				  }
+				}
+				""";
+		WikiData.WikiIndex index = WikiData.parse(malformed);
+		assertEquals(1, index.schemaVersion());
+		assertNotNull(index.resolveByKey("magic_system.weapon.test"));
+		assertEquals(1, index.resolveByKey("magic_system.weapon.test").weapon().skills().size());
+		assertEquals(10, index.resolveByKey("magic_system.weapon.test").weapon().skills().getFirst().costs().get("ice"));
+		assertFalse(index.resolveByKey("magic_system.weapon.test").weapon().skills().getFirst().costs().containsKey("fire"));
+		assertNotNull(index.resolveByKey("test.item"));
+		assertEquals(WikiData.WikiIndex.EMPTY, WikiData.parse("[]"));
+	}
+
+	@Test
+	void resolveByModelPathMatchesNestedSuffixAliases() {
+		WikiData.WikiIndex index = WikiData.parse("""
+				{
+				  "schemaVersion": 9,
+				  "items": {
+				    "wiki.nekodragon_whistle": {
+				      "itemKey": "wiki.nekodragon_whistle",
+				      "name": "龍哨子"
+				    }
+				  },
+				  "modelAliases": {
+				    "nekodragon/whistle_fire": "wiki.nekodragon_whistle"
+				  }
+				}
+				""");
+		assertNotNull(WikiItemResolver.resolveByModelPath("nekodragon/whistle_fire", index));
+		assertNotNull(WikiItemResolver.resolveByModelPath("catrealm:item/custom/nekodragon/whistle_fire", index));
+		assertNotNull(WikiItemResolver.resolveByModelPath("catrealm:extra/nested/nekodragon/whistle_fire.json", index));
+		assertNull(WikiItemResolver.resolveByModelPath("my_nekodragon/whistle_fire", index));
+	}
+
+	@Test
+	void computeColumnWidthsNeverOverflowsNarrowViewport() {
+		int[][] desiredCases = {
+				{100, 100, 100, 100},
+				{200, 180, 36, 36, 36},
+				{200, 36, 36, 36},
+				{60, 60, 60, 60}
+		};
+		int[] totalWidths = {100, 120, 150, 200};
+		for (int i = 0; i < desiredCases.length; i++) {
+			int[] widths = WikiDocRenderer.computeColumnWidths(desiredCases[i], totalWidths[i]);
+			assertEquals(desiredCases[i].length, widths.length);
+			int sum = 0;
+			for (int w : widths) {
+				assertTrue(w >= 1, "Column width must be positive");
+				sum += w;
+			}
+			assertTrue(sum <= totalWidths[i], "Sum " + sum + " overflowed totalW " + totalWidths[i]);
+		}
+	}
 }

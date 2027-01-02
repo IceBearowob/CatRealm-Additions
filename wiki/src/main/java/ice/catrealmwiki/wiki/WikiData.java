@@ -437,7 +437,11 @@ public final class WikiData {
 	}
 
 	public static WikiIndex parse(String json) {
-		JsonObject root = JsonParser.parseString(json).getAsJsonObject();
+		JsonElement parsed = JsonParser.parseString(json);
+		if (!parsed.isJsonObject()) {
+			return WikiIndex.EMPTY;
+		}
+		JsonObject root = parsed.getAsJsonObject();
 		int schemaVersion = getInt(root, "schemaVersion", 1);
 		String dataVersion = getString(root, "dataVersion", "");
 		String baseUrl = getString(root, "baseUrl", DEFAULT_BASE_URL);
@@ -445,12 +449,12 @@ public final class WikiData {
 			baseUrl = DEFAULT_BASE_URL;
 		}
 
-		Map<String, ElementMeta> elements = parseElements(root.getAsJsonObject("elements"));
-		Map<String, MagicWeapon> weapons = parseMagicWeapons(root.getAsJsonObject("magicWeapons"));
-		Map<String, PageDoc> pages = parsePages(root.getAsJsonObject("pages"));
-		Map<String, ItemDoc> items = parseItems(root.getAsJsonObject("items"), elements);
-		Map<String, CreatureDoc> creatures = parseCreatures(root.getAsJsonObject("creatures"));
-		Map<String, String> modelAliases = parseStringMap(root.getAsJsonObject("modelAliases"));
+		Map<String, ElementMeta> elements = parseElements(getJsonObject(root, "elements"));
+		Map<String, MagicWeapon> weapons = parseMagicWeapons(getJsonObject(root, "magicWeapons"));
+		Map<String, PageDoc> pages = parsePages(getJsonObject(root, "pages"));
+		Map<String, ItemDoc> items = parseItems(getJsonObject(root, "items"), elements);
+		Map<String, CreatureDoc> creatures = parseCreatures(getJsonObject(root, "creatures"));
+		Map<String, String> modelAliases = parseStringMap(getJsonObject(root, "modelAliases"));
 		Map<String, String> keysByNormalizedName = buildNormalizedNameIndex(weapons, items);
 
 		return new WikiIndex(
@@ -524,8 +528,8 @@ public final class WikiData {
 			String group = getString(w, "group", "").toLowerCase(Locale.ROOT);
 			String pagePath = getString(w, "pagePath", "/items/magic-weapons.html");
 
-			List<String> elems = parseStringList(w.getAsJsonArray("elements"));
-			List<MagicSkill> skills = parseSkills(w.getAsJsonArray("skills"));
+			List<String> elems = parseStringList(getJsonArray(w, "elements"));
+			List<MagicSkill> skills = parseSkills(getJsonArray(w, "skills"));
 			String image = getNullableString(w, "image");
 
 			map.put(itemKey, new MagicWeapon(
@@ -561,20 +565,17 @@ public final class WikiData {
 			String desc = getString(sk, "description", "");
 			String previewMp4 = getNullableString(sk, "previewMp4");
 			String mp4Codec = getNullableString(sk, "mp4Codec");
-			PreviewMeta previewMeta = parsePreviewMeta(
-					sk.has("previewMeta") && sk.get("previewMeta").isJsonObject()
-							? sk.getAsJsonObject("previewMeta")
-							: null
-			);
+			PreviewMeta previewMeta = parsePreviewMeta(getJsonObject(sk, "previewMeta"));
 
 			Map<String, Integer> costs = new LinkedHashMap<>();
-			JsonObject costsObj = sk.has("costs") && sk.get("costs").isJsonObject()
-					? sk.getAsJsonObject("costs")
-					: null;
+			JsonObject costsObj = getJsonObject(sk, "costs");
 			if (costsObj != null) {
 				for (Map.Entry<String, JsonElement> costEntry : costsObj.entrySet()) {
 					if (costEntry.getValue().isJsonPrimitive()) {
-						costs.put(costEntry.getKey().toLowerCase(Locale.ROOT), costEntry.getValue().getAsInt());
+						try {
+							costs.put(costEntry.getKey().toLowerCase(Locale.ROOT), costEntry.getValue().getAsInt());
+						} catch (NumberFormatException | UnsupportedOperationException ignored) {
+						}
 					}
 				}
 			}
@@ -623,17 +624,13 @@ public final class WikiData {
 			JsonObject p = entry.getValue().getAsJsonObject();
 			String title = getString(p, "title", "");
 			String what = getString(p, "what", "");
-			List<KeyValue> infobox = parseInfobox(p.getAsJsonArray("infobox"));
-			List<String> obtain = parseStringList(p.getAsJsonArray("obtain"));
-			Table obtainTable = parseTable(p.has("obtainTable") && p.get("obtainTable").isJsonObject()
-					? p.getAsJsonObject("obtainTable") : null);
-			CraftingRecipe obtainRecipe = parseRecipe(p.has("obtainRecipe") && p.get("obtainRecipe").isJsonObject()
-					? p.getAsJsonObject("obtainRecipe") : null);
-			List<String> usage = parseStringList(p.getAsJsonArray("usage"));
-			Table usageTable = parseTable(p.has("usageTable") && p.get("usageTable").isJsonObject()
-					? p.getAsJsonObject("usageTable") : null);
-			CraftingRecipe usageRecipe = parseRecipe(p.has("usageRecipe") && p.get("usageRecipe").isJsonObject()
-					? p.getAsJsonObject("usageRecipe") : null);
+			List<KeyValue> infobox = parseInfobox(getJsonArray(p, "infobox"));
+			List<String> obtain = parseStringList(getJsonArray(p, "obtain"));
+			Table obtainTable = parseTable(getJsonObject(p, "obtainTable"));
+			CraftingRecipe obtainRecipe = parseRecipe(getJsonObject(p, "obtainRecipe"));
+			List<String> usage = parseStringList(getJsonArray(p, "usage"));
+			Table usageTable = parseTable(getJsonObject(p, "usageTable"));
+			CraftingRecipe usageRecipe = parseRecipe(getJsonObject(p, "usageRecipe"));
 			map.put(entry.getKey(), new PageDoc(
 					title,
 					what,
@@ -662,15 +659,13 @@ public final class WikiData {
 			String itemKey = getString(item, "itemKey", entry.getKey()).toLowerCase(Locale.ROOT);
 			String name = getString(item, "name", itemKey);
 			String what = getString(item, "what", "");
-			List<KeyValue> infobox = parseInfobox(item.getAsJsonArray("infobox"));
+			List<KeyValue> infobox = parseInfobox(getJsonArray(item, "infobox"));
 			String obtain = getString(item, "obtain", "");
-			Table obtainTable = parseTable(item.has("obtainTable") && item.get("obtainTable").isJsonObject()
-					? item.getAsJsonObject("obtainTable") : null);
-			List<String> usage = parseStringList(item.getAsJsonArray("usage"));
-			Table usageTable = parseTable(item.has("usageTable") && item.get("usageTable").isJsonObject()
-					? item.getAsJsonObject("usageTable") : null);
+			Table obtainTable = parseTable(getJsonObject(item, "obtainTable"));
+			List<String> usage = parseStringList(getJsonArray(item, "usage"));
+			Table usageTable = parseTable(getJsonObject(item, "usageTable"));
 			String pagePath = getString(item, "pagePath", "");
-			List<String> itemElements = resolveItemElements(itemKey, item.getAsJsonArray("elements"), knownElements);
+			List<String> itemElements = resolveItemElements(itemKey, getJsonArray(item, "elements"), knownElements);
 			String image = getNullableString(item, "image");
 			map.put(itemKey, new ItemDoc(
 					itemKey,
@@ -705,16 +700,14 @@ public final class WikiData {
 			String categoryLabel = getString(c, "categoryLabel", category);
 			String badge = getString(c, "badge", categoryLabel);
 			String what = getString(c, "what", "");
-			List<KeyValue> infobox = parseInfobox(c.getAsJsonArray("infobox"));
-			List<String> obtain = parseStringList(c.getAsJsonArray("obtain"));
-			Table obtainTable = parseTable(c.has("obtainTable") && c.get("obtainTable").isJsonObject()
-					? c.getAsJsonObject("obtainTable") : null);
-			List<String> usage = parseStringList(c.getAsJsonArray("usage"));
-			Table usageTable = parseTable(c.has("usageTable") && c.get("usageTable").isJsonObject()
-					? c.getAsJsonObject("usageTable") : null);
+			List<KeyValue> infobox = parseInfobox(getJsonArray(c, "infobox"));
+			List<String> obtain = parseStringList(getJsonArray(c, "obtain"));
+			Table obtainTable = parseTable(getJsonObject(c, "obtainTable"));
+			List<String> usage = parseStringList(getJsonArray(c, "usage"));
+			Table usageTable = parseTable(getJsonObject(c, "usageTable"));
 			String pagePath = getString(c, "pagePath", "");
 			String image = getNullableString(c, "image");
-			List<KeyValue> imageVariants = parseInfobox(c.getAsJsonArray("imageVariants"));
+			List<KeyValue> imageVariants = parseInfobox(getJsonArray(c, "imageVariants"));
 			map.put(key, new CreatureDoc(
 					key,
 					name,
@@ -793,12 +786,11 @@ public final class WikiData {
 		if (obj == null) {
 			return null;
 		}
-		RecipeSlot output = parseRecipeSlot(obj.has("output") && obj.get("output").isJsonObject()
-				? obj.getAsJsonObject("output") : null);
+		RecipeSlot output = parseRecipeSlot(getJsonObject(obj, "output"));
 		if (output == null) {
 			return null;
 		}
-		JsonArray slotsArr = obj.has("slots") && obj.get("slots").isJsonArray() ? obj.getAsJsonArray("slots") : null;
+		JsonArray slotsArr = getJsonArray(obj, "slots");
 		if (slotsArr == null || slotsArr.isEmpty()) {
 			return null;
 		}
@@ -839,11 +831,11 @@ public final class WikiData {
 		if (obj == null) {
 			return null;
 		}
-		List<String> headers = parseStringList(obj.getAsJsonArray("headers"));
+		List<String> headers = parseStringList(getJsonArray(obj, "headers"));
 		if (headers.isEmpty()) {
 			return null;
 		}
-		JsonArray rowsArr = obj.has("rows") && obj.get("rows").isJsonArray() ? obj.getAsJsonArray("rows") : null;
+		JsonArray rowsArr = getJsonArray(obj, "rows");
 		if (rowsArr == null || rowsArr.isEmpty()) {
 			return null;
 		}
@@ -894,33 +886,53 @@ public final class WikiData {
 		return list;
 	}
 
+	private static @Nullable JsonObject getJsonObject(JsonObject obj, String key) {
+		JsonElement el = obj.get(key);
+		return (el != null && el.isJsonObject()) ? el.getAsJsonObject() : null;
+	}
+
+	private static @Nullable JsonArray getJsonArray(JsonObject obj, String key) {
+		JsonElement el = obj.get(key);
+		return (el != null && el.isJsonArray()) ? el.getAsJsonArray() : null;
+	}
+
 	private static String getString(JsonObject obj, String key, String fallback) {
-		if (!obj.has(key) || obj.get(key).isJsonNull()) {
-			return fallback;
-		}
-		return obj.get(key).getAsString();
+		JsonElement el = obj.get(key);
+		return (el != null && el.isJsonPrimitive()) ? el.getAsString() : fallback;
 	}
 
 	private static @Nullable String getNullableString(JsonObject obj, String key) {
-		if (!obj.has(key) || obj.get(key).isJsonNull()) {
+		JsonElement el = obj.get(key);
+		if (el == null || !el.isJsonPrimitive()) {
 			return null;
 		}
-		String s = obj.get(key).getAsString();
+		String s = el.getAsString();
 		return s.isBlank() ? null : s;
 	}
 
 	private static int getInt(JsonObject obj, String key, int fallback) {
-		if (!obj.has(key) || obj.get(key).isJsonNull()) {
+		JsonElement el = obj.get(key);
+		if (el == null || !el.isJsonPrimitive()) {
 			return fallback;
 		}
-		return obj.get(key).getAsInt();
+		try {
+			return el.getAsInt();
+		} catch (NumberFormatException | UnsupportedOperationException e) {
+			return fallback;
+		}
 	}
 
 	private static double getDouble(JsonObject obj, String key, double fallback) {
-		if (!obj.has(key) || obj.get(key).isJsonNull()) {
+		JsonElement el = obj.get(key);
+		if (el == null || !el.isJsonPrimitive()) {
 			return fallback;
 		}
-		return obj.get(key).getAsDouble();
+		try {
+			double val = el.getAsDouble();
+			return Double.isFinite(val) ? val : fallback;
+		} catch (NumberFormatException | UnsupportedOperationException e) {
+			return fallback;
+		}
 	}
 
 	static int parseHexRgb(String hex, int fallback) {

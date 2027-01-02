@@ -41,15 +41,22 @@ final class WikiUi {
 		static final Rect EMPTY = new Rect(0, 0, 0, 0);
 
 		boolean contains(double mx, double my) {
-			return WikiDocRenderer.isInside(mx, my, x, y, w, h);
+			return isInside(mx, my, x, y, w, h);
 		}
 	}
 
 	private WikiUi() {
 	}
 
+	static boolean isInside(double mx, double my, int x, int y, int w, int h) {
+		return mx >= x && mx < x + w && my >= y && my < y + h;
+	}
+
 	static void drawBorder(GuiGraphicsExtractor guiGraphics, int x, int y, int w, int h, int color) {
-		WikiDocRenderer.drawBorder(guiGraphics, x, y, w, h, color);
+		guiGraphics.fill(x, y, x + w, y + 1, color);
+		guiGraphics.fill(x, y + h - 1, x + w, y + h, color);
+		guiGraphics.fill(x, y + 1, x + 1, y + h - 1, color);
+		guiGraphics.fill(x + w - 1, y + 1, x + w, y + h - 1, color);
 	}
 
 	static void drawFlatButton(
@@ -139,17 +146,27 @@ final class WikiUi {
 		}
 		Component ellipsis = Component.literal("...").withStyle(ChatFormatting.BOLD);
 		int ellipsisW = font.width(ellipsis);
-		int len = text.length();
-		while (len > 1) {
-			len--;
-			Component candidate = Component.literal(text.substring(0, len) + "...").withStyle(ChatFormatting.BOLD);
+		if (text.length() <= 1 || ellipsisW > maxWidth) {
+			return ellipsisW <= maxWidth
+					? ellipsis
+					: Component.literal(text.substring(0, Math.min(1, text.length()))).withStyle(ChatFormatting.BOLD);
+		}
+		int lo = 1;
+		int hi = text.length() - 1;
+		int best = 0;
+		while (lo <= hi) {
+			int mid = (lo + hi) >>> 1;
+			Component candidate = Component.literal(text.substring(0, mid) + "...").withStyle(ChatFormatting.BOLD);
 			if (font.width(candidate) <= maxWidth) {
-				return candidate;
+				best = mid;
+				lo = mid + 1;
+			} else {
+				hi = mid - 1;
 			}
 		}
-		return ellipsisW <= maxWidth
-				? ellipsis
-				: Component.literal(text.substring(0, Math.min(1, text.length()))).withStyle(ChatFormatting.BOLD);
+		return best > 0
+				? Component.literal(text.substring(0, best) + "...").withStyle(ChatFormatting.BOLD)
+				: ellipsis;
 	}
 
 	static void playClickSound(@Nullable Minecraft minecraft) {

@@ -170,11 +170,6 @@ public final class CommandLinkRule implements ChatLinkRule {
 				.append(Component.literal("\n"))
 				.append(ChatLinkIcons.commandPreview(eval.normalizedCommand()));
 
-		if (eval.isCaution()) {
-			tooltip.append(Component.literal("\n"))
-					.append(Component.translatable("gui.catrealm-additions.chat_links.confirm.warning_caution")
-							.withStyle(ChatFormatting.YELLOW));
-		}
 		return new HoverEvent.ShowText(tooltip);
 	}
 }

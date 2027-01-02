@@ -95,9 +95,11 @@ public abstract class ChatComponentMixin implements ChatLinkService.ChatHeadBack
 				}
 			}
 		}
-		if (updated) {
-			this.refreshTrimmedMessages();
-		}
 		return updated;
+	}
+
+	@Override
+	public void catrealmadditions$refreshTrimmedMessages() {
+		this.refreshTrimmedMessages();
 	}
 }

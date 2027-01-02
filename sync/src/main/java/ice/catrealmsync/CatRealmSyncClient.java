@@ -64,7 +64,9 @@ public final class CatRealmSyncClient implements ClientModInitializer {
 			CatRealmMobLookService.init();
 		}
 
-		CatRealmRadarMobService.init();
+		if (ModCompat.isXaeroMinimapLoaded()) {
+			CatRealmRadarMobService.init();
+		}
 		SyncGatewayBridge.init(skipSpecialSync, skipEmojiSync, skipMobHud);
 
 		SyncConfigTabs.register();

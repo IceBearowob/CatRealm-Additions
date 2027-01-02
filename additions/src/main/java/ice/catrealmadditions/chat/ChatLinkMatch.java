@@ -20,7 +20,6 @@ public record ChatLinkMatch(
 	public static final int PRIORITY_URL = 350;
 	public static final int PRIORITY_COMMAND = 300;
 	public static final int PRIORITY_PLAYER = 200;
-	public static final int PRIORITY_MAIL = 100;
 
 	public ChatLinkMatch(
 			int start,

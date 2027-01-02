@@ -22,8 +22,11 @@ final class WikiMagicSkillView {
 	private static final DecimalFormat CD_FORMAT = new DecimalFormat("0.##");
 
 	private int selectedSkillIndex;
-	private int descScroll;
-	private int descMaxScroll;
+	private final WikiScrollbar descScrollbar = new WikiScrollbar(3, 14);
+	private @Nullable String cachedDescSkillKey;
+	private int cachedDescWidth = -1;
+	private @Nullable Font cachedDescFont;
+	private List<String> cachedDescLines = List.of();
 
 	private @Nullable Mp4SkillPlayer mp4Player;
 	private boolean preservedSlowMotion;
@@ -40,14 +43,23 @@ final class WikiMagicSkillView {
 	private WikiUi.Rect speedBtnRect = WikiUi.Rect.EMPTY;
 
 	void resetForNewEntry() {
-		close();
+		this.draggingSeekBar = false;
+		this.mp4ControlsActive = false;
+		if (this.mp4Player != null) {
+			this.preservedSlowMotion = this.mp4Player.isSlowMotion();
+			this.mp4Player.unbind();
+		}
 		this.selectedSkillIndex = 0;
-		this.descScroll = 0;
-		this.descMaxScroll = 0;
+		this.descScrollbar.reset();
+		this.cachedDescSkillKey = null;
+		this.cachedDescWidth = -1;
+		this.cachedDescFont = null;
+		this.cachedDescLines = List.of();
 	}
 
 	void pauseForOverview() {
 		this.draggingSeekBar = false;
+		this.descScrollbar.stopDragging();
 		this.mp4ControlsActive = false;
 		if (this.mp4Player != null) {
 			this.mp4Player.setPlaying(false);
@@ -56,6 +68,7 @@ final class WikiMagicSkillView {
 
 	void close() {
 		this.draggingSeekBar = false;
+		this.descScrollbar.stopDragging();
 		this.mp4ControlsActive = false;
 		if (this.mp4Player != null) {
 			this.preservedSlowMotion = this.mp4Player.isSlowMotion();
@@ -73,7 +86,7 @@ final class WikiMagicSkillView {
 			return false;
 		}
 		this.selectedSkillIndex = clamped;
-		this.descScroll = 0;
+		this.descScrollbar.reset();
 		this.draggingSeekBar = false;
 		return true;
 	}
@@ -160,7 +173,7 @@ final class WikiMagicSkillView {
 		int infoW = Math.max(96, bodyX + bodyW - infoX);
 		int infoH = Math.max(previewH + (mp4ControlsActive ? reservedControlsH : 0), Math.min(contentH, 210));
 		this.skillDetailsRect = new WikiUi.Rect(infoX, contentTop, infoW, Math.min(contentH, infoH));
-		renderSkillDetails(guiGraphics, font, skill, index, this.skillDetailsRect);
+		renderSkillDetails(guiGraphics, font, skill, index, this.skillDetailsRect, mx, my);
 
 		Component tip = Component.translatable("gui.catrealm-wiki.wiki.magic_footer_tip");
 		guiGraphics.text(font, WikiDocRenderer.trimToWidth(font, tip.getString(), bodyW), bodyX, panelBottomY - 12, WikiUi.TEXT_MUTED);
@@ -291,7 +304,9 @@ final class WikiMagicSkillView {
 			Font font,
 			WikiData.MagicSkill skill,
 			WikiData.WikiIndex index,
-			WikiUi.Rect box
+			WikiUi.Rect box,
+			int mx,
+			int my
 	) {
 		guiGraphics.fill(box.x(), box.y(), box.x() + box.w(), box.y() + box.h(), WikiUi.SURFACE_BG_COLOR);
 
@@ -332,14 +347,24 @@ final class WikiMagicSkillView {
 
 		int descTop = curY;
 		int descH = Math.max(20, box.y() + box.h() - 6 - descTop);
-		List<String> descLines = WikiDocRenderer.wrapLines(skill.description(), innerW, font::width);
+		List<String> descLines;
+		if (skill.key().equals(this.cachedDescSkillKey)
+				&& this.cachedDescWidth == innerW
+				&& this.cachedDescFont == font) {
+			descLines = this.cachedDescLines;
+		} else {
+			descLines = List.copyOf(WikiDocRenderer.wrapLines(skill.description(), innerW, font::width));
+			this.cachedDescSkillKey = skill.key();
+			this.cachedDescWidth = innerW;
+			this.cachedDescFont = font;
+			this.cachedDescLines = descLines;
+		}
 		int totalDescH = descLines.size() * 11;
-		this.descMaxScroll = Math.max(0, totalDescH - descH);
-		this.descScroll = Math.clamp(this.descScroll, 0, this.descMaxScroll);
+		this.descScrollbar.updateBounds(totalDescH, descH);
 
 		guiGraphics.enableScissor(innerX, descTop, box.x() + box.w() - 4, descTop + descH);
 		try {
-			int lineY = descTop - descScroll;
+			int lineY = descTop - this.descScrollbar.offset();
 			for (String line : descLines) {
 				if (lineY + 10 >= descTop && lineY <= descTop + descH) {
 					guiGraphics.text(font, line, innerX, lineY, WikiUi.TEXT_SECONDARY);
@@ -350,14 +375,7 @@ final class WikiMagicSkillView {
 			guiGraphics.disableScissor();
 		}
 
-		if (descMaxScroll > 0) {
-			int tx = box.x() + box.w() - 5;
-			int thumbH = Math.max(14, (int) ((long) descH * descH / Math.max(1, totalDescH)));
-			int travel = Math.max(1, descH - thumbH);
-			int ty = descTop + (int) ((long) travel * descScroll / descMaxScroll);
-			guiGraphics.fill(tx, descTop, tx + 3, descTop + descH, WikiUi.SCROLLBAR_TRACK);
-			guiGraphics.fill(tx, ty, tx + 3, ty + thumbH, WikiUi.SCROLLBAR_THUMB);
-		}
+		this.descScrollbar.render(guiGraphics, box.x() + box.w() - 5, descTop, descH, descH, mx, my);
 	}
 
 	boolean mouseClicked(WikiData.MagicWeapon weapon, double mx, double my, Runnable onSkillChanged) {
@@ -369,8 +387,11 @@ final class WikiMagicSkillView {
 				return true;
 			}
 		}
+		if (descScrollbar.mouseClicked(mx, my)) {
+			return true;
+		}
 		if (mp4ControlsActive && mp4Player != null) {
-			if (WikiDocRenderer.isInside(mx, my, seekBarRect.x(), seekBarRect.y() - 1, seekBarRect.w(), seekBarRect.h() + 2)) {
+			if (WikiUi.isInside(mx, my, seekBarRect.x(), seekBarRect.y() - 1, seekBarRect.w(), seekBarRect.h() + 2)) {
 				draggingSeekBar = true;
 				playingBeforeSeekDrag = mp4Player.isPlaying();
 				mp4Player.setPlaying(false);
@@ -394,7 +415,10 @@ final class WikiMagicSkillView {
 		return false;
 	}
 
-	boolean mouseDragged(double mouseX) {
+	boolean mouseDragged(double mouseX, double mouseY) {
+		if (descScrollbar.mouseDragged(mouseY)) {
+			return true;
+		}
 		if (draggingSeekBar && mp4Player != null && seekBarRect.w() > 0) {
 			seekFromMouseX(mouseX);
 			return true;
@@ -403,6 +427,9 @@ final class WikiMagicSkillView {
 	}
 
 	boolean mouseReleased() {
+		if (descScrollbar.mouseReleased()) {
+			return true;
+		}
 		if (draggingSeekBar) {
 			draggingSeekBar = false;
 			if (mp4Player != null && playingBeforeSeekDrag) {
@@ -414,11 +441,7 @@ final class WikiMagicSkillView {
 	}
 
 	boolean mouseScrolled(double mouseX, double mouseY, double verticalAmount) {
-		if (descMaxScroll > 0 && skillDetailsRect.contains(mouseX, mouseY)) {
-			this.descScroll = Math.clamp(this.descScroll - (int) Math.round(verticalAmount * 16), 0, descMaxScroll);
-			return true;
-		}
-		return false;
+		return skillDetailsRect.contains(mouseX, mouseY) && descScrollbar.scrollByWheel(verticalAmount, 16);
 	}
 
 	private void seekFromMouseX(double mouseX) {

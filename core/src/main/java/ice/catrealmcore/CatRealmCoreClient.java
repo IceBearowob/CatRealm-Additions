@@ -6,7 +6,10 @@ import ice.catrealmcore.compat.McInputCompat;
 import ice.catrealmcore.compat.McScreenCompat;
 import ice.catrealmcore.config.CatRealmConfigRegistry;
 import ice.catrealmcore.server.CatRealmServerTracker;
+import ice.catrealmcore.util.CatRealmHttp;
+import ice.catrealmcore.util.LegacyConfigMigrator;
 import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.minecraft.client.KeyMapping;
@@ -15,17 +18,22 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.concurrent.atomic.AtomicReference;
+
 /**
  * Shared client-side core initializer for CatRealm Tools modules.
  */
 public final class CatRealmCoreClient implements ClientModInitializer {
 	public static final String MOD_ID = "catrealm-core";
 	public static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
+	private static final int PENDING_OPEN_TTL_TICKS = 40;
+
+	private record PendingConfigOpen(@Nullable String tabId, int remainingTicks) {
+	}
 
 	private static volatile KeyMapping.@Nullable Category mainKeyCategory;
 	private static boolean initialized;
-	private static boolean pendingOpenConfigScreen;
-	private static @Nullable String pendingConfigTabId;
+	private static final AtomicReference<@Nullable PendingConfigOpen> PENDING_CONFIG_OPEN = new AtomicReference<>();
 	private static @Nullable KeyMapping openConfigKey;
 
 	public static synchronized KeyMapping.Category getMainKeyCategory() {
@@ -40,8 +48,7 @@ public final class CatRealmCoreClient implements ClientModInitializer {
 	}
 
 	public static void requestOpenConfigScreen(@Nullable String tabId) {
-		pendingConfigTabId = tabId;
-		pendingOpenConfigScreen = true;
+		PENDING_CONFIG_OPEN.set(new PendingConfigOpen(tabId, PENDING_OPEN_TTL_TICKS));
 	}
 
 	public static synchronized void ensureInitialized() {
@@ -60,19 +67,30 @@ public final class CatRealmCoreClient implements ClientModInitializer {
 		));
 
 		ClientTickEvents.END_CLIENT_TICK.register(client -> {
-			boolean openConfigRequested = pendingOpenConfigScreen;
-			String targetTab = pendingConfigTabId;
-			pendingOpenConfigScreen = false;
-			pendingConfigTabId = null;
+			boolean keyClicked = false;
 			if (openConfigKey != null) {
 				while (openConfigKey.consumeClick()) {
-					openConfigRequested = true;
+					keyClicked = true;
 				}
 			}
-			if (openConfigRequested && McScreenCompat.getScreen(client) == null) {
-				McScreenCompat.setScreen(client, CatRealmConfigRegistry.createScreen(null, targetTab));
+			PendingConfigOpen pending = PENDING_CONFIG_OPEN.get();
+			if (McScreenCompat.getScreen(client) == null) {
+				if (pending != null && PENDING_CONFIG_OPEN.compareAndSet(pending, null)) {
+					McScreenCompat.setScreen(client, CatRealmConfigRegistry.createScreen(null, pending.tabId()));
+				} else if (keyClicked) {
+					McScreenCompat.setScreen(client, CatRealmConfigRegistry.createScreen(null, null));
+				}
+			} else if (pending != null) {
+				int nextTicks = pending.remainingTicks() - 1;
+				PENDING_CONFIG_OPEN.compareAndSet(
+						pending,
+						nextTicks > 0 ? new PendingConfigOpen(pending.tabId(), nextTicks) : null
+				);
 			}
 		});
+
+		ClientLifecycleEvents.CLIENT_STARTED.register(client -> LegacyConfigMigrator.clearCache());
+		ClientLifecycleEvents.CLIENT_STOPPING.register(client -> CatRealmHttp.shutdown());
 
 		CatRealmCommandRegistry.init();
 		LOGGER.info("[CRCore] CatRealm Core initialized.");

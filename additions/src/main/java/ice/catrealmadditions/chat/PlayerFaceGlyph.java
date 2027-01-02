@@ -24,13 +24,25 @@ public final class PlayerFaceGlyph {
 	static final GlyphRenderTypes RENDER_TYPES = GlyphRenderTypes.createForColorTexture(
 			Identifier.fromNamespaceAndPath(CatRealmAdditionsClient.MOD_ID, "player_face")
 	);
+	private static final int MAX_SOURCE_CACHE_ENTRIES = 512;
 	private static final Map<String, GlyphSource> SOURCE_CACHE = new ConcurrentHashMap<>();
 
 	private PlayerFaceGlyph() {
 	}
 
 	public static GlyphSource sourceForKey(String cacheKey) {
+		GlyphSource existing = SOURCE_CACHE.get(cacheKey);
+		if (existing != null) {
+			return existing;
+		}
+		if (SOURCE_CACHE.size() >= MAX_SOURCE_CACHE_ENTRIES) {
+			SOURCE_CACHE.clear();
+		}
 		return SOURCE_CACHE.computeIfAbsent(cacheKey, key -> new SingleSpriteSource(new FaceBakedGlyph(key)));
+	}
+
+	public static void clearCache() {
+		SOURCE_CACHE.clear();
 	}
 
 	private record FaceBakedGlyph(String cacheKey) implements BakedGlyph {

@@ -223,7 +223,9 @@ class PlayerHeadEnhancerTest {
 		Identifier fontId = PlayerFaceCache.fontIdForKey(key1);
 		assertEquals(key1, PlayerFaceCache.extractCacheKey(fontId));
 
-		// Disk cache LRU trims oldest .png and paired .etag
+		// Disk cache LRU trims oldest .png and paired .etag, skips .tmp, and returns deleted keys
+		Path tempArtifact = tempDir.resolve("inprogress.png.tmp");
+		Files.write(tempArtifact, new byte[]{9, 9});
 		for (int i = 0; i < 4; i++) {
 			String key = PlayerFaceCache.computeCacheKey("player_" + i);
 			Path png = tempDir.resolve(key + ".png");
@@ -232,13 +234,18 @@ class PlayerHeadEnhancerTest {
 			Files.writeString(etag, "\"v" + i + "\"");
 			Files.setLastModifiedTime(png, FileTime.from(Instant.ofEpochSecond(1000L + i * 10L)));
 		}
-		PlayerFaceCache.trimDiskCache(tempDir, 2);
+		List<String> deletedKeys = PlayerFaceCache.trimDiskCacheReturningDeletedKeys(tempDir, 2, null);
 
+		assertEquals(
+				List.of(PlayerFaceCache.computeCacheKey("player_0"), PlayerFaceCache.computeCacheKey("player_1")),
+				deletedKeys
+		);
 		assertFalse(Files.exists(tempDir.resolve(PlayerFaceCache.computeCacheKey("player_0") + ".png")));
 		assertFalse(Files.exists(tempDir.resolve(PlayerFaceCache.computeCacheKey("player_0") + ".etag")));
 		assertFalse(Files.exists(tempDir.resolve(PlayerFaceCache.computeCacheKey("player_1") + ".png")));
 		assertTrue(Files.exists(tempDir.resolve(PlayerFaceCache.computeCacheKey("player_2") + ".png")));
 		assertTrue(Files.exists(tempDir.resolve(PlayerFaceCache.computeCacheKey("player_3") + ".png")));
+		assertTrue(Files.exists(tempArtifact), ".tmp files must never be evicted by LRU trim");
 	}
 
 	private static LeafSpan findHeadLeaf(Component component) {

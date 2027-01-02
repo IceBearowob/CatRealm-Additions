@@ -62,21 +62,16 @@ public final class GatewayPlayerIndex {
 		}
 	}
 
+	public record LowerNickEntry(String lowerNick, PlayerEntry entry) {
+	}
+
 	public record Snapshot(
 			Map<String, PlayerEntry> byLowerName,
 			Map<String, PlayerEntry> byLowerNick,
-			List<String> sortedNicks,
+			List<LowerNickEntry> sortedLowerNicks,
 			Map<UUID, PlayerEntry> byUuid
 	) {
 		public static final Snapshot EMPTY = new Snapshot(Map.of(), Map.of(), List.of(), Map.of());
-
-		public Snapshot(
-				Map<String, PlayerEntry> byLowerName,
-				Map<String, PlayerEntry> byLowerNick,
-				List<String> sortedNicks
-		) {
-			this(byLowerName, byLowerNick, sortedNicks, indexByUuid(byLowerName.values()));
-		}
 
 		public int playerCount() {
 			return byLowerName.size();
@@ -228,16 +223,34 @@ public final class GatewayPlayerIndex {
 			return gatewaySnapshot;
 		}
 		Map<String, PlayerEntry> merged = new HashMap<>(gatewaySnapshot.byLowerName());
+		Map<String, PlayerEntry> gatewayNicks = gatewaySnapshot.byLowerNick();
+		Map<UUID, PlayerEntry> updatedUuids = null;
+		boolean changed = false;
+		boolean canReuseNicks = true;
+
 		for (PlayerEntry online : onlinePlayers) {
 			if (online.name().isEmpty()) {
 				continue;
+			}
+			if (online.nick() != null && !online.nick().isEmpty()) {
+				canReuseNicks = false;
 			}
 			String key = online.name().toLowerCase(Locale.ROOT);
 			PlayerEntry existing = merged.get(key);
 			if (existing == null) {
 				merged.put(key, online);
+				changed = true;
+				if (gatewayNicks.containsKey(key)) {
+					canReuseNicks = false;
+				}
+				if (online.uuid() != null) {
+					if (updatedUuids == null) {
+						updatedUuids = new HashMap<>(gatewaySnapshot.byUuid());
+					}
+					updatedUuids.putIfAbsent(online.uuid(), online);
+				}
 			} else if (!existing.online() || (existing.uuid() == null && online.uuid() != null)) {
-				merged.put(key, new PlayerEntry(
+				PlayerEntry updated = new PlayerEntry(
 						existing.name(),
 						existing.uuid() != null ? existing.uuid() : online.uuid(),
 						existing.nick(),
@@ -246,8 +259,32 @@ public final class GatewayPlayerIndex {
 						existing.doNotDisturb(),
 						existing.banned(),
 						existing.note()
-				));
+				);
+				merged.put(key, updated);
+				changed = true;
+				if (existing.nick() != null) {
+					canReuseNicks = false;
+				}
+				if (updated.uuid() != null) {
+					if (updatedUuids == null) {
+						updatedUuids = new HashMap<>(gatewaySnapshot.byUuid());
+					}
+					updatedUuids.put(updated.uuid(), updated);
+				}
 			}
+		}
+
+		if (!changed) {
+			return gatewaySnapshot;
+		}
+		if (canReuseNicks) {
+			Map<UUID, PlayerEntry> byUuid = updatedUuids != null ? Map.copyOf(updatedUuids) : gatewaySnapshot.byUuid();
+			return new Snapshot(
+					Map.copyOf(merged),
+					gatewayNicks,
+					gatewaySnapshot.sortedLowerNicks(),
+					byUuid
+			);
 		}
 		return finalizeSnapshot(merged);
 	}
@@ -285,13 +322,11 @@ public final class GatewayPlayerIndex {
 				}
 			}
 		}
-		List<String> sortedNicks = byNick.values().stream()
-				.map(PlayerEntry::nick)
-				.filter(nick -> nick != null && !nick.isEmpty())
-				.distinct()
-				.sorted((a, b) -> Integer.compare(b.length(), a.length()))
+		List<LowerNickEntry> sortedLowerNicks = byNick.entrySet().stream()
+				.sorted((a, b) -> Integer.compare(b.getKey().length(), a.getKey().length()))
+				.map(e -> new LowerNickEntry(e.getKey(), e.getValue()))
 				.toList();
-		return new Snapshot(Map.copyOf(byName), Map.copyOf(byNick), sortedNicks, indexByUuid(byName.values()));
+		return new Snapshot(Map.copyOf(byName), Map.copyOf(byNick), sortedLowerNicks, indexByUuid(byName.values()));
 	}
 
 	private static Map<UUID, PlayerEntry> indexByUuid(Collection<PlayerEntry> entries) {

@@ -25,6 +25,7 @@ import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.function.BiConsumer;
 import java.util.function.Supplier;
 
@@ -50,6 +51,37 @@ public final class EmojiPickerPanel implements GuiEventListener, CompatNarratabl
 	private static final int PADDING = 6;
 	private static final int SCROLLBAR_WIDTH = 5;
 
+	private static final EmojiSyncManager.CategoryTab[] TABS = EmojiSyncManager.CategoryTab.values();
+	private static final Component CLEAR_LABEL = Component.literal("×");
+	private static final Component LOADING_LABEL = Component.literal("...");
+	private static final Component FAILED_LABEL = Component.literal("!");
+	private static final Component TAB_RECENT_LABEL = Component.translatable("gui.catrealm-sync.emoji.tab.recent");
+	private static final Component RETRY_LABEL = Component.translatable("gui.catrealm-sync.emoji.retry");
+	private static final Component EMPTY_LOADING_LABEL = Component.translatable("gui.catrealm-sync.emoji.loading");
+	private static final Component EMPTY_UNSUPPORTED_LABEL = Component.translatable("gui.catrealm-sync.emoji.unsupported");
+	private static final Component EMPTY_FAILED_LABEL = Component.translatable("gui.catrealm-sync.emoji.failed");
+	private static final Component EMPTY_NO_RESULTS_LABEL = Component.translatable("gui.catrealm-sync.emoji.no_results");
+	private static final Component EMPTY_NO_RECENT_LABEL = Component.translatable("gui.catrealm-sync.emoji.no_recent");
+	private static final Component EMPTY_NO_STICKERS_LABEL = Component.translatable("gui.catrealm-sync.emoji.no_stickers");
+	private static final Component EMPTY_NO_EMOJIS_LABEL = Component.translatable("gui.catrealm-sync.emoji.no_emojis");
+	private static final Component EMPTY_DEFAULT_LABEL = Component.translatable("gui.catrealm-sync.emoji.empty");
+	private static final Component TYPE_EMOJI_LABEL =
+			Component.translatable("gui.catrealm-sync.emoji.type.emoji").withStyle(ChatFormatting.GRAY);
+	private static final Component TYPE_STICKER_LABEL =
+			Component.translatable("gui.catrealm-sync.emoji.type.sticker").withStyle(ChatFormatting.GRAY);
+	private static final Component TYPE_EMOJI_ANIMATED_LABEL = Component.empty()
+			.append(TYPE_EMOJI_LABEL)
+			.append(Component.literal(" "))
+			.append(Component.translatable("gui.catrealm-sync.emoji.type.animated").withStyle(ChatFormatting.GREEN));
+	private static final Component TYPE_STICKER_ANIMATED_LABEL = Component.empty()
+			.append(TYPE_STICKER_LABEL)
+			.append(Component.literal(" "))
+			.append(Component.translatable("gui.catrealm-sync.emoji.type.animated").withStyle(ChatFormatting.GREEN));
+	private static final Component HINT_SEND_LABEL =
+			Component.translatable("gui.catrealm-sync.emoji.hint.send").withStyle(ChatFormatting.AQUA);
+	private static final Component HINT_INSERT_LABEL =
+			Component.translatable("gui.catrealm-sync.emoji.hint.insert").withStyle(ChatFormatting.AQUA);
+
 	private final Font font;
 	private final BiConsumer<Emoji, Boolean> onEmojiSelected;
 	private final Supplier<String> currentChatInputSupplier;
@@ -57,6 +89,7 @@ public final class EmojiPickerPanel implements GuiEventListener, CompatNarratabl
 
 	private boolean open;
 	private boolean focused;
+	private boolean initializedTab;
 	private int x;
 	private int y;
 	private int width;
@@ -72,6 +105,15 @@ public final class EmojiPickerPanel implements GuiEventListener, CompatNarratabl
 	private long hoveredEmojiId = Long.MIN_VALUE;
 	private long hoverStartMs;
 	private EmojiSyncManager.@Nullable Snapshot lastSnapshot;
+
+	private EmojiSyncManager.@Nullable Snapshot cachedTabLabelSnapshot;
+	private Component cachedEmojiTabLabel = Component.translatable("gui.catrealm-sync.emoji.tab.emoji", 0);
+	private Component cachedStickerTabLabel = Component.translatable("gui.catrealm-sync.emoji.tab.sticker", 0);
+
+	private long cachedTooltipEmojiId = Long.MIN_VALUE;
+	private @Nullable String cachedTooltipInput;
+	private boolean cachedTooltipKeepPrefix;
+	private List<Component> cachedTooltipLines = List.of();
 
 	public EmojiPickerPanel(
 			Font font,
@@ -94,6 +136,7 @@ public final class EmojiPickerPanel implements GuiEventListener, CompatNarratabl
 		this.searchBox.setHint(Component.translatable("gui.catrealm-sync.emoji.search_hint")
 				.withStyle(ChatFormatting.DARK_GRAY));
 		this.searchBox.setResponder(ignored -> {
+			updateSearchBoxBounds();
 			scrollOffset = 0;
 			refreshEntries();
 		});
@@ -121,15 +164,17 @@ public final class EmojiPickerPanel implements GuiEventListener, CompatNarratabl
 		if (shouldOpen) {
 			if (activeTab == EmojiSyncManager.CategoryTab.RECENT && !EmojiSyncManager.hasRecentEmojis()) {
 				activeTab = EmojiSyncManager.CategoryTab.EMOJI;
-			} else if (EmojiSyncManager.hasRecentEmojis() && searchBox.getValue().isEmpty()
-					&& activeTab == EmojiSyncManager.CategoryTab.EMOJI && lastSnapshot == null) {
+			} else if (!initializedTab && EmojiSyncManager.hasRecentEmojis() && searchBox.getValue().isEmpty()
+					&& activeTab == EmojiSyncManager.CategoryTab.EMOJI) {
 				activeTab = EmojiSyncManager.CategoryTab.RECENT;
 			}
+			initializedTab = true;
 			searchBox.setFocused(false);
 			refreshEntries();
 		} else {
 			searchBox.setFocused(false);
 			hoveredEmojiId = Long.MIN_VALUE;
+			cachedTooltipEmojiId = Long.MIN_VALUE;
 		}
 	}
 
@@ -138,11 +183,18 @@ public final class EmojiPickerPanel implements GuiEventListener, CompatNarratabl
 	}
 
 	public void toggleTab(EmojiSyncManager.CategoryTab tab) {
-		if (open && activeTab == tab) {
+		if (open && (activeTab == tab
+				|| (tab == EmojiSyncManager.CategoryTab.EMOJI && activeTab == EmojiSyncManager.CategoryTab.RECENT))) {
 			setOpen(false);
 			return;
 		}
-		activeTab = tab;
+		if (!open && !initializedTab && tab == EmojiSyncManager.CategoryTab.EMOJI
+				&& EmojiSyncManager.hasRecentEmojis() && searchBox.getValue().isEmpty()) {
+			activeTab = EmojiSyncManager.CategoryTab.RECENT;
+		} else {
+			activeTab = tab;
+		}
+		initializedTab = true;
 		scrollOffset = 0;
 		if (!open) {
 			open = true;
@@ -176,14 +228,13 @@ public final class EmojiPickerPanel implements GuiEventListener, CompatNarratabl
 		renderHeader(guiGraphics, mouseX, mouseY);
 
 		// Search box & optional clear button
-		updateSearchBoxBounds();
 		McGuiCompat.extractEditBox(searchBox, guiGraphics, mouseX, mouseY, partialTick);
 		if (!searchBox.getValue().isEmpty()) {
 			int clearX = x + width - PADDING - 14;
 			int clearY = y + HEADER_HEIGHT + 3;
 			boolean overClear = isInside(mouseX, mouseY, clearX, clearY, 14, 14);
 			guiGraphics.fill(clearX, clearY, clearX + 14, clearY + 14, overClear ? 0x66FFFFFF : 0x33FFFFFF);
-			guiGraphics.centeredText(font, Component.literal("×"), clearX + 7, clearY + 3, 0xFFE6EBF5);
+			guiGraphics.centeredText(font, CLEAR_LABEL, clearX + 7, clearY + 3, 0xFFE6EBF5);
 		}
 
 		// Grid content
@@ -194,14 +245,14 @@ public final class EmojiPickerPanel implements GuiEventListener, CompatNarratabl
 		guiGraphics.fill(x + 1, y + 1, x + width - 1, y + HEADER_HEIGHT, HEADER_BG_COLOR);
 		guiGraphics.fill(x + 1, y + HEADER_HEIGHT, x + width - 1, y + HEADER_HEIGHT + 1, BORDER_COLOR);
 
-		EmojiSyncManager.CategoryTab[] tabs = EmojiSyncManager.CategoryTab.values();
-		int tabWidth = (width - 2) / tabs.length;
+		int tabWidth = (width - 2) / TABS.length;
 		EmojiSyncManager.Snapshot snapshot = EmojiSyncManager.getSnapshot();
+		updateCachedTabLabels(snapshot);
 
-		for (int i = 0; i < tabs.length; i++) {
-			EmojiSyncManager.CategoryTab tab = tabs[i];
+		for (int i = 0; i < TABS.length; i++) {
+			EmojiSyncManager.CategoryTab tab = TABS[i];
 			int tabX = x + 1 + i * tabWidth;
-			int tabW = (i == tabs.length - 1) ? (x + width - 1 - tabX) : tabWidth;
+			int tabW = (i == TABS.length - 1) ? (x + width - 1 - tabX) : tabWidth;
 			boolean active = (tab == activeTab);
 			boolean hovered = isInside(mouseX, mouseY, tabX, y + 1, tabW, HEADER_HEIGHT - 1);
 
@@ -209,7 +260,7 @@ public final class EmojiPickerPanel implements GuiEventListener, CompatNarratabl
 				guiGraphics.fill(tabX, y + 1, tabX + tabW, y + HEADER_HEIGHT, TAB_HOVER_COLOR);
 			}
 
-			Component label = tabLabel(tab, snapshot);
+			Component label = cachedTabLabel(tab);
 			int textColor = active ? TAB_ACTIVE_COLOR : (hovered ? 0xFFFFFFFF : 0xFFB5BFCE);
 			guiGraphics.centeredText(font, label, tabX + tabW / 2, y + 6, textColor);
 
@@ -332,11 +383,12 @@ public final class EmojiPickerPanel implements GuiEventListener, CompatNarratabl
 									1f
 							);
 						} else {
-							String placeholder = cache.isStaticFailed(emoji.id()) ? "!" : "...";
-							int color = cache.isStaticFailed(emoji.id()) ? 0xFFE57373 : 0xFF7D8798;
+							boolean failed = cache.isStaticFailed(emoji.id());
+							Component placeholder = failed ? FAILED_LABEL : LOADING_LABEL;
+							int color = failed ? 0xFFE57373 : 0xFF7D8798;
 							guiGraphics.centeredText(
 									font,
-									Component.literal(placeholder),
+									placeholder,
 									drawX + cellSize / 2,
 									drawY + (cellSize - 8) / 2,
 									color
@@ -395,22 +447,22 @@ public final class EmojiPickerPanel implements GuiEventListener, CompatNarratabl
 		boolean showRetry = false;
 
 		if (state == SyncGatewayBridge.SyncState.LOADING) {
-			message = Component.translatable("gui.catrealm-sync.emoji.loading");
+			message = EMPTY_LOADING_LABEL;
 		} else if (state == SyncGatewayBridge.SyncState.UNSUPPORTED) {
-			message = Component.translatable("gui.catrealm-sync.emoji.unsupported");
+			message = EMPTY_UNSUPPORTED_LABEL;
 		} else if (state == SyncGatewayBridge.SyncState.FAILED) {
-			message = Component.translatable("gui.catrealm-sync.emoji.failed");
+			message = EMPTY_FAILED_LABEL;
 			showRetry = SyncGatewayBridge.isGatewayReady();
 		} else if (!searchBox.getValue().isBlank()) {
-			message = Component.translatable("gui.catrealm-sync.emoji.no_results");
+			message = EMPTY_NO_RESULTS_LABEL;
 		} else if (activeTab == EmojiSyncManager.CategoryTab.RECENT) {
-			message = Component.translatable("gui.catrealm-sync.emoji.no_recent");
+			message = EMPTY_NO_RECENT_LABEL;
 		} else if (state == SyncGatewayBridge.SyncState.LOADED && activeTab == EmojiSyncManager.CategoryTab.STICKER) {
-			message = Component.translatable("gui.catrealm-sync.emoji.no_stickers");
+			message = EMPTY_NO_STICKERS_LABEL;
 		} else if (state == SyncGatewayBridge.SyncState.LOADED && activeTab == EmojiSyncManager.CategoryTab.EMOJI) {
-			message = Component.translatable("gui.catrealm-sync.emoji.no_emojis");
+			message = EMPTY_NO_EMOJIS_LABEL;
 		} else {
-			message = Component.translatable("gui.catrealm-sync.emoji.empty");
+			message = EMPTY_DEFAULT_LABEL;
 			showRetry = SyncGatewayBridge.isGatewayReady();
 		}
 
@@ -423,7 +475,7 @@ public final class EmojiPickerPanel implements GuiEventListener, CompatNarratabl
 			drawBorder(guiGraphics, retry.x(), retry.y(), retry.w(), retry.h(), hovered ? TAB_ACTIVE_COLOR : BORDER_COLOR);
 			guiGraphics.centeredText(
 					font,
-					Component.translatable("gui.catrealm-sync.emoji.retry"),
+					RETRY_LABEL,
 					centerX,
 					retry.y() + 4,
 					0xFFFFFFFF
@@ -432,36 +484,34 @@ public final class EmojiPickerPanel implements GuiEventListener, CompatNarratabl
 	}
 
 	private void renderEmojiTooltip(GuiGraphicsExtractor guiGraphics, Emoji emoji, int mouseX, int mouseY) {
-		List<Component> lines = new ArrayList<>(4);
-		lines.add(Component.literal(emoji.name()).withStyle(ChatFormatting.GOLD));
+		String currentInput = currentChatInputSupplier.get();
+		boolean keepPrefix = CatRealmSyncConfig.get().emojiSync.keepChannelPrefix;
+		if (cachedTooltipEmojiId != emoji.id()
+				|| !Objects.equals(cachedTooltipInput, currentInput)
+				|| cachedTooltipKeepPrefix != keepPrefix) {
+			List<Component> lines = new ArrayList<>(4);
+			lines.add(Component.literal(emoji.name()).withStyle(ChatFormatting.GOLD));
 
-		Component typeLabel = emoji.sticker()
-				? Component.translatable("gui.catrealm-sync.emoji.type.sticker")
-				: Component.translatable("gui.catrealm-sync.emoji.type.emoji");
-		if (emoji.animation() != null) {
-			lines.add(Component.empty()
-					.append(typeLabel.copy().withStyle(ChatFormatting.GRAY))
-					.append(Component.literal(" "))
-					.append(Component.translatable("gui.catrealm-sync.emoji.type.animated")
-							.withStyle(ChatFormatting.GREEN)));
-		} else {
-			lines.add(typeLabel.copy().withStyle(ChatFormatting.GRAY));
+			if (emoji.animation() != null) {
+				lines.add(emoji.sticker() ? TYPE_STICKER_ANIMATED_LABEL : TYPE_EMOJI_ANIMATED_LABEL);
+			} else {
+				lines.add(emoji.sticker() ? TYPE_STICKER_LABEL : TYPE_EMOJI_LABEL);
+			}
+
+			if (!emoji.tags().isBlank()) {
+				lines.add(Component.literal(emoji.tags()).withStyle(ChatFormatting.DARK_GRAY));
+			}
+
+			boolean directSend = EmojiChatHelper.isDirectSendInput(currentInput, keepPrefix);
+			lines.add(directSend ? HINT_SEND_LABEL : HINT_INSERT_LABEL);
+
+			cachedTooltipEmojiId = emoji.id();
+			cachedTooltipInput = currentInput;
+			cachedTooltipKeepPrefix = keepPrefix;
+			cachedTooltipLines = List.copyOf(lines);
 		}
 
-		if (!emoji.tags().isBlank()) {
-			lines.add(Component.literal(emoji.tags()).withStyle(ChatFormatting.DARK_GRAY));
-		}
-
-		boolean directSend = EmojiChatHelper.isDirectSendInput(
-				currentChatInputSupplier.get(),
-				CatRealmSyncConfig.get().emojiSync.keepChannelPrefix
-		);
-		Component hint = directSend
-				? Component.translatable("gui.catrealm-sync.emoji.hint.send")
-				: Component.translatable("gui.catrealm-sync.emoji.hint.insert");
-		lines.add(hint.copy().withStyle(ChatFormatting.AQUA));
-
-		guiGraphics.setComponentTooltipForNextFrame(font, lines, mouseX, mouseY);
+		guiGraphics.setComponentTooltipForNextFrame(font, cachedTooltipLines, mouseX, mouseY);
 	}
 
 	@Override
@@ -469,17 +519,19 @@ public final class EmojiPickerPanel implements GuiEventListener, CompatNarratabl
 		if (!open || !isMouseOver(event.x(), event.y())) {
 			return false;
 		}
+		if (event.button() != InputConstants.MOUSE_BUTTON_LEFT) {
+			return true;
+		}
 
 		double mx = event.x();
 		double my = event.y();
 
 		// Header tabs
 		if (my >= y + 1 && my <= y + HEADER_HEIGHT) {
-			EmojiSyncManager.CategoryTab[] tabs = EmojiSyncManager.CategoryTab.values();
-			int tabWidth = (width - 2) / tabs.length;
-			int idx = Math.clamp((int) ((mx - (x + 1)) / Math.max(1, tabWidth)), 0, tabs.length - 1);
-			if (tabs[idx] != activeTab) {
-				activeTab = tabs[idx];
+			int tabWidth = (width - 2) / TABS.length;
+			int idx = Math.clamp((int) ((mx - (x + 1)) / Math.max(1, tabWidth)), 0, TABS.length - 1);
+			if (TABS[idx] != activeTab) {
+				activeTab = TABS[idx];
 				scrollOffset = 0;
 				refreshEntries();
 			}
@@ -639,8 +691,27 @@ public final class EmojiPickerPanel implements GuiEventListener, CompatNarratabl
 		EmojiSyncManager.Snapshot snapshot = EmojiSyncManager.getSnapshot();
 		if (snapshot != lastSnapshot) {
 			lastSnapshot = snapshot;
+			cachedTooltipEmojiId = Long.MIN_VALUE;
+			updateCachedTabLabels(snapshot);
 			refreshEntries();
 		}
+	}
+
+	private void updateCachedTabLabels(EmojiSyncManager.Snapshot snapshot) {
+		if (snapshot == cachedTabLabelSnapshot) {
+			return;
+		}
+		cachedTabLabelSnapshot = snapshot;
+		cachedEmojiTabLabel = Component.translatable("gui.catrealm-sync.emoji.tab.emoji", snapshot.emojiCount());
+		cachedStickerTabLabel = Component.translatable("gui.catrealm-sync.emoji.tab.sticker", snapshot.stickerCount());
+	}
+
+	private Component cachedTabLabel(EmojiSyncManager.CategoryTab tab) {
+		return switch (tab) {
+			case RECENT -> TAB_RECENT_LABEL;
+			case EMOJI -> cachedEmojiTabLabel;
+			case STICKER -> cachedStickerTabLabel;
+		};
 	}
 
 	private void refreshEntries() {
@@ -728,14 +799,6 @@ public final class EmojiPickerPanel implements GuiEventListener, CompatNarratabl
 	}
 
 	private record Rect(int x, int y, int w, int h) {
-	}
-
-	private static Component tabLabel(EmojiSyncManager.CategoryTab tab, EmojiSyncManager.Snapshot snapshot) {
-		return switch (tab) {
-			case RECENT -> Component.translatable("gui.catrealm-sync.emoji.tab.recent");
-			case EMOJI -> Component.translatable("gui.catrealm-sync.emoji.tab.emoji", snapshot.emojiCount());
-			case STICKER -> Component.translatable("gui.catrealm-sync.emoji.tab.sticker", snapshot.stickerCount());
-		};
 	}
 
 	private static void drawAspectFit(

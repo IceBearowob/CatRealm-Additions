@@ -16,7 +16,6 @@ import net.minecraft.network.chat.MutableComponent;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
-import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Consumer;
 
 /**
@@ -33,9 +32,12 @@ public final class CatRealmCommandRegistry {
 	private record StatusEntry(int order, Consumer<FabricClientCommandSource> provider) {
 	}
 
+	private static final Object REGISTRY_LOCK = new Object();
 	private static boolean initialized;
-	private static final List<SubcommandEntry> SUBCOMMANDS = new CopyOnWriteArrayList<>();
-	private static final List<StatusEntry> STATUS_PROVIDERS = new CopyOnWriteArrayList<>();
+	private static final List<SubcommandEntry> SUBCOMMANDS = new ArrayList<>();
+	private static final List<StatusEntry> STATUS_PROVIDERS = new ArrayList<>();
+	private static volatile List<SubcommandEntry> cachedSubcommands = List.of();
+	private static volatile List<StatusEntry> cachedStatusProviders = List.of();
 
 	private CatRealmCommandRegistry() {
 	}
@@ -54,11 +56,21 @@ public final class CatRealmCommandRegistry {
 			Consumer<LiteralArgumentBuilder<FabricClientCommandSource>> registrar,
 			List<String> helpLines
 	) {
-		SUBCOMMANDS.add(new SubcommandEntry(order, registrar, List.copyOf(helpLines)));
+		synchronized (REGISTRY_LOCK) {
+			SUBCOMMANDS.add(new SubcommandEntry(order, registrar, List.copyOf(helpLines)));
+			List<SubcommandEntry> sorted = new ArrayList<>(SUBCOMMANDS);
+			sorted.sort(Comparator.comparingInt(SubcommandEntry::order));
+			cachedSubcommands = List.copyOf(sorted);
+		}
 	}
 
 	public static void registerStatusProvider(int order, Consumer<FabricClientCommandSource> provider) {
-		STATUS_PROVIDERS.add(new StatusEntry(order, provider));
+		synchronized (REGISTRY_LOCK) {
+			STATUS_PROVIDERS.add(new StatusEntry(order, provider));
+			List<StatusEntry> sorted = new ArrayList<>(STATUS_PROVIDERS);
+			sorted.sort(Comparator.comparingInt(StatusEntry::order));
+			cachedStatusProviders = List.copyOf(sorted);
+		}
 	}
 
 	public static MutableComponent prefix() {
@@ -90,10 +102,12 @@ public final class CatRealmCommandRegistry {
 			root.then(ClientCommands.literal("cache").then(clearCmd));
 		}
 
-		List<SubcommandEntry> sorted = new ArrayList<>(SUBCOMMANDS);
-		sorted.sort(Comparator.comparingInt(SubcommandEntry::order));
-		for (SubcommandEntry entry : sorted) {
-			entry.registrar().accept(root);
+		for (SubcommandEntry entry : cachedSubcommands) {
+			try {
+				entry.registrar().accept(root);
+			} catch (RuntimeException e) {
+				CatRealmCoreClient.LOGGER.error("[CRCore] Failed to register subcommand.", e);
+			}
 		}
 		dispatcher.register(root);
 	}
@@ -112,9 +126,7 @@ public final class CatRealmCommandRegistry {
 					: "";
 			source.sendFeedback(Component.literal(" - /cradd cache clear" + targets + " : 清除全部或指定項目的本機快取").withStyle(ChatFormatting.GRAY));
 		}
-		List<SubcommandEntry> sorted = new ArrayList<>(SUBCOMMANDS);
-		sorted.sort(Comparator.comparingInt(SubcommandEntry::order));
-		for (SubcommandEntry entry : sorted) {
+		for (SubcommandEntry entry : cachedSubcommands) {
 			for (String line : entry.helpLines()) {
 				source.sendFeedback(Component.literal(" - " + line).withStyle(ChatFormatting.GRAY));
 			}
@@ -142,10 +154,12 @@ public final class CatRealmCommandRegistry {
 		source.sendFeedback(Component.literal(" - 伺服器: " + (onCatRealm ? "貓域" : "非貓域伺服器") + " (" + addressDisplay + ")").withStyle(ChatFormatting.GRAY));
 		source.sendFeedback(Component.literal(" - Gateway: " + (CatrealmGateway.get().isReady() ? "已就緒" : "未連線")).withStyle(ChatFormatting.GRAY));
 
-		List<StatusEntry> sorted = new ArrayList<>(STATUS_PROVIDERS);
-		sorted.sort(Comparator.comparingInt(StatusEntry::order));
-		for (StatusEntry entry : sorted) {
-			entry.provider().accept(source);
+		for (StatusEntry entry : cachedStatusProviders) {
+			try {
+				entry.provider().accept(source);
+			} catch (RuntimeException e) {
+				CatRealmCoreClient.LOGGER.error("[CRCore] Failed to collect module status.", e);
+			}
 		}
 		return 1;
 	}
@@ -153,8 +167,12 @@ public final class CatRealmCommandRegistry {
 	private static int triggerSync(FabricClientCommandSource source) {
 		boolean triggered = false;
 		for (CatRealmConfigRegistry.SyncAction action : CatRealmConfigRegistry.getSyncActions()) {
-			if (action.trigger().getAsBoolean()) {
-				triggered = true;
+			try {
+				if (action.trigger().getAsBoolean()) {
+					triggered = true;
+				}
+			} catch (RuntimeException e) {
+				CatRealmCoreClient.LOGGER.error("[CRCore] Failed to trigger module sync.", e);
 			}
 		}
 		if (triggered) {
@@ -172,8 +190,12 @@ public final class CatRealmCommandRegistry {
 	private static int clearLocalCache(FabricClientCommandSource source) {
 		List<String> parts = new ArrayList<>();
 		for (CatRealmConfigRegistry.CacheClearAction action : CatRealmConfigRegistry.getCacheClearActions()) {
-			int count = action.clear().getAsInt();
-			parts.add(action.label() + " " + count + " 個");
+			try {
+				int count = action.clear().getAsInt();
+				parts.add(action.label() + " " + count + " 個");
+			} catch (RuntimeException e) {
+				CatRealmCoreClient.LOGGER.error("[CRCore] Failed to clear cache '{}'.", action.id(), e);
+			}
 		}
 		if (parts.isEmpty()) {
 			source.sendFeedback(prefix().append(Component.literal("目前沒有可清除的本機快取。").withStyle(ChatFormatting.GRAY)));
@@ -189,7 +211,14 @@ public final class CatRealmCommandRegistry {
 			FabricClientCommandSource source,
 			CatRealmConfigRegistry.CacheClearAction action
 	) {
-		int count = action.clear().getAsInt();
+		int count;
+		try {
+			count = action.clear().getAsInt();
+		} catch (RuntimeException e) {
+			CatRealmCoreClient.LOGGER.error("[CRCore] Failed to clear cache '{}'.", action.id(), e);
+			source.sendFeedback(prefix().append(Component.literal("清除" + action.label() + "快取時發生錯誤。").withStyle(ChatFormatting.RED)));
+			return 0;
+		}
 		source.sendFeedback(prefix().append(Component.literal(
 				"已清除" + action.label() + "快取（刪除 " + count + " 個檔案）。"
 		).withStyle(ChatFormatting.GREEN)));

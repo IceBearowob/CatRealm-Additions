@@ -8,5 +8,4 @@ loom {
 
 dependencies {
 	implementation "cat.realm:CatrealmGateway:${rootProject.property('catrealm_gateway_version')}"
-	compileOnly "com.terraformersmc:modmenu:${rootProject.property('modmenu_version')}"
 }

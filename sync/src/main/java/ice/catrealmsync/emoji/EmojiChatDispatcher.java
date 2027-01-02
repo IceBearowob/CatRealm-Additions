@@ -48,6 +48,14 @@ public final class EmojiChatDispatcher {
 		}
 	}
 
+	public static boolean isEmpty() {
+		return pendingSegments.isEmpty();
+	}
+
+	public static boolean hasPendingOrCooldown() {
+		return !pendingSegments.isEmpty() || System.currentTimeMillis() < nextSendAtMs;
+	}
+
 	public static void clear() {
 		pendingSegments.clear();
 		nextSendAtMs = 0L;

@@ -49,11 +49,11 @@ public final class MobLookCache {
 		@Nullable MobLook mobLook;
 		boolean requestInFlight;
 		long nextQueryAtMs;
-		long lastAccessedAtMs;
+		long lastUpdatedAtMs;
 
 		Entry(State state, long nowMs) {
 			this.state = state;
-			this.lastAccessedAtMs = nowMs;
+			this.lastUpdatedAtMs = nowMs;
 		}
 	}
 
@@ -64,6 +64,7 @@ public final class MobLookCache {
 	private final long negativeCacheTtlMs;
 	private final long entryExpireMs;
 	private final int maxEntries;
+	private final @Nullable Runnable onMobConfirmed;
 	private final LinkedHashMap<UUID, Entry> entries = new LinkedHashMap<>(64, 0.75f, true);
 	private boolean unsupported;
 	private long generation;
@@ -74,7 +75,7 @@ public final class MobLookCache {
 	}
 
 	public MobLookCache(LookupBackend backend, LongSupplier clockMs) {
-		this(backend, clockMs, NEGATIVE_CACHE_TTL_MS, ENTRY_EXPIRE_MS, MAX_ENTRIES);
+		this(backend, clockMs, NEGATIVE_CACHE_TTL_MS, ENTRY_EXPIRE_MS, MAX_ENTRIES, null);
 	}
 
 	public MobLookCache(
@@ -84,11 +85,23 @@ public final class MobLookCache {
 			long entryExpireMs,
 			int maxEntries
 	) {
+		this(backend, clockMs, negativeCacheTtlMs, entryExpireMs, maxEntries, null);
+	}
+
+	public MobLookCache(
+			LookupBackend backend,
+			LongSupplier clockMs,
+			long negativeCacheTtlMs,
+			long entryExpireMs,
+			int maxEntries,
+			@Nullable Runnable onMobConfirmed
+	) {
 		this.backend = backend;
 		this.clockMs = clockMs;
 		this.negativeCacheTtlMs = negativeCacheTtlMs;
 		this.entryExpireMs = entryExpireMs;
 		this.maxEntries = maxEntries;
+		this.onMobConfirmed = onMobConfirmed;
 	}
 
 	/**
@@ -104,7 +117,6 @@ public final class MobLookCache {
 			this.entries.remove(uuid);
 			return Optional.empty();
 		}
-		entry.lastAccessedAtMs = now;
 		return entry.state == State.CUSTOM_MOB && entry.mobLook != null
 				? Optional.of(entry.mobLook)
 				: Optional.empty();
@@ -129,31 +141,44 @@ public final class MobLookCache {
 	/**
 	 * Returns any currently cached custom mob data and triggers an asynchronous lookup/refresh if due.
 	 */
-	public synchronized Optional<MobLook> getOrRequest(UUID uuid, long refreshIntervalMs) {
-		long now = this.clockMs.getAsLong();
-		if (now - this.lastEvictAtMs >= EVICT_SWEEP_INTERVAL_MS) {
-			evictExpired(now);
+	public Optional<MobLook> getOrRequest(UUID uuid, long refreshIntervalMs) {
+		Optional<MobLook> current;
+		boolean shouldDispatch = false;
+		long requestGeneration = 0L;
+		long effectiveRefreshIntervalMs = 0L;
+
+		synchronized (this) {
+			long now = this.clockMs.getAsLong();
+			if (now - this.lastEvictAtMs >= EVICT_SWEEP_INTERVAL_MS) {
+				evictExpired(now);
+			}
+
+			Entry entry = this.entries.get(uuid);
+			if (entry != null && isExpired(entry, now)) {
+				this.entries.remove(uuid);
+				entry = null;
+			}
+
+			current = entry != null && entry.state == State.CUSTOM_MOB && entry.mobLook != null
+					? Optional.of(entry.mobLook)
+					: Optional.empty();
+
+			if (!this.unsupported && shouldQuery(entry, now)) {
+				Entry target = entry;
+				if (target == null) {
+					target = new Entry(State.PENDING, now);
+					this.entries.put(uuid, target);
+					enforceCapacity();
+				}
+				target.requestInFlight = true;
+				requestGeneration = this.generation;
+				effectiveRefreshIntervalMs = Math.max(DEFAULT_REFRESH_INTERVAL_MS, refreshIntervalMs);
+				shouldDispatch = true;
+			}
 		}
 
-		Entry entry = this.entries.get(uuid);
-		if (entry != null && isExpired(entry, now)) {
-			this.entries.remove(uuid);
-			entry = null;
-		}
-		if (entry != null) {
-			entry.lastAccessedAtMs = now;
-		}
-
-		Optional<MobLook> current = entry != null && entry.state == State.CUSTOM_MOB && entry.mobLook != null
-				? Optional.of(entry.mobLook)
-				: Optional.empty();
-
-		if (this.unsupported) {
-			return current;
-		}
-
-		if (shouldQuery(entry, now)) {
-			dispatchLookup(uuid, entry, now, Math.max(DEFAULT_REFRESH_INTERVAL_MS, refreshIntervalMs));
+		if (shouldDispatch) {
+			dispatchLookupUnlocked(uuid, requestGeneration, effectiveRefreshIntervalMs);
 		}
 
 		return current;
@@ -204,17 +229,7 @@ public final class MobLookCache {
 		return now >= entry.nextQueryAtMs;
 	}
 
-	private void dispatchLookup(UUID uuid, @Nullable Entry existing, long now, long refreshIntervalMs) {
-		Entry target = existing;
-		if (target == null) {
-			target = new Entry(State.PENDING, now);
-			this.entries.put(uuid, target);
-			enforceCapacity();
-		}
-		target.requestInFlight = true;
-		target.lastAccessedAtMs = now;
-
-		final long requestGeneration = this.generation;
+	private void dispatchLookupUnlocked(UUID uuid, long requestGeneration, long refreshIntervalMs) {
 		CompletableFuture<Optional<MobLook>> future;
 		try {
 			future = this.backend.lookMob(uuid);
@@ -230,55 +245,63 @@ public final class MobLookCache {
 				handleCompletion(uuid, requestGeneration, result, error, refreshIntervalMs));
 	}
 
-	private synchronized void handleCompletion(
+	private void handleCompletion(
 			UUID uuid,
 			long requestGeneration,
 			@Nullable Optional<MobLook> result,
 			@Nullable Throwable error,
 			long refreshIntervalMs
 	) {
-		if (this.generation != requestGeneration) {
-			return;
-		}
-
-		long now = this.clockMs.getAsLong();
-		Entry entry = this.entries.get(uuid);
-		if (entry == null) {
-			return;
-		}
-		entry.requestInFlight = false;
-		entry.lastAccessedAtMs = now;
-
-		if (error != null) {
-			Throwable cause = unwrap(error);
-			if (cause instanceof UnsupportedOperationException) {
-				this.unsupported = true;
-				this.entries.remove(uuid);
-			} else if (cause instanceof IllegalStateException) {
-				this.entries.remove(uuid);
-			} else if (entry.state == State.CUSTOM_MOB && entry.mobLook != null) {
-				entry.nextQueryAtMs = now + FAILURE_BACKOFF_MS;
-			} else {
-				entry.state = State.FAILED;
-				entry.mobLook = null;
-				entry.nextQueryAtMs = now + FAILURE_BACKOFF_MS;
+		boolean mobConfirmed = false;
+		synchronized (this) {
+			if (this.generation != requestGeneration) {
+				return;
 			}
-			return;
+
+			long now = this.clockMs.getAsLong();
+			Entry entry = this.entries.get(uuid);
+			if (entry == null) {
+				return;
+			}
+			entry.requestInFlight = false;
+			entry.lastUpdatedAtMs = now;
+
+			if (error != null) {
+				Throwable cause = unwrap(error);
+				if (cause instanceof UnsupportedOperationException) {
+					this.unsupported = true;
+					this.entries.remove(uuid);
+				} else if (cause instanceof IllegalStateException) {
+					this.entries.remove(uuid);
+				} else if (entry.state == State.CUSTOM_MOB && entry.mobLook != null) {
+					entry.nextQueryAtMs = now + FAILURE_BACKOFF_MS;
+				} else {
+					entry.state = State.FAILED;
+					entry.mobLook = null;
+					entry.nextQueryAtMs = now + FAILURE_BACKOFF_MS;
+				}
+				return;
+			}
+
+			if (result != null && result.isPresent()) {
+				entry.state = State.CUSTOM_MOB;
+				entry.mobLook = result.get();
+				entry.nextQueryAtMs = now + refreshIntervalMs;
+				mobConfirmed = true;
+			} else {
+				entry.state = State.NOT_MOB;
+				entry.mobLook = null;
+				entry.nextQueryAtMs = now + this.negativeCacheTtlMs;
+			}
 		}
 
-		if (result != null && result.isPresent()) {
-			entry.state = State.CUSTOM_MOB;
-			entry.mobLook = result.get();
-			entry.nextQueryAtMs = now + refreshIntervalMs;
-		} else {
-			entry.state = State.NOT_MOB;
-			entry.mobLook = null;
-			entry.nextQueryAtMs = now + this.negativeCacheTtlMs;
+		if (mobConfirmed && this.onMobConfirmed != null) {
+			this.onMobConfirmed.run();
 		}
 	}
 
 	private boolean isExpired(Entry entry, long now) {
-		return !entry.requestInFlight && (now - entry.lastAccessedAtMs) >= this.entryExpireMs;
+		return !entry.requestInFlight && (now - entry.lastUpdatedAtMs) >= this.entryExpireMs;
 	}
 
 	private void evictExpired(long now) {

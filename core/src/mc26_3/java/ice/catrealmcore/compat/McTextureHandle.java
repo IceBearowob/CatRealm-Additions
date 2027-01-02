@@ -18,6 +18,7 @@ public final class McTextureHandle implements AutoCloseable {
 	private final GpuTexture texture;
 	private final GpuTextureView textureView;
 	private final GpuSampler sampler;
+	private boolean closed;
 
 	private McTextureHandle(GpuTexture texture, GpuTextureView textureView, GpuSampler sampler) {
 		this.texture = texture;
@@ -44,12 +45,32 @@ public final class McTextureHandle implements AutoCloseable {
 				1,
 				1
 		);
-		GpuTextureView view = device.createTextureView(texture);
-		device.createCommandEncoder().writeToTexture(texture, image);
-		return new McTextureHandle(texture, view, sampler);
+		GpuTextureView view = null;
+		try {
+			view = device.createTextureView(texture);
+			device.createCommandEncoder().writeToTexture(texture, image);
+			return new McTextureHandle(texture, view, sampler);
+		} catch (Throwable t) {
+			if (view != null) {
+				try {
+					view.close();
+				} catch (Throwable suppressed) {
+					t.addSuppressed(suppressed);
+				}
+			}
+			try {
+				texture.close();
+			} catch (Throwable suppressed) {
+				t.addSuppressed(suppressed);
+			}
+			throw t;
+		}
 	}
 
 	public void update(NativeImage image) {
+		if (this.closed) {
+			return;
+		}
 		RenderSystem.getDevice().createCommandEncoder().writeToTexture(this.texture, image);
 	}
 
@@ -73,7 +94,14 @@ public final class McTextureHandle implements AutoCloseable {
 
 	@Override
 	public void close() {
-		this.textureView.close();
-		this.texture.close();
+		if (this.closed) {
+			return;
+		}
+		this.closed = true;
+		try {
+			this.textureView.close();
+		} finally {
+			this.texture.close();
+		}
 	}
 }

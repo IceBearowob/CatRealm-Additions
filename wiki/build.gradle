@@ -1,3 +1,6 @@
+import com.github.jengelman.gradle.plugins.shadow.tasks.ShadowJar
+import java.util.zip.ZipFile
+
 plugins {
 	id 'com.gradleup.shadow'
 }
@@ -13,6 +16,14 @@ loom {
 configurations {
 	shade
 	bundledJar {
+		canBeConsumed = true
+		canBeResolved = false
+	}
+	bundleSlim {
+		canBeConsumed = true
+		canBeResolved = false
+	}
+	publishableJar {
 		canBeConsumed = true
 		canBeResolved = false
 	}
@@ -52,10 +63,75 @@ shadowJar {
 	minimize()
 	relocate 'org.jcodec', 'ice.catrealmwiki.shaded.jcodec'
 	exclude 'META-INF/maven/**'
+	exclude 'git.properties'
+}
+
+tasks.register('bundleSlimJar', ShadowJar) {
+	archiveClassifier = 'bundle-slim'
+	configurations = [project.configurations.shade]
+	duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+	from sourceSets.main.output
+	def archiveName = project.property('archives_base_name').toString()
+	from(rootProject.file('LICENSE')) {
+		rename { "${it}_${archiveName}" }
+	}
+	minimize()
+	relocate 'org.jcodec', 'ice.catrealmwiki.shaded.jcodec'
+	exclude 'META-INF/maven/**'
+	exclude 'git.properties'
+}
+
+abstract class VerifyShadowJarTask extends DefaultTask {
+	@InputFile
+	abstract RegularFileProperty getShadowJarFile()
+
+	@TaskAction
+	void verify() {
+		File jarFile = shadowJarFile.get().asFile
+		if (!jarFile.isFile()) {
+			throw new GradleException("Missing shadowJar: ${jarFile}")
+		}
+		Set<String> required = [
+				'ice/catrealmwiki/wiki/Mp4SkillDecoder.class',
+				'ice/catrealmwiki/shaded/jcodec/codecs/h264/H264Decoder.class',
+				'ice/catrealmwiki/shaded/jcodec/containers/mp4/demuxer/MP4Demuxer.class'
+		] as Set
+		Set<String> found = [] as Set
+		List<String> forbidden = []
+		new ZipFile(jarFile).withCloseable { zip ->
+			def entries = zip.entries()
+			while (entries.hasMoreElements()) {
+				String name = entries.nextElement().name
+				if (required.contains(name)) {
+					found.add(name)
+				}
+				if (name.startsWith('org/jcodec/') || name == 'git.properties') {
+					forbidden.add(name)
+				}
+			}
+		}
+		def missing = required - found
+		if (!missing.isEmpty()) {
+			throw new GradleException("ShadowJar ${jarFile.name} is missing required classes after minimize/relocate: ${missing}")
+		}
+		if (!forbidden.isEmpty()) {
+			throw new GradleException("ShadowJar ${jarFile.name} contains unexpected unshaded/metadata entries: ${forbidden.take(5)}")
+		}
+	}
+}
+
+def verifyShadowJar = tasks.register('verifyShadowJar', VerifyShadowJarTask) {
+	shadowJarFile.set(tasks.named('shadowJar').flatMap { it.archiveFile })
+}
+
+tasks.named('check') {
+	dependsOn verifyShadowJar
 }
 
 artifacts {
-	bundledJar(tasks.shadowJar)
+	bundledJar(tasks.named('shadowJar'))
+	bundleSlim(tasks.named('bundleSlimJar'))
+	publishableJar(tasks.named('shadowJar'))
 }
 
 assemble {

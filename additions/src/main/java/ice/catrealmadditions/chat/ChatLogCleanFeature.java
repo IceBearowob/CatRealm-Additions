@@ -36,6 +36,7 @@ public final class ChatLogCleanFeature {
 	private static final Pattern HOVER_LEGEND_LINE_PATTERN = Pattern.compile("^\\s*([^\\s=]+)\\s*=\\s*([^|\\r\\n]+)");
 	private static final int IMAGE_GLYPH_MIN_CHARS = 16;
 	private static final int MAX_SENDER_LENGTH = 64;
+	private static final int MAX_LEARNED_CHANNEL_ICONS = 64;
 	private static final int DEBUG_TEXT_MAX_CODE_POINTS = 24;
 	private static final int DEBUG_HOVER_MAX_CODE_POINTS = 80;
 
@@ -206,17 +207,43 @@ public final class ChatLogCleanFeature {
 
 	private static List<Token> tokenize(Component content) {
 		List<Token> tokens = new ArrayList<>();
+		String[] lastInsertion = {null};
+		String[] lastInsertionUrl = {null};
+		HoverEvent[] lastHover = {null};
+		String[] lastHoverText = {null};
 		ComponentVisitCompat.visitStyled(content, (style, text) -> {
 			if (text != null && !text.isEmpty()) {
-				String openUrl = style.getClickEvent() instanceof ClickEvent.OpenUrl(URI uri)
-						? uri.toString()
-						: WebLinkRule.normalizeHttpsUrl(style.getInsertion());
+				String openUrl;
+				if (style.getClickEvent() instanceof ClickEvent.OpenUrl(URI uri)) {
+					openUrl = uri.toString();
+				} else {
+					String insertion = style.getInsertion();
+					if (insertion == null) {
+						openUrl = null;
+					} else if (Objects.equals(insertion, lastInsertion[0])) {
+						openUrl = lastInsertionUrl[0];
+					} else {
+						openUrl = WebLinkRule.normalizeHttpsUrl(insertion);
+						lastInsertion[0] = insertion;
+						lastInsertionUrl[0] = openUrl;
+					}
+				}
 				String suggestCommand = style.getClickEvent() instanceof ClickEvent.SuggestCommand(String command)
 						? command
 						: null;
-				String hoverText = style.getHoverEvent() instanceof HoverEvent.ShowText(Component value)
-						? stripLegacy(value.getString())
-						: null;
+				String hoverText;
+				HoverEvent hover = style.getHoverEvent();
+				if (hover == null) {
+					hoverText = null;
+				} else if (hover == lastHover[0]) {
+					hoverText = lastHoverText[0];
+				} else if (hover instanceof HoverEvent.ShowText(Component value)) {
+					hoverText = stripLegacy(value.getString());
+					lastHover[0] = hover;
+					lastHoverText[0] = hoverText;
+				} else {
+					hoverText = null;
+				}
 
 				if (isCustomFont(style.getFont())) {
 					int nonWsCount = countNonWhitespaceCodePoints(text);
@@ -454,6 +481,7 @@ public final class ChatLogCleanFeature {
 	}
 
 	private static void learnChannelIcons(List<Token> tokens) {
+		String lastCheckedHover = null;
 		for (int i = 0; i < tokens.size(); i++) {
 			Token token = tokens.get(i);
 			if (!token.glyph()) {
@@ -461,7 +489,8 @@ public final class ChatLogCleanFeature {
 			}
 
 			String hoverText = token.hoverText();
-			if (hoverText != null && !hoverText.isBlank()) {
+			if (hoverText != null && !hoverText.isBlank() && !Objects.equals(hoverText, lastCheckedHover)) {
+				lastCheckedHover = hoverText;
 				learnFromHoverLegend(hoverText);
 			}
 
@@ -480,7 +509,7 @@ public final class ChatLogCleanFeature {
 					if (matcher.find()) {
 						String prefix = matchChannelName(matcher.group(1));
 						if (prefix != null) {
-							LEARNED_CHANNEL_ICONS.put(symbol, prefix);
+							recordLearnedChannelIcon(symbol, prefix);
 						}
 					}
 				}
@@ -501,11 +530,17 @@ public final class ChatLogCleanFeature {
 				if (symbol.codePointCount(0, symbol.length()) == 1) {
 					String prefix = matchChannelName(matcher.group(2));
 					if (prefix != null) {
-						LEARNED_CHANNEL_ICONS.put(symbol, prefix);
+						recordLearnedChannelIcon(symbol, prefix);
 					}
 				}
 			}
 			start = end + 1;
+		}
+	}
+
+	private static void recordLearnedChannelIcon(String symbol, String prefix) {
+		if (LEARNED_CHANNEL_ICONS.containsKey(symbol) || LEARNED_CHANNEL_ICONS.size() < MAX_LEARNED_CHANNEL_ICONS) {
+			LEARNED_CHANNEL_ICONS.put(symbol, prefix);
 		}
 	}
 

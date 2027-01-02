@@ -9,13 +9,16 @@ import com.mojang.brigadier.suggestion.Suggestion;
 import com.mojang.brigadier.suggestion.Suggestions;
 import ice.catrealmadditions.CatRealmAdditionsClient;
 import ice.catrealmadditions.config.CatRealmConfig;
+import ice.catrealmcore.util.CatRealmHttp;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.minecraft.client.Minecraft;
 import org.jspecify.annotations.Nullable;
 
+import java.io.InputStream;
 import java.net.URI;
-import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -23,8 +26,9 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.Executor;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Predicate;
 
@@ -35,19 +39,11 @@ import java.util.function.Predicate;
 public final class PublicWarpSuggestionFeature {
 	private static final long CACHE_TTL_MS = 60_000L;
 	private static final long RETRY_COOLDOWN_MS = 15_000L;
-	private static final long SERVER_FALLBACK_DELAY_MS = 150L;
+	private static final long SERVER_FALLBACK_DELAY_MS = 300L;
+	private static final int MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 
-	private static final HttpClient HTTP_CLIENT = HttpClient.newBuilder()
-			.connectTimeout(Duration.ofSeconds(5))
-			.followRedirects(HttpClient.Redirect.NORMAL)
-			.executor(Executors.newCachedThreadPool(runnable -> {
-				Thread thread = new Thread(runnable, "catrealm-public-warp-http");
-				thread.setDaemon(true);
-				return thread;
-			}))
-			.build();
-	private static final Executor FALLBACK_EXECUTOR =
-			CompletableFuture.delayedExecutor(SERVER_FALLBACK_DELAY_MS, TimeUnit.MILLISECONDS);
+	private static final Object SCHEDULER_LOCK = new Object();
+	private static @Nullable ScheduledExecutorService fallbackScheduler;
 
 	private static boolean initialized;
 	private static volatile CacheSnapshot cache = CacheSnapshot.EMPTY;
@@ -79,6 +75,39 @@ public final class PublicWarpSuggestionFeature {
 		}
 		initialized = true;
 		CatRealmEnvironmentTracker.registerListener(PublicWarpSuggestionFeature::onEnvironmentChanged);
+		ClientLifecycleEvents.CLIENT_STOPPING.register(client -> shutdown());
+	}
+
+	public static void shutdown() {
+		ScheduledExecutorService toStop;
+		synchronized (SCHEDULER_LOCK) {
+			toStop = fallbackScheduler;
+			fallbackScheduler = null;
+		}
+		if (toStop != null) {
+			toStop.shutdownNow();
+		}
+		cache = CacheSnapshot.EMPTY;
+		synchronized (FETCH_LOCK) {
+			activeFetch = null;
+		}
+	}
+
+	private static ScheduledExecutorService getFallbackScheduler() {
+		ScheduledExecutorService current = fallbackScheduler;
+		if (current != null && !current.isShutdown()) {
+			return current;
+		}
+		synchronized (SCHEDULER_LOCK) {
+			if (fallbackScheduler == null || fallbackScheduler.isShutdown()) {
+				fallbackScheduler = Executors.newSingleThreadScheduledExecutor(runnable -> {
+					Thread thread = new Thread(runnable, "CatRealm-WarpFallback");
+					thread.setDaemon(true);
+					return thread;
+				});
+			}
+			return fallbackScheduler;
+		}
 	}
 
 	private static void onEnvironmentChanged(CatRealmEnvironmentTracker.State state) {
@@ -175,7 +204,7 @@ public final class PublicWarpSuggestionFeature {
 				.build();
 
 		try {
-			HTTP_CLIENT.sendAsync(request, HttpResponse.BodyHandlers.ofString())
+			CatRealmHttp.client().sendAsync(request, HttpResponse.BodyHandlers.ofInputStream())
 					.whenComplete((response, throwable) -> {
 						RefreshResult result;
 						try {
@@ -183,18 +212,33 @@ public final class PublicWarpSuggestionFeature {
 								String message = describeThrowable(throwable);
 								recordFailure(target, message);
 								result = new RefreshResult(false, 0, message);
-							} else if (response.statusCode() < 200 || response.statusCode() >= 300) {
-								String message = "HTTP " + response.statusCode();
-								recordFailure(target, message);
-								result = new RefreshResult(false, 0, message);
 							} else {
-								List<String> names = parsePublicNames(response.body());
-								if (CatRealmEnvironmentTracker.getCurrentState().equals(target)) {
-									cache = new CacheSnapshot(target, names, System.currentTimeMillis());
-									lastFailedAtMs = 0L;
-									lastError = "";
+								try (InputStream bodyStream = response.body()) {
+									if (response.statusCode() < 200 || response.statusCode() >= 300) {
+										String message = "HTTP " + response.statusCode();
+										recordFailure(target, message);
+										result = new RefreshResult(false, 0, message);
+									} else if (CatRealmHttp.exceedsContentLength(response, MAX_RESPONSE_BYTES)) {
+										String message = "Response too large";
+										recordFailure(target, message);
+										result = new RefreshResult(false, 0, message);
+									} else {
+										byte[] bodyBytes = CatRealmHttp.readBoundedBytes(bodyStream, MAX_RESPONSE_BYTES);
+										if (bodyBytes == null) {
+											String message = "Response too large";
+											recordFailure(target, message);
+											result = new RefreshResult(false, 0, message);
+										} else {
+											List<String> names = parsePublicNames(new String(bodyBytes, StandardCharsets.UTF_8));
+											if (CatRealmEnvironmentTracker.getCurrentState().equals(target)) {
+												cache = new CacheSnapshot(target, names, System.currentTimeMillis());
+												lastFailedAtMs = 0L;
+												lastError = "";
+											}
+											result = new RefreshResult(true, names.size(), "已更新 " + names.size() + " 個公傳點");
+										}
+									}
 								}
-								result = new RefreshResult(true, names.size(), "已更新 " + names.size() + " 個公傳點");
 							}
 						} catch (Exception e) {
 							String message = describeThrowable(e);
@@ -431,20 +475,8 @@ public final class PublicWarpSuggestionFeature {
 		}
 
 		CompletableFuture<Suggestions> mergedFuture = new CompletableFuture<>();
-		baseFuture.whenComplete((serverSuggestions, throwable) -> {
-			if (throwable != null) {
-				if (baseFuture.isCancelled()) {
-					mergedFuture.cancel(false);
-				} else {
-					mergedFuture.completeExceptionally(throwable);
-				}
-			} else {
-				mergedFuture.complete(mergeSuggestions(query, serverSuggestions, getCachedNamesFor(state)));
-			}
-		});
-
 		// Fallback in case the server/proxy drops or delays empty suggestion packets for offline prefixes.
-		FALLBACK_EXECUTOR.execute(() -> {
+		ScheduledFuture<?> fallbackTask = getFallbackScheduler().schedule(() -> {
 			if (mergedFuture.isDone() || baseFuture.isDone()) {
 				return;
 			}
@@ -457,6 +489,19 @@ public final class PublicWarpSuggestionFeature {
 					mergedFuture.complete(mergeSuggestions(query, null, names));
 				}
 			});
+		}, SERVER_FALLBACK_DELAY_MS, TimeUnit.MILLISECONDS);
+
+		baseFuture.whenComplete((serverSuggestions, throwable) -> {
+			fallbackTask.cancel(false);
+			if (throwable != null) {
+				if (baseFuture.isCancelled()) {
+					mergedFuture.cancel(false);
+				} else {
+					mergedFuture.completeExceptionally(throwable);
+				}
+			} else {
+				mergedFuture.complete(mergeSuggestions(query, serverSuggestions, getCachedNamesFor(state)));
+			}
 		});
 
 		return mergedFuture;

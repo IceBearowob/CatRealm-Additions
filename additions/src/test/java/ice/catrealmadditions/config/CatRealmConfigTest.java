@@ -17,7 +17,6 @@ class CatRealmConfigTest {
 		assertFalse(cfg.chatLinks.skipCommandConfirm);
 		assertTrue(cfg.chatLinks.webLinks);
 		assertTrue(cfg.chatLinks.playerLinks);
-		assertTrue(cfg.chatLinks.showPlayerUuid);
 		assertTrue(cfg.chatLinks.showPlayerHeads);
 		assertTrue(cfg.chatLinks.mailLinks);
 		assertTrue(cfg.chatLinks.whisperReply);
@@ -35,7 +34,7 @@ class CatRealmConfigTest {
 				{
 				  "specialSync": { "enabled": false },
 				  "wiki": { "enabled": false },
-				  "chatLinks": { "enabled": true, "skipCommandConfirm": true },
+				  "chatLinks": { "enabled": true, "skipCommandConfirm": true, "showPlayerUuid": false },
 				  "chatLog": { "enabled": false },
 				  "publicWarp": { "enabled": false },
 				  "sound": { "enabled": false, "musicVolume": 2.5, "sfxVolume": -0.3 },

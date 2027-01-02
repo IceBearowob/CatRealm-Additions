@@ -22,6 +22,31 @@ def activeCompatDirs = (ext.get('compat_dirs') ?: '')
 		.collect { it.trim() }
 		.findAll { !it.isEmpty() }
 
+def readModuleVersion = { String moduleDir ->
+	def props = new Properties()
+	props.load(new StringReader(providers.fileContents(layout.projectDirectory.file("${moduleDir}/gradle.properties")).asText.get()))
+	return props.getProperty('mod_version', '').trim()
+}
+
+def coreModVersion = readModuleVersion('core')
+def additionsModVersion = readModuleVersion('additions')
+def syncModVersion = readModuleVersion('sync')
+def wikiModVersion = readModuleVersion('wiki')
+
+configurations {
+	publishableJars {
+		canBeConsumed = false
+		canBeResolved = true
+	}
+}
+
+dependencies {
+	publishableJars project(path: ':additions', configuration: 'publishableJar')
+	publishableJars project(path: ':sync', configuration: 'publishableJar')
+	publishableJars project(path: ':wiki', configuration: 'publishableJar')
+	publishableJars project(path: ':tools', configuration: 'publishableJar')
+}
+
 subprojects {
 	apply plugin: 'net.fabricmc.fabric-loom'
 
@@ -113,18 +138,26 @@ subprojects {
 	}
 
 	processResources {
-		def modVersion = project.version
+		def modVersion = project.version.toString()
 		inputs.property 'version', modVersion
-		inputs.property 'minecraft_version', mcVer
-		inputs.property 'minecraft_version_range', mcRange
-		inputs.property 'loader_version_range', loaderRange
+		inputs.property 'minecraft_version', mcVer.toString()
+		inputs.property 'minecraft_version_range', mcRange.toString()
+		inputs.property 'loader_version_range', loaderRange.toString()
+		inputs.property 'core_version', coreModVersion
+		inputs.property 'additions_version', additionsModVersion
+		inputs.property 'sync_version', syncModVersion
+		inputs.property 'wiki_version', wikiModVersion
 
 		filesMatching('fabric.mod.json') {
 			expand(
 				'version': modVersion,
-				'minecraft_version': mcVer,
-				'minecraft_version_range': mcRange,
-				'loader_version_range': loaderRange
+				'minecraft_version': mcVer.toString(),
+				'minecraft_version_range': mcRange.toString(),
+				'loader_version_range': loaderRange.toString(),
+				'core_version': coreModVersion,
+				'additions_version': additionsModVersion,
+				'sync_version': syncModVersion,
+				'wiki_version': wikiModVersion
 			)
 		}
 	}
@@ -134,13 +167,12 @@ subprojects {
 	}
 
 	java {
-		withSourcesJar()
 		sourceCompatibility = JavaVersion.VERSION_25
 		targetCompatibility = JavaVersion.VERSION_25
 	}
 
 	jar {
-		def archiveName = project.property('archives_base_name')
+		def archiveName = project.property('archives_base_name').toString()
 		inputs.property 'archivesBaseName', archiveName
 
 		from(rootProject.file('LICENSE')) {
@@ -149,16 +181,11 @@ subprojects {
 	}
 }
 
-evaluationDependsOnChildren()
-
 tasks.register('collectJars', Copy) {
 	group = 'build'
 	description = "Collects publishable CatRealm mod JARs for Minecraft ${rootProject.ext.minecraft_version} into root build/libs."
 	duplicatesStrategy = DuplicatesStrategy.INCLUDE
-	from project(':additions').tasks.named('jar')
-	from project(':sync').tasks.named('jar')
-	from project(':wiki').tasks.named('shadowJar')
-	from project(':tools').tasks.named('jar')
+	from configurations.publishableJars
 	into layout.buildDirectory.dir('libs')
 }
 

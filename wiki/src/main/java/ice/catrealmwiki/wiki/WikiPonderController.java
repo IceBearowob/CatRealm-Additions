@@ -43,6 +43,12 @@ public final class WikiPonderController {
 	private static long holdStartMs;
 	private static boolean requireKeyRelease;
 
+	// Single-entry render-thread tooltip lookup cache (caches both hits and misses)
+	private static @Nullable ItemStack lastCheckedStack;
+	private static WikiData.@Nullable WikiIndex lastCheckedIndex;
+	private static WikiItemResolver.@Nullable GatewaySnapshot lastCheckedSnapshot;
+	private static Optional<WikiItemResolver.ResolvedTarget> lastCheckedResult = Optional.empty();
+
 	private WikiPonderController() {
 	}
 
@@ -76,10 +82,8 @@ public final class WikiPonderController {
 				if (activeScreen == s) {
 					extractingScreen = false;
 					activeScreen = null;
-					hoveredStack = null;
-					hoveredTarget = null;
-					holdingTargetKey = null;
-					holdStartMs = 0L;
+					resetHoldState();
+					clearTooltipCache();
 				}
 			});
 		});
@@ -96,7 +100,7 @@ public final class WikiPonderController {
 			if (screen == null || screen instanceof CatRealmWikiScreen) {
 				return;
 			}
-			Optional<WikiItemResolver.ResolvedTarget> resolvedOpt = WikiItemResolver.resolveTarget(stack);
+			Optional<WikiItemResolver.ResolvedTarget> resolvedOpt = resolveTooltipTargetCached(stack);
 			if (resolvedOpt.isEmpty()) {
 				return;
 			}
@@ -283,6 +287,30 @@ public final class WikiPonderController {
 
 	private static boolean isTypingInTextField(Screen screen) {
 		return screen.getFocused() instanceof EditBox editBox && editBox.canConsumeInput();
+	}
+
+	private static Optional<WikiItemResolver.ResolvedTarget> resolveTooltipTargetCached(ItemStack stack) {
+		WikiData.WikiIndex currentIndex = WikiDataManager.get().getIndex();
+		WikiItemResolver.GatewaySnapshot currentSnapshot = WikiItemResolver.currentGatewaySnapshot();
+		if (lastCheckedStack != null
+				&& lastCheckedIndex == currentIndex
+				&& lastCheckedSnapshot == currentSnapshot
+				&& ItemStack.isSameItemSameComponents(lastCheckedStack, stack)) {
+			return lastCheckedResult;
+		}
+		Optional<WikiItemResolver.ResolvedTarget> resolved = WikiItemResolver.resolveTarget(stack);
+		lastCheckedStack = stack.copy();
+		lastCheckedIndex = currentIndex;
+		lastCheckedSnapshot = currentSnapshot;
+		lastCheckedResult = resolved;
+		return resolved;
+	}
+
+	private static void clearTooltipCache() {
+		lastCheckedStack = null;
+		lastCheckedIndex = null;
+		lastCheckedSnapshot = null;
+		lastCheckedResult = Optional.empty();
 	}
 
 	private static void resetHoldState() {

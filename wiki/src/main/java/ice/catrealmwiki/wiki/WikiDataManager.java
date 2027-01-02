@@ -1,8 +1,12 @@
 package ice.catrealmwiki.wiki;
 
-import com.mojang.blaze3d.platform.NativeImage;
+import ice.catrealmcore.compat.GpuTextureLruCache;
 import ice.catrealmcore.compat.McTextureHandle;
+import ice.catrealmcore.compat.McTextureUtils;
+import ice.catrealmcore.util.CatRealmHttp;
+import ice.catrealmcore.util.DiskCacheUtils;
 import ice.catrealmcore.util.GifDecoder;
+import ice.catrealmcore.util.JsonConfigIO;
 import ice.catrealmwiki.CatRealmWikiClient;
 import ice.catrealmwiki.config.CatRealmWikiConfig;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
@@ -14,30 +18,21 @@ import org.jspecify.annotations.Nullable;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
-import java.nio.file.attribute.FileTime;
 import java.time.Duration;
-import java.time.Instant;
-import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.Iterator;
-import java.util.LinkedHashMap;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.stream.Stream;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
 
 /**
  * Manages CatRealm Wiki index syncing (remote JSON + disk cache + bundled fallback)
@@ -56,6 +51,7 @@ public final class WikiDataManager {
 	private static final int MAX_IMAGE_GPU_ENTRIES = 96;
 	private static final int MAX_IMAGE_UPLOADS_PER_FRAME = 6;
 	static final int MAX_IMAGE_DISK_CACHE_FILES = 512;
+	private static final int CACHE_FILE_KEY_PREFIX_LEN = 48;
 	private static final Duration INDEX_HTTP_TIMEOUT = Duration.ofSeconds(10);
 	private static final Duration MP4_HTTP_TIMEOUT = Duration.ofSeconds(15);
 	private static final Duration IMAGE_HTTP_TIMEOUT = Duration.ofSeconds(8);
@@ -69,7 +65,24 @@ public final class WikiDataManager {
 		}
 	}
 
-	private record PendingImageUpload(String relativePath, GifDecoder.DecodedImage decoded) {
+	private record PendingImageUpload(String relativePath, GifDecoder.DecodedImage decoded, long generation) {
+	}
+
+	private static final class AcceptedMp4Size {
+		int expectedBytes;
+		int actualBytes;
+
+		AcceptedMp4Size() {
+		}
+
+		AcceptedMp4Size(int expectedBytes, int actualBytes) {
+			this.expectedBytes = expectedBytes;
+			this.actualBytes = actualBytes;
+		}
+	}
+
+	private static final class AcceptedMp4SizesFile {
+		Map<String, AcceptedMp4Size> entries = new HashMap<>();
 	}
 
 	private static final class Holder {
@@ -90,8 +103,8 @@ public final class WikiDataManager {
 	private final Path indexCacheFile;
 	private final Path indexEtagFile;
 	private final Path mp4CacheDir;
+	private final Path mp4AcceptedSizesFile;
 	private final Path imageCacheDir;
-	private final HttpClient httpClient;
 	private final ExecutorService workerPool;
 
 	private enum IndexSourceKind {
@@ -114,13 +127,18 @@ public final class WikiDataManager {
 	private volatile long lastRefreshAttemptMs;
 	private final AtomicBoolean refreshInFlight = new AtomicBoolean(false);
 	private final AtomicInteger imageDiskTrimCounter = new AtomicInteger(0);
+	private final AtomicLong cacheGeneration = new AtomicLong(0);
 	private volatile boolean initialized;
 
 	private final Map<String, ReadyMp4> readyMp4Paths = new ConcurrentHashMap<>();
+	private final Map<String, String> mp4FileNameToKey = new ConcurrentHashMap<>();
+	private final Map<String, AcceptedMp4Size> acceptedMp4Sizes = new ConcurrentHashMap<>();
+	private final Object mp4SizesIoLock = new Object();
 	private final Set<String> inFlightMp4s = ConcurrentHashMap.newKeySet();
 	private final Map<String, Long> failedMp4Until = new ConcurrentHashMap<>();
 
-	private final Map<String, LoadedImage> imageGpuCache = new LinkedHashMap<>(64, 0.75f, true);
+	// Render-thread owned GPU texture cache
+	private final GpuTextureLruCache<String, LoadedImage> imageGpuCache = new GpuTextureLruCache<>(MAX_IMAGE_GPU_ENTRIES);
 	private final ConcurrentLinkedQueue<PendingImageUpload> pendingImageUploads = new ConcurrentLinkedQueue<>();
 	private final Set<String> inFlightImages = ConcurrentHashMap.newKeySet();
 	private final Map<String, Long> failedImageUntil = new ConcurrentHashMap<>();
@@ -134,16 +152,9 @@ public final class WikiDataManager {
 		this.indexCacheFile = cacheDir.resolve("wiki-items.json");
 		this.indexEtagFile = cacheDir.resolve("wiki-items.etag");
 		this.mp4CacheDir = cacheDir.resolve("magic_mp4");
+		this.mp4AcceptedSizesFile = cacheDir.resolve("mp4-accepted-sizes.json");
 		this.imageCacheDir = cacheDir.resolve("images");
-		this.workerPool = Executors.newFixedThreadPool(4, runnable -> {
-			Thread t = new Thread(runnable, "catrealm-wiki-loader");
-			t.setDaemon(true);
-			return t;
-		});
-		this.httpClient = HttpClient.newBuilder()
-				.connectTimeout(Duration.ofSeconds(6))
-				.followRedirects(HttpClient.Redirect.NORMAL)
-				.build();
+		this.workerPool = CatRealmHttp.newDaemonPool(4, "CatRealm-Wiki");
 	}
 
 	public static WikiDataManager get() {
@@ -192,6 +203,7 @@ public final class WikiDataManager {
 			return;
 		}
 		lastRefreshAttemptMs = now;
+		long generation = cacheGeneration.get();
 		workerPool.submit(() -> {
 			try {
 				String etagToSend = (!currentIndex.isEmpty() && Files.isRegularFile(indexCacheFile))
@@ -203,7 +215,7 @@ public final class WikiDataManager {
 						MAX_INDEX_BYTES,
 						INDEX_HTTP_TIMEOUT
 				);
-				if (result == null) {
+				if (result == null || cacheGeneration.get() != generation) {
 					return;
 				}
 				if (result.notModified()) {
@@ -229,6 +241,9 @@ public final class WikiDataManager {
 				if (parsed.isEmpty() || parsed.schemaVersion() < WikiData.MIN_SCHEMA_VERSION) {
 					return;
 				}
+				if (cacheGeneration.get() != generation) {
+					return;
+				}
 				currentIndex = parsed;
 				setIndexSource(IndexSourceKind.ONLINE, parsed.dataVersion());
 				writeDiskAtomic(indexCacheFile, bytes);
@@ -251,6 +266,10 @@ public final class WikiDataManager {
 		});
 	}
 
+	/**
+	 * Non-blocking render-thread lookup for a cached MP4 skill preview.
+	 * Never performs disk I/O on the calling thread; cache checks and downloads run on {@code workerPool}.
+	 */
 	public @Nullable Path getOrRequestSkillMp4(WikiData.MagicSkill skill, String baseUrl) {
 		String key = skill.key();
 		if (key.isBlank() || !skill.hasBaselineMp4()) {
@@ -259,18 +278,10 @@ public final class WikiDataManager {
 		int expectedBytes = skill.previewMeta() != null ? skill.previewMeta().bytes() : 0;
 		ReadyMp4 cached = readyMp4Paths.get(key);
 		if (cached != null) {
-			if (cached.acceptedExpectedBytes() == expectedBytes && Files.isRegularFile(cached.path())) {
+			if (cached.acceptedExpectedBytes() == expectedBytes) {
 				return cached.path();
 			}
 			readyMp4Paths.remove(key, cached);
-		}
-
-		Path diskFile = mp4CacheDir.resolve(sanitizeFileKey(key) + ".mp4");
-		if (isValidCachedMp4(diskFile, expectedBytes)) {
-			touchQuietly(diskFile);
-			readyMp4Paths.put(key, new ReadyMp4(diskFile, expectedBytes));
-			failedMp4Until.remove(key);
-			return diskFile;
 		}
 
 		if (isSkillMp4Failed(key)) {
@@ -282,8 +293,9 @@ public final class WikiDataManager {
 			return null;
 		}
 
+		long generation = cacheGeneration.get();
 		if (inFlightMp4s.add(key)) {
-			workerPool.submit(() -> downloadSkillMp4Sync(key, uri, diskFile, expectedBytes));
+			workerPool.submit(() -> loadOrDownloadSkillMp4Sync(key, uri, expectedBytes, generation));
 		}
 		return null;
 	}
@@ -299,9 +311,17 @@ public final class WikiDataManager {
 		}
 		failedMp4Until.put(skillKey, System.currentTimeMillis() + FAILURE_RETRY_COOLDOWN_MS);
 		readyMp4Paths.remove(skillKey);
+		Path file = mp4CacheFile(skillKey);
+		Path fileName = file.getFileName();
+		if (fileName != null) {
+			mp4FileNameToKey.remove(fileName.toString(), skillKey);
+		}
+		if (acceptedMp4Sizes.remove(skillKey) != null) {
+			saveAcceptedMp4Sizes();
+		}
 		if (deleteCachedFile) {
 			try {
-				Files.deleteIfExists(mp4CacheDir.resolve(sanitizeFileKey(skillKey) + ".mp4"));
+				Files.deleteIfExists(file);
 			} catch (IOException ignored) {
 			}
 		}
@@ -323,8 +343,9 @@ public final class WikiDataManager {
 		if (uri == null) {
 			return null;
 		}
+		long generation = cacheGeneration.get();
 		if (inFlightImages.add(relativePath)) {
-			workerPool.submit(() -> loadImageSync(relativePath, uri));
+			workerPool.submit(() -> loadImageSync(relativePath, uri, generation));
 		}
 		return null;
 	}
@@ -333,14 +354,26 @@ public final class WikiDataManager {
 		int uploaded = 0;
 		PendingImageUpload pending;
 		while (uploaded < MAX_IMAGE_UPLOADS_PER_FRAME && (pending = pendingImageUploads.poll()) != null) {
-			uploadImageOnRenderThread(pending);
-			uploaded++;
+			boolean currentGen = pending.generation() == cacheGeneration.get();
+			try {
+				if (currentGen && uploadImageOnRenderThread(pending)) {
+					uploaded++;
+				}
+			} finally {
+				if (currentGen && pending.generation() == cacheGeneration.get()) {
+					inFlightImages.remove(pending.relativePath());
+				}
+			}
 		}
 	}
 
-	private void loadImageSync(String relativePath, URI uri) {
+	private void loadImageSync(String relativePath, URI uri, long generation) {
+		boolean enqueued = false;
 		try {
-			Path diskFile = imageCacheDir.resolve(sanitizeFileKey(relativePath) + ".png");
+			if (cacheGeneration.get() != generation) {
+				return;
+			}
+			Path diskFile = imageCacheDir.resolve(DiskCacheUtils.safeFileKey(relativePath, CACHE_FILE_KEY_PREFIX_LEN) + ".png");
 			byte[] bytes = null;
 			if (WIKI_FAVICON_PATH.equals(relativePath)) {
 				try (InputStream in = WikiDataManager.class.getResourceAsStream(BUNDLED_FAVICON_RESOURCE)) {
@@ -353,20 +386,25 @@ public final class WikiDataManager {
 				long size = Files.size(diskFile);
 				if (size > 0 && size <= MAX_IMAGE_BYTES) {
 					bytes = Files.readAllBytes(diskFile);
-					touchQuietly(diskFile);
+					DiskCacheUtils.touchQuietly(diskFile);
 				}
 			}
 			if (bytes == null) {
 				bytes = downloadBytes(uri, MAX_IMAGE_BYTES, IMAGE_HTTP_TIMEOUT);
 				if (bytes != null) {
+					if (cacheGeneration.get() != generation) {
+						return;
+					}
 					writeDiskAtomic(diskFile, bytes);
 					if ((imageDiskTrimCounter.incrementAndGet() % 32) == 0) {
-						trimImageDiskCache(imageCacheDir, MAX_IMAGE_DISK_CACHE_FILES, diskFile);
+						DiskCacheUtils.trimByFileCount(imageCacheDir, MAX_IMAGE_DISK_CACHE_FILES, diskFile);
 					}
 				}
 			}
 			if (bytes == null) {
-				failedImageUntil.put(relativePath, System.currentTimeMillis() + FAILURE_RETRY_COOLDOWN_MS);
+				if (cacheGeneration.get() == generation) {
+					failedImageUntil.put(relativePath, System.currentTimeMillis() + FAILURE_RETRY_COOLDOWN_MS);
+				}
 				return;
 			}
 			GifDecoder.DecodedImage decoded = GifDecoder.decodeStatic(bytes, MAX_IMAGE_DIMENSION);
@@ -375,72 +413,79 @@ public final class WikiDataManager {
 					Files.deleteIfExists(diskFile);
 				} catch (IOException ignored) {
 				}
-				failedImageUntil.put(relativePath, System.currentTimeMillis() + FAILURE_RETRY_COOLDOWN_MS);
+				if (cacheGeneration.get() == generation) {
+					failedImageUntil.put(relativePath, System.currentTimeMillis() + FAILURE_RETRY_COOLDOWN_MS);
+				}
+				return;
+			}
+			if (cacheGeneration.get() != generation) {
 				return;
 			}
 			failedImageUntil.remove(relativePath);
-			pendingImageUploads.offer(new PendingImageUpload(relativePath, decoded));
+			pendingImageUploads.offer(new PendingImageUpload(relativePath, decoded, generation));
+			enqueued = true;
 		} catch (Exception e) {
-			failedImageUntil.put(relativePath, System.currentTimeMillis() + FAILURE_RETRY_COOLDOWN_MS);
+			if (cacheGeneration.get() == generation) {
+				failedImageUntil.put(relativePath, System.currentTimeMillis() + FAILURE_RETRY_COOLDOWN_MS);
+			}
 		} finally {
-			inFlightImages.remove(relativePath);
+			if (!enqueued && cacheGeneration.get() == generation) {
+				inFlightImages.remove(relativePath);
+			}
 		}
 	}
 
-	private void uploadImageOnRenderThread(PendingImageUpload pending) {
+	private boolean uploadImageOnRenderThread(PendingImageUpload pending) {
+		if (pending.generation() != cacheGeneration.get()) {
+			return false;
+		}
 		if (imageGpuCache.containsKey(pending.relativePath())) {
-			return;
+			return false;
 		}
 		GifDecoder.DecodedImage img = pending.decoded();
 		boolean nearest = pending.relativePath().startsWith("/textures/");
-		try (NativeImage nativeImage = new NativeImage(img.width(), img.height(), false)) {
-			int[] pixels = img.argbPixels();
-			for (int y = 0; y < img.height(); y++) {
-				int rowOffset = y * img.width();
-				for (int x = 0; x < img.width(); x++) {
-					nativeImage.setPixel(x, y, pixels[rowOffset + x]);
-				}
-			}
-			String label = "catrealm_wiki_img_" + sanitizeFileKey(pending.relativePath());
-			McTextureHandle resources = McTextureHandle.fromNativeImage(label, nativeImage, nearest);
-			imageGpuCache.put(pending.relativePath(), new LoadedImage(resources, img.width(), img.height()));
-			trimImageGpuCache();
-		}
-	}
-
-	private void trimImageGpuCache() {
-		Iterator<Map.Entry<String, LoadedImage>> it = imageGpuCache.entrySet().iterator();
-		while (imageGpuCache.size() > MAX_IMAGE_GPU_ENTRIES && it.hasNext()) {
-			Map.Entry<String, LoadedImage> eldest = it.next();
-			eldest.getValue().close();
-			it.remove();
-		}
+		String label = "catrealm_wiki_img_" + DiskCacheUtils.safeFileKey(pending.relativePath(), CACHE_FILE_KEY_PREFIX_LEN);
+		McTextureHandle resources = McTextureUtils.fromArgbPixels(
+				label,
+				img.width(),
+				img.height(),
+				img.argbPixels(),
+				nearest
+		);
+		imageGpuCache.put(pending.relativePath(), new LoadedImage(resources, img.width(), img.height()));
+		return true;
 	}
 
 	private void clearImageGpuCache() {
 		pendingImageUploads.clear();
-		for (LoadedImage img : imageGpuCache.values()) {
-			img.close();
-		}
 		imageGpuCache.clear();
 	}
 
-	public int clearCaches() {
+	private void clearInMemoryAndGpuCaches() {
+		cacheGeneration.incrementAndGet();
 		failedMp4Until.clear();
 		readyMp4Paths.clear();
+		mp4FileNameToKey.clear();
+		acceptedMp4Sizes.clear();
 		inFlightMp4s.clear();
 		failedImageUntil.clear();
 		inFlightImages.clear();
 		pendingImageUploads.clear();
-		if (!imageGpuCache.isEmpty()) {
-			Minecraft client = Minecraft.getInstance();
-			if (client != null) {
+		cachedIndexEtag = null;
+
+		Minecraft client = Minecraft.getInstance();
+		if (client != null) {
+			if (client.isSameThread()) {
+				clearImageGpuCache();
+			} else {
 				client.execute(this::clearImageGpuCache);
 			}
 		}
-		int deleted = deleteFilesInDir(mp4CacheDir);
-		deleted += deleteFilesInDir(imageCacheDir);
-		cachedIndexEtag = null;
+	}
+
+	private int clearDiskCachesAndReloadBundled() {
+		int deleted = DiskCacheUtils.clearDirectory(mp4CacheDir);
+		deleted += DiskCacheUtils.clearDirectory(imageCacheDir);
 		try {
 			if (Files.deleteIfExists(indexCacheFile)) {
 				deleted++;
@@ -448,16 +493,34 @@ public final class WikiDataManager {
 			if (Files.deleteIfExists(indexEtagFile)) {
 				deleted++;
 			}
+			Files.deleteIfExists(mp4AcceptedSizesFile);
 		} catch (IOException ignored) {
 		}
 		loadBundledFallback();
 		return deleted;
 	}
 
+	public int clearCaches() {
+		clearInMemoryAndGpuCaches();
+		return clearDiskCachesAndReloadBundled();
+	}
+
+	public void clearCachesAsync(Consumer<Integer> onComplete) {
+		clearInMemoryAndGpuCaches();
+		workerPool.submit(() -> {
+			int deleted = clearDiskCachesAndReloadBundled();
+			Minecraft client = Minecraft.getInstance();
+			if (client != null) {
+				client.execute(() -> onComplete.accept(deleted));
+			} else {
+				onComplete.accept(deleted);
+			}
+		});
+	}
+
 	private void loadLocalIndex() {
-		// Load bundled snapshot first so tooltips work immediately even before network/cache
-		loadBundledFallback();
 		cachedIndexEtag = null;
+		loadAcceptedMp4Sizes();
 		if (Files.isRegularFile(indexCacheFile)) {
 			try {
 				long size = Files.size(indexCacheFile);
@@ -468,12 +531,14 @@ public final class WikiDataManager {
 						currentIndex = cached;
 						setIndexSource(IndexSourceKind.CACHED, cached.dataVersion());
 						cachedIndexEtag = readEtagFile(indexEtagFile);
+						return;
 					}
 				}
 			} catch (Exception e) {
 				CatRealmWikiClient.LOGGER.warn("[CRAdd] Failed to read cached wiki index, using bundled snapshot.", e);
 			}
 		}
+		loadBundledFallback();
 	}
 
 	private void loadBundledFallback() {
@@ -492,14 +557,37 @@ public final class WikiDataManager {
 		}
 	}
 
-	private void downloadSkillMp4Sync(String skillKey, URI uri, Path diskFile, int expectedBytes) {
+	private void loadOrDownloadSkillMp4Sync(String skillKey, URI uri, int expectedBytes, long generation) {
 		try {
-			byte[] bytes = downloadBytes(uri, MAX_MP4_BYTES, MP4_HTTP_TIMEOUT);
-			if (bytes == null) {
-				failedMp4Until.put(skillKey, System.currentTimeMillis() + FAILURE_RETRY_COOLDOWN_MS);
+			if (cacheGeneration.get() != generation) {
 				return;
 			}
-			if (expectedBytes > 0 && bytes.length != expectedBytes) {
+			Path diskFile = mp4CacheFile(skillKey);
+			AcceptedMp4Size acceptedOverride = acceptedMp4Sizes.get(skillKey);
+			int acceptedActualBytes = (acceptedOverride != null && acceptedOverride.expectedBytes == expectedBytes)
+					? acceptedOverride.actualBytes
+					: 0;
+			if (isValidCachedMp4(diskFile, expectedBytes, acceptedActualBytes)) {
+				DiskCacheUtils.touchQuietly(diskFile);
+				if (cacheGeneration.get() == generation) {
+					registerReadyMp4(skillKey, diskFile, expectedBytes);
+					failedMp4Until.remove(skillKey);
+				}
+				return;
+			}
+
+			byte[] bytes = downloadBytes(uri, MAX_MP4_BYTES, MP4_HTTP_TIMEOUT);
+			if (bytes == null) {
+				if (cacheGeneration.get() == generation) {
+					failedMp4Until.put(skillKey, System.currentTimeMillis() + FAILURE_RETRY_COOLDOWN_MS);
+				}
+				return;
+			}
+			if (cacheGeneration.get() != generation) {
+				return;
+			}
+			boolean sizeMismatch = expectedBytes > 0 && bytes.length != expectedBytes;
+			if (sizeMismatch) {
 				CatRealmWikiClient.LOGGER.debug(
 						"[CRAdd] MP4 size mismatch for {} (expected {}, got {}), keeping downloaded payload.",
 						skillKey,
@@ -508,14 +596,102 @@ public final class WikiDataManager {
 				);
 			}
 			writeDiskAtomic(diskFile, bytes);
-			trimMp4DiskCache(mp4CacheDir, MAX_MP4_CACHE_TOTAL_BYTES, diskFile);
-			readyMp4Paths.put(skillKey, new ReadyMp4(diskFile, expectedBytes));
+			List<Path> evicted = DiskCacheUtils.trimByMaxBytes(mp4CacheDir, MAX_MP4_CACHE_TOTAL_BYTES, diskFile);
+			evictReadyMp4s(evicted);
+
+			if (cacheGeneration.get() != generation) {
+				try {
+					Files.deleteIfExists(diskFile);
+				} catch (IOException ignored) {
+				}
+				return;
+			}
+			if (sizeMismatch) {
+				acceptedMp4Sizes.put(skillKey, new AcceptedMp4Size(expectedBytes, bytes.length));
+				saveAcceptedMp4Sizes();
+			} else if (acceptedMp4Sizes.remove(skillKey) != null) {
+				saveAcceptedMp4Sizes();
+			}
+			registerReadyMp4(skillKey, diskFile, expectedBytes);
 			failedMp4Until.remove(skillKey);
 		} catch (Exception e) {
-			failedMp4Until.put(skillKey, System.currentTimeMillis() + FAILURE_RETRY_COOLDOWN_MS);
+			if (cacheGeneration.get() == generation) {
+				failedMp4Until.put(skillKey, System.currentTimeMillis() + FAILURE_RETRY_COOLDOWN_MS);
+			}
 			CatRealmWikiClient.LOGGER.debug("[CRAdd] Failed to download wiki MP4 {}: {}", skillKey, e.getMessage());
 		} finally {
-			inFlightMp4s.remove(skillKey);
+			if (cacheGeneration.get() == generation) {
+				inFlightMp4s.remove(skillKey);
+			}
+		}
+	}
+
+	private Path mp4CacheFile(String skillKey) {
+		return mp4CacheDir.resolve(DiskCacheUtils.safeFileKey(skillKey, CACHE_FILE_KEY_PREFIX_LEN) + ".mp4");
+	}
+
+	private void registerReadyMp4(String skillKey, Path diskFile, int expectedBytes) {
+		Path fileName = diskFile.getFileName();
+		if (fileName != null) {
+			mp4FileNameToKey.put(fileName.toString(), skillKey);
+		}
+		readyMp4Paths.put(skillKey, new ReadyMp4(diskFile, expectedBytes));
+	}
+
+	private void evictReadyMp4s(List<Path> deletedFiles) {
+		if (deletedFiles.isEmpty()) {
+			return;
+		}
+		boolean modifiedOverrides = false;
+		for (Path deleted : deletedFiles) {
+			Path fileName = deleted.getFileName();
+			if (fileName == null) {
+				continue;
+			}
+			String evictedKey = mp4FileNameToKey.remove(fileName.toString());
+			if (evictedKey != null) {
+				readyMp4Paths.remove(evictedKey);
+				if (acceptedMp4Sizes.remove(evictedKey) != null) {
+					modifiedOverrides = true;
+				}
+			}
+		}
+		if (modifiedOverrides) {
+			saveAcceptedMp4Sizes();
+		}
+	}
+
+	private void loadAcceptedMp4Sizes() {
+		acceptedMp4Sizes.clear();
+		if (!Files.isRegularFile(mp4AcceptedSizesFile)) {
+			return;
+		}
+		try {
+			AcceptedMp4SizesFile loaded = JsonConfigIO.read(mp4AcceptedSizesFile, AcceptedMp4SizesFile.class);
+			if (loaded != null && loaded.entries != null) {
+				for (Map.Entry<String, AcceptedMp4Size> entry : loaded.entries.entrySet()) {
+					AcceptedMp4Size val = entry.getValue();
+					if (entry.getKey() != null && val != null && val.actualBytes > 0 && val.actualBytes <= MAX_MP4_BYTES) {
+						acceptedMp4Sizes.put(entry.getKey(), val);
+					}
+				}
+			}
+		} catch (Exception ignored) {
+		}
+	}
+
+	private void saveAcceptedMp4Sizes() {
+		synchronized (mp4SizesIoLock) {
+			try {
+				if (acceptedMp4Sizes.isEmpty()) {
+					Files.deleteIfExists(mp4AcceptedSizesFile);
+					return;
+				}
+				AcceptedMp4SizesFile payload = new AcceptedMp4SizesFile();
+				payload.entries.putAll(acceptedMp4Sizes);
+				JsonConfigIO.saveAtomicIfChanged(mp4AcceptedSizesFile, payload);
+			} catch (IOException ignored) {
+			}
 		}
 	}
 
@@ -529,30 +705,22 @@ public final class WikiDataManager {
 			return null;
 		}
 		try {
-			HttpRequest.Builder reqBuilder = HttpRequest.newBuilder(uri)
-					.GET()
-					.timeout(timeout)
-					.header("User-Agent", Holder.USER_AGENT);
 			String cleanEtag = sanitizeEtag(ifNoneMatch);
-			if (cleanEtag != null) {
-				reqBuilder.header("If-None-Match", cleanEtag);
-			}
-			HttpResponse<byte[]> response = httpClient.send(reqBuilder.build(), HttpResponse.BodyHandlers.ofByteArray());
-			if (!WikiData.isAllowedWikiUri(response.uri())) {
-				return null;
-			}
-			String responseEtag = sanitizeEtag(response.headers().firstValue("ETag").orElse(null));
-			if (response.statusCode() == 304) {
+			CatRealmHttp.DownloadResult result = CatRealmHttp.getBytes(
+					uri,
+					timeout,
+					maxBytes,
+					cleanEtag,
+					Holder.USER_AGENT
+			);
+			String responseEtag = sanitizeEtag(result.etag());
+			if (result.statusCode() == 304) {
 				return new ConditionalDownload(true, null, responseEtag);
 			}
-			if (response.statusCode() < 200 || response.statusCode() >= 300) {
+			if (!result.isOk() || result.body() == null || result.body().length == 0) {
 				return null;
 			}
-			byte[] body = response.body();
-			if (body == null || body.length == 0 || body.length > maxBytes) {
-				return null;
-			}
-			return new ConditionalDownload(false, body, responseEtag);
+			return new ConditionalDownload(false, result.body(), responseEtag);
 		} catch (InterruptedException e) {
 			Thread.currentThread().interrupt();
 			return null;
@@ -599,86 +767,26 @@ public final class WikiDataManager {
 	}
 
 	static boolean writeDiskAtomic(Path file, byte[] bytes) {
-		Path tmp = file.resolveSibling(file.getFileName() + ".tmp");
 		try {
-			Files.createDirectories(file.getParent());
-			Files.write(tmp, bytes);
-			try {
-				Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-			} catch (IOException atomicError) {
-				Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING);
-			}
+			DiskCacheUtils.writeAtomic(file, bytes);
 			return true;
 		} catch (IOException ignored) {
-			try {
-				Files.deleteIfExists(tmp);
-			} catch (IOException ignoredCleanup) {
-			}
 			return false;
 		}
 	}
 
 	static int trimImageDiskCache(Path dir, int maxFiles, @Nullable Path keepFile) {
-		if (!Files.isDirectory(dir) || maxFiles <= 0) {
+		if (maxFiles <= 0) {
 			return 0;
 		}
-		record CachedFile(Path path, long lastModifiedMs) {
-		}
-		List<CachedFile> files = new ArrayList<>();
-		try (Stream<Path> stream = Files.list(dir)) {
-			for (Path path : stream.filter(Files::isRegularFile).toList()) {
-				if (path.getFileName().toString().endsWith(".tmp")) {
-					continue;
-				}
-				try {
-					files.add(new CachedFile(path, Files.getLastModifiedTime(path).toMillis()));
-				} catch (IOException ignored) {
-				}
-			}
-		} catch (IOException ignored) {
-			return 0;
-		}
-		if (files.size() <= maxFiles) {
-			return 0;
-		}
-		files.sort(Comparator.comparingLong(CachedFile::lastModifiedMs));
-		int toDelete = files.size() - maxFiles;
-		int removed = 0;
-		for (CachedFile file : files) {
-			if (removed >= toDelete) {
-				break;
-			}
-			if (keepFile != null && file.path().equals(keepFile)) {
-				continue;
-			}
-			try {
-				if (Files.deleteIfExists(file.path())) {
-					removed++;
-				}
-			} catch (IOException ignored) {
-			}
-		}
-		return removed;
-	}
-
-	private static int deleteFilesInDir(Path dir) {
-		if (!Files.isDirectory(dir)) {
-			return 0;
-		}
-		int deleted = 0;
-		try (Stream<Path> stream = Files.list(dir)) {
-			List<Path> files = stream.filter(Files::isRegularFile).toList();
-			for (Path file : files) {
-				if (Files.deleteIfExists(file)) {
-					deleted++;
-				}
-			}
-		} catch (IOException ignored) {
-		}
-		return deleted;
+		return DiskCacheUtils.trimByFileCount(dir, maxFiles, keepFile).size();
 	}
 
 	static boolean isValidCachedMp4(Path file, int expectedBytes) {
+		return isValidCachedMp4(file, expectedBytes, 0);
+	}
+
+	static boolean isValidCachedMp4(Path file, int expectedBytes, int acceptedActualBytes) {
 		if (!Files.isRegularFile(file)) {
 			return false;
 		}
@@ -687,67 +795,19 @@ public final class WikiDataManager {
 			if (size <= 0 || size > MAX_MP4_BYTES) {
 				return false;
 			}
-			return expectedBytes <= 0 || size == expectedBytes;
+			if (expectedBytes <= 0 || size == expectedBytes) {
+				return true;
+			}
+			return acceptedActualBytes > 0 && size == acceptedActualBytes;
 		} catch (IOException e) {
 			return false;
 		}
 	}
 
 	static int trimMp4DiskCache(Path dir, long maxTotalBytes, @Nullable Path keepFile) {
-		if (!Files.isDirectory(dir) || maxTotalBytes <= 0) {
+		if (maxTotalBytes <= 0) {
 			return 0;
 		}
-		record CachedFile(Path path, long size, long lastModifiedMs) {
-		}
-		List<CachedFile> files = new ArrayList<>();
-		long total = 0L;
-		try (Stream<Path> stream = Files.list(dir)) {
-			for (Path path : stream.filter(Files::isRegularFile).toList()) {
-				if (!path.getFileName().toString().endsWith(".mp4")) {
-					continue;
-				}
-				try {
-					long size = Files.size(path);
-					long mtime = Files.getLastModifiedTime(path).toMillis();
-					files.add(new CachedFile(path, size, mtime));
-					total += size;
-				} catch (IOException ignored) {
-				}
-			}
-		} catch (IOException ignored) {
-			return 0;
-		}
-		if (total <= maxTotalBytes) {
-			return 0;
-		}
-		files.sort(Comparator.comparingLong(CachedFile::lastModifiedMs));
-		int removed = 0;
-		for (CachedFile file : files) {
-			if (total <= maxTotalBytes) {
-				break;
-			}
-			if (keepFile != null && file.path().equals(keepFile)) {
-				continue;
-			}
-			try {
-				if (Files.deleteIfExists(file.path())) {
-					total -= file.size();
-					removed++;
-				}
-			} catch (IOException ignored) {
-			}
-		}
-		return removed;
-	}
-
-	private static void touchQuietly(Path file) {
-		try {
-			Files.setLastModifiedTime(file, FileTime.from(Instant.now()));
-		} catch (IOException ignored) {
-		}
-	}
-
-	private static String sanitizeFileKey(String key) {
-		return key.replaceAll("[^a-zA-Z0-9._-]", "_");
+		return DiskCacheUtils.trimByMaxBytes(dir, maxTotalBytes, keepFile).size();
 	}
 }

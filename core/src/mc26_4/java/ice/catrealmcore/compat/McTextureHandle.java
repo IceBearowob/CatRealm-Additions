@@ -14,6 +14,7 @@ import net.minecraft.client.renderer.texture.TextureResources;
  */
 public final class McTextureHandle implements AutoCloseable {
 	private final TextureResources resources;
+	private boolean closed;
 
 	private McTextureHandle(TextureResources resources) {
 		this.resources = resources;
@@ -32,6 +33,9 @@ public final class McTextureHandle implements AutoCloseable {
 	}
 
 	public void update(NativeImage image) {
+		if (this.closed) {
+			return;
+		}
 		image.writeToGpuTexture(RenderSystem.getDevice().createCommandEncoder(), this.resources.texture());
 	}
 
@@ -55,6 +59,10 @@ public final class McTextureHandle implements AutoCloseable {
 
 	@Override
 	public void close() {
+		if (this.closed) {
+			return;
+		}
+		this.closed = true;
 		this.resources.close();
 	}
 }

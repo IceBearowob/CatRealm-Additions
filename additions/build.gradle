@@ -6,6 +6,17 @@ loom {
 	}
 }
 
+configurations {
+	bundleSlim {
+		canBeConsumed = true
+		canBeResolved = false
+	}
+	publishableJar {
+		canBeConsumed = true
+		canBeResolved = false
+	}
+}
+
 dependencies {
 	implementation project(':core')
 	include project(':core')
@@ -14,4 +25,19 @@ dependencies {
 	include "cat.realm:CatrealmGateway:${rootProject.property('catrealm_gateway_version')}"
 
 	compileOnly "com.terraformersmc:modmenu:${rootProject.property('modmenu_version')}"
+}
+
+tasks.register('bundleSlimJar', Jar) {
+	archiveClassifier = 'bundle-slim'
+	duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+	from sourceSets.main.output
+	def archiveName = project.property('archives_base_name').toString()
+	from(rootProject.file('LICENSE')) {
+		rename { "${it}_${archiveName}" }
+	}
+}
+
+artifacts {
+	bundleSlim(tasks.named('bundleSlimJar'))
+	publishableJar(tasks.named('jar'))
 }

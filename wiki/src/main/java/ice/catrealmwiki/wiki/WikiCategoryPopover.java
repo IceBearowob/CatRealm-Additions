@@ -38,15 +38,12 @@ final class WikiCategoryPopover {
 
 	private boolean open;
 	private String query = "";
-	private int scrollOffset;
-	private int maxScroll;
-	private boolean draggingScroll;
-	private double grabOffsetY;
-	private int trackX;
-	private int trackY;
-	private int trackH;
-	private int thumbY;
-	private int thumbH;
+	private final WikiScrollbar scrollbar = new WikiScrollbar(4, 16);
+
+	private @Nullable List<CatRealmWikiIndexScreen.CategoryOption> cachedSourceCategories;
+	private @Nullable String cachedQuery;
+	private List<CatRealmWikiIndexScreen.CategoryOption> cachedVisible = List.of();
+	private int cachedTotalCount;
 
 	private WikiUi.Rect boxRect = WikiUi.Rect.EMPTY;
 	private WikiUi.Rect closeRect = WikiUi.Rect.EMPTY;
@@ -74,7 +71,7 @@ final class WikiCategoryPopover {
 		this.searchBox.setResponder(value -> {
 			if (!value.equals(this.query)) {
 				this.query = value;
-				this.scrollOffset = 0;
+				this.scrollbar.reset();
 			}
 		});
 		widgetRegistrar.accept(this.searchBox);
@@ -94,8 +91,7 @@ final class WikiCategoryPopover {
 		}
 		this.open = !this.open;
 		this.query = "";
-		this.scrollOffset = 0;
-		this.draggingScroll = false;
+		this.scrollbar.reset();
 		if (this.searchBox != null) {
 			this.searchBox.setValue("");
 		}
@@ -108,13 +104,13 @@ final class WikiCategoryPopover {
 			return;
 		}
 		this.open = false;
-		this.draggingScroll = false;
+		this.scrollbar.stopDragging();
 		syncInput(0);
 	}
 
 	void resetQuery() {
 		this.query = "";
-		this.scrollOffset = 0;
+		this.scrollbar.reset();
 		if (this.searchBox != null) {
 			this.searchBox.setValue("");
 		}
@@ -153,14 +149,22 @@ final class WikiCategoryPopover {
 		int popMaxH = Math.max(110, panelY + panelH - popY - 10);
 
 		String pq = this.query.trim().toLowerCase(Locale.ROOT);
-		List<CatRealmWikiIndexScreen.CategoryOption> visible = new ArrayList<>();
-		int totalCount = 0;
-		for (CatRealmWikiIndexScreen.CategoryOption opt : categories) {
-			totalCount += opt.count();
-			if (pq.isEmpty() || opt.label().toLowerCase(Locale.ROOT).contains(pq)) {
-				visible.add(opt);
+		if (this.cachedSourceCategories != categories || !this.query.equals(this.cachedQuery)) {
+			List<CatRealmWikiIndexScreen.CategoryOption> filtered = new ArrayList<>();
+			int countSum = 0;
+			for (CatRealmWikiIndexScreen.CategoryOption opt : categories) {
+				countSum += opt.count();
+				if (pq.isEmpty() || opt.label().toLowerCase(Locale.ROOT).contains(pq)) {
+					filtered.add(opt);
+				}
 			}
+			this.cachedSourceCategories = categories;
+			this.cachedQuery = this.query;
+			this.cachedVisible = List.copyOf(filtered);
+			this.cachedTotalCount = countSum;
 		}
+		List<CatRealmWikiIndexScreen.CategoryOption> visible = this.cachedVisible;
+		int totalCount = this.cachedTotalCount;
 
 		boolean hasSearch = categories.size() > 8;
 		int headerH = 22;
@@ -214,19 +218,18 @@ final class WikiCategoryPopover {
 		}
 
 		this.listRect = new WikiUi.Rect(popX + 6, curY, popW - 12, listH);
-		this.maxScroll = Math.max(0, desiredListH - listH);
-		this.scrollOffset = Math.clamp(this.scrollOffset, 0, this.maxScroll);
+		this.scrollbar.updateBounds(desiredListH, listH);
 		this.itemRects.clear();
 
-		int scrollReserve = maxScroll > 0 ? 7 : 0;
+		int scrollReserve = scrollbar.isScrollable() ? 7 : 0;
 		int availW = listRect.w() - scrollReserve - 4;
 		int cellW = (availW - CELL_GAP * (cols - 1)) / cols;
-		boolean pointerInList = !draggingScroll && listRect.contains(mx, my);
+		boolean pointerInList = !scrollbar.isDragging() && listRect.contains(mx, my);
 
 		guiGraphics.enableScissor(listRect.x(), listRect.y(),
 				listRect.x() + listRect.w(), listRect.y() + listRect.h());
 		try {
-			int itemY = listRect.y() + 3 - scrollOffset;
+			int itemY = listRect.y() + 3 - scrollbar.offset();
 			int itemX = listRect.x() + 2;
 
 			if (pq.isEmpty()) {
@@ -288,13 +291,7 @@ final class WikiCategoryPopover {
 			guiGraphics.disableScissor();
 		}
 
-		if (maxScroll > 0) {
-			updateScrollbarMetrics();
-			boolean overTrack = draggingScroll || WikiDocRenderer.isInside(mx, my, trackX - 3, trackY, 10, trackH);
-			guiGraphics.fill(trackX, trackY, trackX + 4, trackY + trackH, WikiUi.SCROLLBAR_TRACK);
-			int thumbColor = draggingScroll ? WikiUi.ACCENT_GOLD : (overTrack ? 0xDDCCD7EA : WikiUi.SCROLLBAR_THUMB);
-			guiGraphics.fill(trackX, thumbY, trackX + 4, thumbY + thumbH, thumbColor);
-		}
+		scrollbar.render(guiGraphics, listRect.x() + listRect.w() - 5, listRect.y() + 2, listRect.h() - 4, listRect.h(), mx, my);
 	}
 
 	ClickAction mouseClicked(MouseButtonEvent event, boolean doubleClick, Consumer<@Nullable EditBox> focusRequester) {
@@ -316,65 +313,32 @@ final class WikiCategoryPopover {
 				return new ClickAction.Handled();
 			}
 		}
-		if (maxScroll > 0 && WikiDocRenderer.isInside(mx, my, trackX - 3, trackY, 10, trackH)) {
-			draggingScroll = true;
-			if (my >= thumbY && my < thumbY + thumbH) {
-				grabOffsetY = my - thumbY;
-			} else {
-				grabOffsetY = thumbH * 0.5;
-				updateScrollFromMouseY(my);
-			}
+		scrollbar.updateMetrics(listRect.x() + listRect.w() - 5, listRect.y() + 2, listRect.h() - 4, listRect.h());
+		if (scrollbar.mouseClicked(mx, my)) {
 			return new ClickAction.Handled();
 		}
-		for (PopoverItemRect item : itemRects) {
-			if (item.rect().contains(mx, my)) {
-				close();
-				return new ClickAction.SelectCategory(item.categoryKey());
+		if (listRect.contains(mx, my)) {
+			for (PopoverItemRect item : itemRects) {
+				if (item.rect().contains(mx, my)) {
+					close();
+					return new ClickAction.SelectCategory(item.categoryKey());
+				}
 			}
 		}
 		return new ClickAction.Handled();
 	}
 
 	boolean mouseDragged(double mouseY) {
-		if (draggingScroll) {
-			updateScrollFromMouseY(mouseY);
-			return true;
-		}
-		return false;
+		return scrollbar.mouseDragged(mouseY);
 	}
 
 	boolean mouseReleased() {
-		if (draggingScroll) {
-			draggingScroll = false;
-			return true;
-		}
-		return false;
+		return scrollbar.mouseReleased();
 	}
 
 	void mouseScrolled(double mouseX, double mouseY, double verticalAmount) {
-		if (maxScroll > 0 && listRect.contains(mouseX, mouseY)) {
-			this.scrollOffset = Math.clamp(this.scrollOffset - (int) Math.round(verticalAmount * 22), 0, maxScroll);
+		if (listRect.contains(mouseX, mouseY)) {
+			scrollbar.scrollByWheel(verticalAmount, 22);
 		}
-	}
-
-	private void updateScrollbarMetrics() {
-		int lh = listRect.h();
-		int totalH = lh + maxScroll;
-		this.trackX = listRect.x() + listRect.w() - 5;
-		this.trackY = listRect.y() + 2;
-		this.trackH = Math.max(1, lh - 4);
-		this.thumbH = Math.max(16, (int) ((long) trackH * lh / Math.max(1, totalH)));
-		int travel = Math.max(1, trackH - thumbH);
-		this.thumbY = trackY + (int) ((long) travel * scrollOffset / Math.max(1, maxScroll));
-	}
-
-	private void updateScrollFromMouseY(double mouseY) {
-		if (maxScroll <= 0) {
-			return;
-		}
-		updateScrollbarMetrics();
-		int travel = Math.max(1, trackH - thumbH);
-		double fraction = Math.clamp((mouseY - grabOffsetY - trackY) / (double) travel, 0.0, 1.0);
-		this.scrollOffset = Math.clamp((int) Math.round(fraction * maxScroll), 0, maxScroll);
 	}
 }

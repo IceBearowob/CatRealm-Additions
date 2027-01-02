@@ -42,6 +42,12 @@ public abstract class EmojiChatScreenMixin extends Screen implements EmojiChatSc
 	private static final int ICON_COLOR_IDLE = 0xFFA8A8A8;
 	@Unique
 	private static final int ICON_COLOR_ACTIVE = 0xFFFFFFFF;
+	@Unique
+	private static final Component STICKER_BUTTON_TOOLTIP =
+			Component.translatable("gui.catrealm-sync.emoji.button.sticker");
+	@Unique
+	private static final Component EMOJI_BUTTON_TOOLTIP =
+			Component.translatable("gui.catrealm-sync.emoji.button.emoji");
 
 	@Unique
 	private static final String[] STICKER_ICON = {
@@ -155,14 +161,14 @@ public abstract class EmojiChatScreenMixin extends Screen implements EmojiChatSc
 		if (hoverSticker) {
 			guiGraphics.setTooltipForNextFrame(
 					this.font,
-					Component.translatable("gui.catrealm-sync.emoji.button.sticker"),
+					STICKER_BUTTON_TOOLTIP,
 					mouseX,
 					mouseY
 			);
 		} else if (hoverEmoji) {
 			guiGraphics.setTooltipForNextFrame(
 					this.font,
-					Component.translatable("gui.catrealm-sync.emoji.button.emoji"),
+					EMOJI_BUTTON_TOOLTIP,
 					mouseX,
 					mouseY
 			);
@@ -181,7 +187,7 @@ public abstract class EmojiChatScreenMixin extends Screen implements EmojiChatSc
 			return;
 		}
 		List<String> segments = EmojiChatHelper.splitMessageForCatRealm(normalized);
-		if (segments.size() <= 1) {
+		if (segments.size() <= 1 && !EmojiChatDispatcher.hasPendingOrCooldown()) {
 			return;
 		}
 
@@ -272,10 +278,20 @@ public abstract class EmojiChatScreenMixin extends Screen implements EmojiChatSc
 			return;
 		}
 		if (catrealmsync$picker.isSearchFocused()) {
-			if (catrealmsync$picker.keyPressed(event)) {
+			if (catrealmsync$picker.keyPressed(event) || catrealmsync$isSearchConsumedKey(event)) {
 				cir.setReturnValue(true);
 			}
 		}
+	}
+
+	@Unique
+	private static boolean catrealmsync$isSearchConsumedKey(KeyEvent event) {
+		int key = event.key();
+		return key == InputConstants.KEY_RETURN
+				|| key == InputConstants.KEY_NUMPADENTER
+				|| key == InputConstants.KEY_UP
+				|| key == InputConstants.KEY_DOWN
+				|| key == InputConstants.KEY_TAB;
 	}
 
 	@Inject(method = "removed", at = @At("TAIL"))

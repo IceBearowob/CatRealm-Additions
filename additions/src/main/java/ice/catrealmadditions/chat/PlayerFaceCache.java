@@ -1,11 +1,15 @@
 package ice.catrealmadditions.chat;
 
-import com.mojang.blaze3d.platform.NativeImage;
 import ice.catrealmadditions.CatRealmAdditionsClient;
+import ice.catrealmcore.compat.GpuTextureLruCache;
 import ice.catrealmcore.compat.McTextureHandle;
+import ice.catrealmcore.compat.McTextureUtils;
+import ice.catrealmcore.util.CatRealmHttp;
+import ice.catrealmcore.util.DiskCacheUtils;
 import ice.catrealmcore.util.GifDecoder;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.client.Minecraft;
 import net.minecraft.resources.Identifier;
 import org.jspecify.annotations.Nullable;
 
@@ -13,22 +17,17 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
 import java.net.URLEncoder;
-import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
-import java.nio.file.attribute.FileTime;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
-import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.Iterator;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -36,8 +35,8 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
 
@@ -56,10 +55,11 @@ public final class PlayerFaceCache {
 	static final int MAX_DISK_CACHE_FILES = 512;
 	static final int MAX_GPU_ENTRIES = 128;
 	static final int MAX_UPLOADS_PER_TICK = 4;
+	static final int MAX_METADATA_ENTRIES = 2048;
+	private static final int TRIM_INTERVAL_WRITES = 16;
 	static final long NOT_FOUND_COOLDOWN_MS = 10L * 60_000L;
 	static final long ERROR_COOLDOWN_MS = 60_000L;
 	static final long REVALIDATE_INTERVAL_MS = 30L * 60_000L;
-	private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(8);
 	private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(12);
 
 	private static final PlayerFaceCache INSTANCE = new PlayerFaceCache();
@@ -73,7 +73,7 @@ public final class PlayerFaceCache {
 	public record LookupResult(LookupState state, String cacheKey) {
 	}
 
-	private record PendingUpload(String cacheKey, GifDecoder.DecodedImage decoded, boolean notifyBackfill) {
+	private record PendingUpload(String cacheKey, GifDecoder.DecodedImage decoded, boolean notifyBackfill, long generation) {
 	}
 
 	private record LoadedFace(McTextureHandle texture) implements AutoCloseable {
@@ -83,22 +83,27 @@ public final class PlayerFaceCache {
 		}
 	}
 
+	private record PngFileEntry(Path path, String key, long mtimeMs) {
+	}
+
 	private final Set<String> knownDiskKeys = ConcurrentHashMap.newKeySet();
 	private final Map<String, String> queryByKey = new ConcurrentHashMap<>();
 	private final Set<String> inFlightKeys = ConcurrentHashMap.newKeySet();
 	private final Map<String, Long> blockedUntilMs = new ConcurrentHashMap<>();
 	private final Map<String, Long> lastValidatedAtMs = new ConcurrentHashMap<>();
 	private final ConcurrentLinkedQueue<PendingUpload> pendingUploads = new ConcurrentLinkedQueue<>();
+	private final ConcurrentLinkedQueue<String> pendingGpuEvictions = new ConcurrentLinkedQueue<>();
+	private final AtomicLong cacheGeneration = new AtomicLong();
+	private final AtomicInteger writesSinceTrim = new AtomicInteger();
+	private final Object diskIoLock = new Object();
 
 	// Render-thread only
-	private final LinkedHashMap<String, LoadedFace> gpuCache = new LinkedHashMap<>(64, 0.75f, true);
+	private final GpuTextureLruCache<String, LoadedFace> gpuCache = new GpuTextureLruCache<>(MAX_GPU_ENTRIES);
 	private @Nullable McTextureHandle transparentPlaceholder;
 
 	private volatile boolean initialized;
 	private volatile @Nullable Path cacheDir;
 	private @Nullable ExecutorService workerExecutor;
-	private @Nullable ExecutorService httpExecutor;
-	private @Nullable HttpClient httpClient;
 
 	private PlayerFaceCache() {
 	}
@@ -119,24 +124,7 @@ public final class PlayerFaceCache {
 		this.cacheDir = dir;
 		scanDiskCache(dir);
 
-		AtomicInteger workerNum = new AtomicInteger(1);
-		this.workerExecutor = Executors.newFixedThreadPool(2, r -> {
-			Thread t = new Thread(r, "catrealm-face-loader-" + workerNum.getAndIncrement());
-			t.setDaemon(true);
-			return t;
-		});
-		AtomicInteger httpNum = new AtomicInteger(1);
-		this.httpExecutor = Executors.newFixedThreadPool(2, r -> {
-			Thread t = new Thread(r, "catrealm-face-http-" + httpNum.getAndIncrement());
-			t.setDaemon(true);
-			return t;
-		});
-		this.httpClient = HttpClient.newBuilder()
-				.executor(this.httpExecutor)
-				.connectTimeout(CONNECT_TIMEOUT)
-				.followRedirects(HttpClient.Redirect.NORMAL)
-				.build();
-
+		this.workerExecutor = CatRealmHttp.newDaemonPool(2, "CatRealm-FaceCache");
 		ClientLifecycleEvents.CLIENT_STOPPING.register(client -> shutdown());
 	}
 
@@ -146,7 +134,7 @@ public final class PlayerFaceCache {
 			return new LookupResult(LookupState.NOT_FOUND, "");
 		}
 		String cacheKey = computeCacheKey(normalized);
-		this.queryByKey.putIfAbsent(cacheKey, normalized);
+		putQueryBounded(cacheKey, normalized);
 
 		long now = System.currentTimeMillis();
 		if (this.gpuCache.containsKey(cacheKey)) {
@@ -169,25 +157,39 @@ public final class PlayerFaceCache {
 
 	/**
 	 * Render-thread only: returns the GPU texture handle for {@code cacheKey}, or a 1x1 transparent
-	 * placeholder while a disk-cached face finishes loading to GPU.
+	 * placeholder while a disk-cached or cleared face finishes reloading to GPU.
 	 */
 	public McTextureHandle getTextureHandleOrPlaceholder(String cacheKey) {
 		LoadedFace loaded = this.gpuCache.get(cacheKey);
 		if (loaded != null) {
 			return loaded.texture();
 		}
+		long now = System.currentTimeMillis();
 		if (this.knownDiskKeys.contains(cacheKey)) {
 			String query = this.queryByKey.get(cacheKey);
-			scheduleDiskOrNetworkLoad(cacheKey, query, false, System.currentTimeMillis());
+			scheduleDiskOrNetworkLoad(cacheKey, query, false, now);
+		} else {
+			String query = this.queryByKey.get(cacheKey);
+			if (query != null) {
+				Long blockedUntil = this.blockedUntilMs.get(cacheKey);
+				if (blockedUntil == null || now >= blockedUntil) {
+					scheduleDiskOrNetworkLoad(cacheKey, query, false, now);
+				}
+			}
 		}
 		return getOrCreateTransparentPlaceholder();
 	}
 
 	/**
-	 * Render-thread only: uploads a bounded number of decoded faces per tick and notifies
-	 * {@code onNewlyReady} for keys that transitioned from pending HTTP fetch to ready.
+	 * Render-thread only: evicts invalidated GPU faces, uploads a bounded number of decoded faces
+	 * per tick, and notifies {@code onNewlyReady} for keys that transitioned from pending HTTP fetch to ready.
 	 */
 	public void drainUploads(Consumer<String> onNewlyReady) {
+		String evictKey;
+		while ((evictKey = this.pendingGpuEvictions.poll()) != null) {
+			this.gpuCache.remove(evictKey);
+		}
+
 		int uploaded = 0;
 		PendingUpload pending;
 		while (uploaded < MAX_UPLOADS_PER_TICK && (pending = this.pendingUploads.poll()) != null) {
@@ -201,33 +203,61 @@ public final class PlayerFaceCache {
 	}
 
 	public int clearAllCaches() {
+		clearMemoryAndGpuState();
+		return clearDiskFiles();
+	}
+
+	public void clearAllCachesAsync(Consumer<Integer> onComplete) {
+		clearMemoryAndGpuState();
+		ExecutorService executor = this.workerExecutor;
+		if (executor == null || executor.isShutdown()) {
+			int deleted = clearDiskFiles();
+			onComplete.accept(deleted);
+			return;
+		}
+		executor.execute(() -> {
+			int deleted = clearDiskFiles();
+			Minecraft client = Minecraft.getInstance();
+			if (client != null) {
+				client.execute(() -> onComplete.accept(deleted));
+			} else {
+				onComplete.accept(deleted);
+			}
+		});
+	}
+
+	private void clearMemoryAndGpuState() {
+		this.cacheGeneration.incrementAndGet();
 		this.pendingUploads.clear();
+		this.pendingGpuEvictions.clear();
 		this.inFlightKeys.clear();
 		this.blockedUntilMs.clear();
 		this.lastValidatedAtMs.clear();
 		this.knownDiskKeys.clear();
-		clearGpuCache();
+		this.writesSinceTrim.set(0);
+		PlayerFaceGlyph.clearCache();
 
+		Minecraft client = Minecraft.getInstance();
+		if (client == null || client.isSameThread()) {
+			this.gpuCache.clear();
+		} else {
+			client.execute(this.gpuCache::clear);
+		}
+	}
+
+	private int clearDiskFiles() {
 		Path dir = this.cacheDir;
-		if (dir == null || !Files.isDirectory(dir)) {
+		if (dir == null) {
 			return 0;
 		}
-		int deleted = 0;
-		try (Stream<Path> files = Files.list(dir)) {
-			List<Path> entries = files.toList();
-			for (Path file : entries) {
-				if (Files.isRegularFile(file) && Files.deleteIfExists(file)) {
-					deleted++;
-				}
-			}
-		} catch (IOException e) {
-			CatRealmAdditionsClient.LOGGER.warn("[CRAdd] Failed to clear player face cache", e);
+		synchronized (this.diskIoLock) {
+			return DiskCacheUtils.clearDirectory(dir);
 		}
-		return deleted;
 	}
 
 	public void shutdown() {
-		clearGpuCache();
+		this.cacheGeneration.incrementAndGet();
+		this.gpuCache.clear();
 		if (this.transparentPlaceholder != null) {
 			this.transparentPlaceholder.close();
 			this.transparentPlaceholder = null;
@@ -236,11 +266,14 @@ public final class PlayerFaceCache {
 			this.workerExecutor.shutdownNow();
 			this.workerExecutor = null;
 		}
-		if (this.httpExecutor != null) {
-			this.httpExecutor.shutdownNow();
-			this.httpExecutor = null;
-		}
-		this.httpClient = null;
+		this.pendingUploads.clear();
+		this.pendingGpuEvictions.clear();
+		this.inFlightKeys.clear();
+		this.blockedUntilMs.clear();
+		this.lastValidatedAtMs.clear();
+		this.knownDiskKeys.clear();
+		this.queryByKey.clear();
+		PlayerFaceGlyph.clearCache();
 		this.initialized = false;
 	}
 
@@ -249,7 +282,7 @@ public final class PlayerFaceCache {
 			return;
 		}
 		try (Stream<Path> files = Files.list(dir)) {
-			files.filter(Files::isRegularFile).forEach(path -> {
+			files.filter(p -> Files.isRegularFile(p) && !DiskCacheUtils.isTempFile(p)).forEach(path -> {
 				String fileName = path.getFileName().toString();
 				if (fileName.endsWith(".png")) {
 					String key = fileName.substring(0, fileName.length() - 4);
@@ -272,9 +305,12 @@ public final class PlayerFaceCache {
 		if (executor == null || executor.isShutdown() || !this.inFlightKeys.add(cacheKey)) {
 			return;
 		}
+		long gen = this.cacheGeneration.get();
 		executor.execute(() -> {
 			try {
-				fetchRemoteFace(cacheKey, query, false);
+				if (this.cacheGeneration.get() == gen) {
+					fetchRemoteFace(cacheKey, query, false, gen);
+				}
 			} finally {
 				this.inFlightKeys.remove(cacheKey);
 			}
@@ -286,17 +322,21 @@ public final class PlayerFaceCache {
 		if (executor == null || executor.isShutdown() || !this.inFlightKeys.add(cacheKey)) {
 			return;
 		}
+		long gen = this.cacheGeneration.get();
 		executor.execute(() -> {
 			try {
-				boolean loadedFromDisk = loadFromDisk(cacheKey);
+				if (this.cacheGeneration.get() != gen) {
+					return;
+				}
+				boolean loadedFromDisk = loadFromDisk(cacheKey, gen);
 				if (loadedFromDisk) {
-					if (query != null && shouldRevalidateDiskFile(cacheKey, now)) {
-						fetchRemoteFace(cacheKey, query, false);
+					if (query != null && this.cacheGeneration.get() == gen && shouldRevalidateDiskFile(cacheKey, now)) {
+						fetchRemoteFace(cacheKey, query, false, gen);
 					}
 					return;
 				}
-				if (query != null) {
-					fetchRemoteFace(cacheKey, query, notifyBackfill);
+				if (query != null && this.cacheGeneration.get() == gen) {
+					fetchRemoteFace(cacheKey, query, notifyBackfill, gen);
 				}
 			} finally {
 				this.inFlightKeys.remove(cacheKey);
@@ -321,7 +361,7 @@ public final class PlayerFaceCache {
 		}
 	}
 
-	private boolean loadFromDisk(String cacheKey) {
+	private boolean loadFromDisk(String cacheKey, long generation) {
 		Path png = facePngPath(cacheKey);
 		if (png == null || !Files.isRegularFile(png)) {
 			this.knownDiskKeys.remove(cacheKey);
@@ -334,8 +374,11 @@ public final class PlayerFaceCache {
 				deleteDiskFiles(cacheKey);
 				return false;
 			}
+			if (this.cacheGeneration.get() != generation) {
+				return false;
+			}
 			this.knownDiskKeys.add(cacheKey);
-			this.pendingUploads.offer(new PendingUpload(cacheKey, decoded, false));
+			this.pendingUploads.offer(new PendingUpload(cacheKey, decoded, false, generation));
 			return true;
 		} catch (Exception e) {
 			deleteDiskFiles(cacheKey);
@@ -343,14 +386,12 @@ public final class PlayerFaceCache {
 		}
 	}
 
-	private void fetchRemoteFace(String cacheKey, String query, boolean notifyBackfill) {
-		HttpClient client = this.httpClient;
-		if (client == null) {
-			return;
-		}
+	private void fetchRemoteFace(String cacheKey, String query, boolean notifyBackfill, long generation) {
 		URI uri = buildFaceUri(query);
 		if (uri == null) {
-			this.blockedUntilMs.put(cacheKey, System.currentTimeMillis() + NOT_FOUND_COOLDOWN_MS);
+			if (this.cacheGeneration.get() == generation) {
+				putBlockedBounded(cacheKey, System.currentTimeMillis() + NOT_FOUND_COOLDOWN_MS);
+			}
 			return;
 		}
 
@@ -364,71 +405,82 @@ public final class PlayerFaceCache {
 		}
 
 		try {
-			HttpResponse<InputStream> response = client.send(reqBuilder.build(), HttpResponse.BodyHandlers.ofInputStream());
+			HttpResponse<InputStream> response = CatRealmHttp.client().send(
+					reqBuilder.build(),
+					HttpResponse.BodyHandlers.ofInputStream()
+			);
 			int status = response.statusCode();
 			try (InputStream body = response.body()) {
-				if (!isAllowedFaceUri(response.uri())) {
-					this.blockedUntilMs.put(cacheKey, System.currentTimeMillis() + ERROR_COOLDOWN_MS);
+				if (this.cacheGeneration.get() != generation) {
 					return;
 				}
 				long now = System.currentTimeMillis();
+				if (!isAllowedFaceUri(response.uri())) {
+					putBlockedBounded(cacheKey, now + ERROR_COOLDOWN_MS);
+					return;
+				}
 				if (status == 304) {
-					this.lastValidatedAtMs.put(cacheKey, now);
-					touchDiskFile(cacheKey, now);
+					putValidatedBounded(cacheKey, now);
+					touchDiskFile(cacheKey);
 					return;
 				}
 				if (status == 404 || status == 400) {
-					this.blockedUntilMs.put(cacheKey, now + NOT_FOUND_COOLDOWN_MS);
+					putBlockedBounded(cacheKey, now + NOT_FOUND_COOLDOWN_MS);
 					deleteDiskFiles(cacheKey);
+					this.pendingGpuEvictions.offer(cacheKey);
 					return;
 				}
-				if (status < 200 || status >= 300) {
-					this.blockedUntilMs.put(cacheKey, now + ERROR_COOLDOWN_MS);
+				if (status < 200 || status >= 300 || CatRealmHttp.exceedsContentLength(response, MAX_FACE_BYTES)) {
+					putBlockedBounded(cacheKey, now + ERROR_COOLDOWN_MS);
 					return;
 				}
 
-				byte[] bytes = readBoundedBytes(body, MAX_FACE_BYTES);
+				byte[] bytes = CatRealmHttp.readBoundedBytes(body, MAX_FACE_BYTES);
 				if (bytes == null || bytes.length == 0) {
-					this.blockedUntilMs.put(cacheKey, now + ERROR_COOLDOWN_MS);
+					putBlockedBounded(cacheKey, now + ERROR_COOLDOWN_MS);
 					return;
 				}
 				GifDecoder.DecodedImage decoded = GifDecoder.decodeStatic(bytes, MAX_FACE_DIMENSION);
 				if (decoded == null) {
-					this.blockedUntilMs.put(cacheKey, now + ERROR_COOLDOWN_MS);
+					putBlockedBounded(cacheKey, now + ERROR_COOLDOWN_MS);
+					return;
+				}
+				if (this.cacheGeneration.get() != generation) {
 					return;
 				}
 
 				String etag = response.headers().firstValue("ETag").orElse(null);
-				writeDiskFiles(cacheKey, bytes, etag);
+				if (!writeDiskFiles(cacheKey, bytes, etag, generation)) {
+					return;
+				}
 				this.blockedUntilMs.remove(cacheKey);
-				this.lastValidatedAtMs.put(cacheKey, now);
-				this.knownDiskKeys.add(cacheKey);
-				this.pendingUploads.offer(new PendingUpload(cacheKey, decoded, notifyBackfill));
+				putValidatedBounded(cacheKey, now);
+				this.pendingUploads.offer(new PendingUpload(cacheKey, decoded, notifyBackfill, generation));
 			}
 		} catch (InterruptedException e) {
 			Thread.currentThread().interrupt();
 		} catch (Exception e) {
-			this.blockedUntilMs.put(cacheKey, System.currentTimeMillis() + ERROR_COOLDOWN_MS);
+			if (this.cacheGeneration.get() == generation) {
+				putBlockedBounded(cacheKey, System.currentTimeMillis() + ERROR_COOLDOWN_MS);
+			}
 		}
 	}
 
 	private boolean uploadOnRenderThread(PendingUpload pending) {
+		if (pending.generation() != this.cacheGeneration.get()) {
+			return false;
+		}
 		GifDecoder.DecodedImage img = pending.decoded();
-		try (NativeImage nativeImage = new NativeImage(img.width(), img.height(), false)) {
-			int[] pixels = img.argbPixels();
-			for (int y = 0; y < img.height(); y++) {
-				int rowOffset = y * img.width();
-				for (int x = 0; x < img.width(); x++) {
-					nativeImage.setPixel(x, y, pixels[rowOffset + x]);
-				}
-			}
+		try {
 			String label = "catrealm_player_face_" + pending.cacheKey();
-			McTextureHandle texture = McTextureHandle.fromNativeImage(label, nativeImage, true);
-			LoadedFace previous = this.gpuCache.put(pending.cacheKey(), new LoadedFace(texture));
-			if (previous != null) {
-				previous.close();
-			}
-			trimGpuCache();
+			McTextureHandle texture = McTextureUtils.fromArgbPixels(
+					label,
+					img.width(),
+					img.height(),
+					img.argbPixels(),
+					true
+			);
+			this.gpuCache.put(pending.cacheKey(), new LoadedFace(texture));
 			return true;
 		} catch (Exception e) {
 			CatRealmAdditionsClient.LOGGER.warn("[CRAdd] Failed to upload player face texture {}", pending.cacheKey(), e);
@@ -440,27 +492,67 @@ public final class PlayerFaceCache {
 		if (this.transparentPlaceholder != null) {
 			return this.transparentPlaceholder;
 		}
-		try (NativeImage img = new NativeImage(1, 1, false)) {
-			img.setPixel(0, 0, 0x00000000);
-			this.transparentPlaceholder = McTextureHandle.fromNativeImage("catrealm_player_face_empty", img, true);
-			return this.transparentPlaceholder;
-		}
+		this.transparentPlaceholder = McTextureUtils.fromArgbPixels(
+				"catrealm_player_face_empty",
+				1,
+				1,
+				new int[]{0x00000000},
+				true
+		);
+		return this.transparentPlaceholder;
 	}
 
-	private void trimGpuCache() {
-		Iterator<Map.Entry<String, LoadedFace>> it = this.gpuCache.entrySet().iterator();
-		while (this.gpuCache.size() > MAX_GPU_ENTRIES && it.hasNext()) {
-			Map.Entry<String, LoadedFace> eldest = it.next();
-			eldest.getValue().close();
-			it.remove();
+	private void putQueryBounded(String cacheKey, String query) {
+		if (this.queryByKey.containsKey(cacheKey)) {
+			return;
 		}
+		if (this.queryByKey.size() >= MAX_METADATA_ENTRIES) {
+			Iterator<Map.Entry<String, String>> it = this.queryByKey.entrySet().iterator();
+			while (this.queryByKey.size() >= MAX_METADATA_ENTRIES && it.hasNext()) {
+				Map.Entry<String, String> entry = it.next();
+				if (!this.knownDiskKeys.contains(entry.getKey())) {
+					it.remove();
+				}
+			}
+			if (this.queryByKey.size() >= MAX_METADATA_ENTRIES) {
+				Iterator<String> fallback = this.queryByKey.keySet().iterator();
+				if (fallback.hasNext()) {
+					fallback.next();
+					fallback.remove();
+				}
+			}
+		}
+		this.queryByKey.putIfAbsent(cacheKey, query);
 	}
 
-	private void clearGpuCache() {
-		for (LoadedFace face : this.gpuCache.values()) {
-			face.close();
+	private void putBlockedBounded(String cacheKey, long untilMs) {
+		if (this.blockedUntilMs.size() >= MAX_METADATA_ENTRIES && !this.blockedUntilMs.containsKey(cacheKey)) {
+			long now = System.currentTimeMillis();
+			this.blockedUntilMs.entrySet().removeIf(e -> e.getValue() <= now);
+			if (this.blockedUntilMs.size() >= MAX_METADATA_ENTRIES) {
+				Iterator<String> it = this.blockedUntilMs.keySet().iterator();
+				if (it.hasNext()) {
+					it.next();
+					it.remove();
+				}
+			}
 		}
-		this.gpuCache.clear();
+		this.blockedUntilMs.put(cacheKey, untilMs);
+	}
+
+	private void putValidatedBounded(String cacheKey, long validatedAtMs) {
+		if (this.lastValidatedAtMs.size() >= MAX_METADATA_ENTRIES && !this.lastValidatedAtMs.containsKey(cacheKey)) {
+			long cutoff = validatedAtMs - REVALIDATE_INTERVAL_MS;
+			this.lastValidatedAtMs.entrySet().removeIf(e -> e.getValue() <= cutoff);
+			if (this.lastValidatedAtMs.size() >= MAX_METADATA_ENTRIES) {
+				Iterator<String> it = this.lastValidatedAtMs.keySet().iterator();
+				if (it.hasNext()) {
+					it.next();
+					it.remove();
+				}
+			}
+		}
+		this.lastValidatedAtMs.put(cacheKey, validatedAtMs);
 	}
 
 	private @Nullable Path facePngPath(String cacheKey) {
@@ -485,33 +577,44 @@ public final class PlayerFaceCache {
 		}
 	}
 
-	private void touchDiskFile(String cacheKey, long now) {
+	private void touchDiskFile(String cacheKey) {
 		Path png = facePngPath(cacheKey);
 		if (png != null && Files.isRegularFile(png)) {
-			try {
-				Files.setLastModifiedTime(png, FileTime.from(Instant.ofEpochMilli(now)));
-			} catch (IOException ignored) {
-			}
+			DiskCacheUtils.touchQuietly(png);
 		}
 	}
 
-	private void writeDiskFiles(String cacheKey, byte[] pngBytes, @Nullable String etag) {
+	private boolean writeDiskFiles(String cacheKey, byte[] pngBytes, @Nullable String etag, long generation) {
 		Path dir = this.cacheDir;
 		if (dir == null) {
-			return;
+			return this.cacheGeneration.get() == generation;
 		}
-		try {
-			Files.createDirectories(dir);
-			writeBytesAtomic(dir.resolve(cacheKey + ".png"), pngBytes);
-			Path etagPath = dir.resolve(cacheKey + ".etag");
-			if (etag != null && !etag.isBlank()) {
-				writeBytesAtomic(etagPath, etag.trim().getBytes(StandardCharsets.UTF_8));
-			} else {
-				Files.deleteIfExists(etagPath);
+		synchronized (this.diskIoLock) {
+			if (this.cacheGeneration.get() != generation) {
+				return false;
 			}
-			trimDiskCache(dir, MAX_DISK_CACHE_FILES);
-		} catch (IOException e) {
-			CatRealmAdditionsClient.LOGGER.warn("[CRAdd] Failed to persist player face {}", cacheKey, e);
+			Path pngPath = dir.resolve(cacheKey + ".png");
+			Path etagPath = dir.resolve(cacheKey + ".etag");
+			try {
+				DiskCacheUtils.writeAtomic(pngPath, pngBytes);
+				if (etag != null && !etag.isBlank()) {
+					DiskCacheUtils.writeAtomicString(etagPath, etag.trim());
+				} else {
+					Files.deleteIfExists(etagPath);
+				}
+				this.knownDiskKeys.add(cacheKey);
+				if (this.knownDiskKeys.size() > MAX_DISK_CACHE_FILES
+						|| this.writesSinceTrim.incrementAndGet() >= TRIM_INTERVAL_WRITES) {
+					this.writesSinceTrim.set(0);
+					List<String> evictedKeys = trimDiskCacheReturningDeletedKeys(dir, MAX_DISK_CACHE_FILES, pngPath);
+					for (String evicted : evictedKeys) {
+						this.knownDiskKeys.remove(evicted);
+					}
+				}
+			} catch (IOException e) {
+				CatRealmAdditionsClient.LOGGER.warn("[CRAdd] Failed to persist player face {}", cacheKey, e);
+			}
+			return this.cacheGeneration.get() == generation;
 		}
 	}
 
@@ -519,95 +622,71 @@ public final class PlayerFaceCache {
 		this.knownDiskKeys.remove(cacheKey);
 		Path png = facePngPath(cacheKey);
 		Path etag = faceEtagPath(cacheKey);
-		try {
-			if (png != null) {
-				Files.deleteIfExists(png);
-			}
-			if (etag != null) {
-				Files.deleteIfExists(etag);
-			}
-		} catch (IOException ignored) {
-		}
-	}
-
-	static void writeBytesAtomic(Path target, byte[] bytes) throws IOException {
-		Path tmp = target.resolveSibling(target.getFileName() + ".tmp");
-		Files.write(tmp, bytes);
-		try {
-			Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-		} catch (IOException atomicFailure) {
+		synchronized (this.diskIoLock) {
 			try {
-				Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
-			} catch (IOException fallbackFailure) {
-				Files.deleteIfExists(tmp);
-				throw fallbackFailure;
-			}
-		}
-	}
-
-	static void trimDiskCache(Path dir, int maxPngFiles) {
-		if (!Files.isDirectory(dir)) {
-			return;
-		}
-		List<Path> pngFiles = new ArrayList<>();
-		try (Stream<Path> files = Files.list(dir)) {
-			files.filter(Files::isRegularFile).forEach(path -> {
-				if (path.getFileName().toString().endsWith(".png")) {
-					pngFiles.add(path);
+				if (png != null) {
+					Files.deleteIfExists(png);
 				}
-			});
-		} catch (IOException e) {
-			return;
-		}
-		if (pngFiles.size() <= maxPngFiles) {
-			return;
-		}
-		pngFiles.sort(Comparator.comparingLong(PlayerFaceCache::lastModifiedSafe));
-		int toRemove = pngFiles.size() - maxPngFiles;
-		for (int i = 0; i < toRemove; i++) {
-			Path png = pngFiles.get(i);
-			String name = png.getFileName().toString();
-			String stem = name.substring(0, name.length() - 4);
-			try {
-				Files.deleteIfExists(png);
-				Files.deleteIfExists(dir.resolve(stem + ".etag"));
+				if (etag != null) {
+					Files.deleteIfExists(etag);
+				}
 			} catch (IOException ignored) {
 			}
 		}
 	}
 
-	private static long lastModifiedSafe(Path path) {
-		try {
-			return Files.getLastModifiedTime(path).toMillis();
-		} catch (IOException e) {
-			return 0L;
-		}
+	static void trimDiskCache(Path dir, int maxPngFiles) {
+		trimDiskCacheReturningDeletedKeys(dir, maxPngFiles, null);
 	}
 
-	static byte @Nullable [] readBoundedBytes(InputStream in, int maxBytes) throws IOException {
-		byte[] buf = new byte[8192];
-		int total = 0;
-		List<byte[]> chunks = new ArrayList<>();
-		List<Integer> lengths = new ArrayList<>();
-		int read;
-		while ((read = in.read(buf)) != -1) {
-			total += read;
-			if (total > maxBytes) {
-				return null;
+	static List<String> trimDiskCacheReturningDeletedKeys(Path dir, int maxPngFiles, @Nullable Path keepPng) {
+		if (!Files.isDirectory(dir)) {
+			return List.of();
+		}
+		List<PngFileEntry> pngEntries = new ArrayList<>();
+		try (Stream<Path> files = Files.list(dir)) {
+			List<Path> paths = files.toList();
+			for (Path path : paths) {
+				if (DiskCacheUtils.isTempFile(path) || !Files.isRegularFile(path)) {
+					continue;
+				}
+				String name = path.getFileName().toString();
+				if (!name.endsWith(".png")) {
+					continue;
+				}
+				try {
+					long mtime = Files.getLastModifiedTime(path).toMillis();
+					pngEntries.add(new PngFileEntry(path, name.substring(0, name.length() - 4), mtime));
+				} catch (IOException ignored) {
+				}
 			}
-			byte[] copy = new byte[read];
-			System.arraycopy(buf, 0, copy, 0, read);
-			chunks.add(copy);
-			lengths.add(read);
+		} catch (IOException e) {
+			return List.of();
 		}
-		byte[] out = new byte[total];
-		int offset = 0;
-		for (int i = 0; i < chunks.size(); i++) {
-			int len = lengths.get(i);
-			System.arraycopy(chunks.get(i), 0, out, offset, len);
-			offset += len;
+		if (pngEntries.size() <= maxPngFiles) {
+			return List.of();
 		}
-		return out;
+		pngEntries.sort(Comparator.comparingLong(PngFileEntry::mtimeMs));
+		int excess = pngEntries.size() - maxPngFiles;
+		List<String> deletedKeys = new ArrayList<>(excess);
+		for (PngFileEntry entry : pngEntries) {
+			if (excess <= 0) {
+				break;
+			}
+			if (keepPng != null && entry.path().equals(keepPng)) {
+				continue;
+			}
+			try {
+				boolean deleted = Files.deleteIfExists(entry.path());
+				Files.deleteIfExists(dir.resolve(entry.key() + ".etag"));
+				if (deleted) {
+					deletedKeys.add(entry.key());
+					excess--;
+				}
+			} catch (IOException ignored) {
+			}
+		}
+		return deletedKeys;
 	}
 
 	public static @Nullable String normalizeQuery(@Nullable String rawQuery) {

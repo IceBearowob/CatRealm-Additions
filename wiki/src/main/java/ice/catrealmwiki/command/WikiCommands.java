@@ -15,7 +15,7 @@ import org.jspecify.annotations.Nullable;
 import java.util.List;
 
 /**
- * Registers /crwiki standalone command and /cradd wiki subcommand + status provider.
+ * Registers the /cradd wiki subcommand and Wiki status provider.
  */
 public final class WikiCommands {
 	private WikiCommands() {

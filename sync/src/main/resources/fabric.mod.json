@@ -35,6 +35,6 @@
 		"java": ">=25",
 		"fabric-api": "*",
 		"catrealm_gateway": ">=26.12.1",
-		"catrealm-core": ">=1.1.0"
+		"catrealm-core": ">=${core_version}"
 	}
 }
