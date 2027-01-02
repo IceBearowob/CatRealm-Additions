@@ -39,6 +39,15 @@ class CatRealmSoundRouterTest {
 				CatRealmSoundRouter.Category.MUSIC,
 				CatRealmSoundRouter.classify("plugins.infinite_labyrinth.boss_theme", null, SoundSource.HOSTILE, true)
 		);
+		// Case-insensitive fast-path without toLowerCase allocations
+		assertEquals(
+				CatRealmSoundRouter.Category.MUSIC,
+				CatRealmSoundRouter.classify("PLUGINS.ARMAGEDDON_WAR.MUSIC.BOSS", null, SoundSource.HOSTILE, false)
+		);
+		assertEquals(
+				CatRealmSoundRouter.Category.SFX,
+				CatRealmSoundRouter.classify("custom.event", "Plugins/Magic_System/Hit", SoundSource.PLAYERS, false)
+		);
 	}
 
 	@Test

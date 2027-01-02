@@ -3,17 +3,21 @@ package ice.catrealmsync.mobhud;
 import cat.realm.gateway.api.CatrealmGateway;
 import cat.realm.gateway.api.MobLook;
 import ice.catrealmcore.compat.ModCompat;
+import ice.catrealmcore.server.CatRealmServerTracker;
 import ice.catrealmsync.config.CatRealmSyncConfig;
 import ice.catrealmsync.gateway.SyncGatewayBridge;
-import ice.catrealmcore.server.CatRealmServerTracker;
+import it.unimi.dsi.fastutil.ints.Int2ObjectMap;
+import it.unimi.dsi.fastutil.ints.Int2ObjectMaps;
+import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
+import it.unimi.dsi.fastutil.ints.IntSet;
+import it.unimi.dsi.fastutil.ints.IntSets;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
-import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.Identifier;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Display;
 import net.minecraft.world.entity.Entity;
@@ -22,17 +26,13 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.component.CustomModelData;
 import net.minecraft.world.phys.AABB;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
-import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -43,6 +43,7 @@ import java.util.UUID;
  */
 public final class CatRealmRadarMobService {
 	private static final int SCAN_INTERVAL_TICKS = 10;
+	private static final int MIN_DIRTY_REBUILD_INTERVAL_TICKS = 2;
 	private static final int MAX_QUERIES_PER_SCAN = 6;
 	private static final double SCAN_HORIZONTAL_RADIUS = 96.0;
 	private static final double SCAN_VERTICAL_RADIUS = 48.0;
@@ -69,24 +70,23 @@ public final class CatRealmRadarMobService {
 	private static final int MAX_CACHE_ENTRIES = 1024;
 
 	private static final MobLookCache CACHE = new MobLookCache(
-			uuid -> CatrealmGateway.get().lookMob(uuid).whenComplete((result, error) -> {
-				if (error == null && result != null && result.isPresent()) {
-					dirty = true;
-				}
-			}),
+			uuid -> CatrealmGateway.get().lookMob(uuid),
 			System::currentTimeMillis,
 			NEGATIVE_CACHE_TTL_MS,
 			ENTRY_EXPIRE_MS,
-			MAX_CACHE_ENTRIES
+			MAX_CACHE_ENTRIES,
+			CatRealmRadarMobService::markDirty
 	);
 
 	private static boolean initialized;
 	private static @Nullable ClientLevel lastLevel;
 	private static int tickCounter;
+	private static int lastScanTick = -SCAN_INTERVAL_TICKS;
+	private static volatile boolean radarActive;
 	private static volatile boolean dirty;
-	private static volatile Map<Integer, Component> radarMobsByEntityId = Map.of();
-	private static volatile Map<Integer, Component> radarFurnitureByEntityId = Map.of();
-	private static volatile Set<Integer> radarHiddenDeadEntityIds = Set.of();
+	private static volatile Int2ObjectMap<Component> radarMobsByEntityId = Int2ObjectMaps.emptyMap();
+	private static volatile Int2ObjectMap<Component> radarFurnitureByEntityId = Int2ObjectMaps.emptyMap();
+	private static volatile IntSet radarHiddenDeadEntityIds = IntSets.emptySet();
 
 	record ConfirmedCandidate(int entityId, UUID mobUuid, @Nullable Integer vehicleId, Component name) {
 	}
@@ -115,17 +115,24 @@ public final class CatRealmRadarMobService {
 		ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> clear());
 	}
 
+	public static void refreshActiveState() {
+		radarActive = computeRadarActive();
+	}
+
 	public static void markDirty() {
+		radarActive = computeRadarActive();
 		dirty = true;
 	}
 
 	public static void clear() {
 		CACHE.clear();
+		radarActive = false;
 		dirty = false;
 		tickCounter = 0;
-		radarMobsByEntityId = Map.of();
-		radarFurnitureByEntityId = Map.of();
-		radarHiddenDeadEntityIds = Set.of();
+		lastScanTick = -SCAN_INTERVAL_TICKS;
+		radarMobsByEntityId = Int2ObjectMaps.emptyMap();
+		radarFurnitureByEntityId = Int2ObjectMaps.emptyMap();
+		radarHiddenDeadEntityIds = IntSets.emptySet();
 	}
 
 	public static int getTrackedMobCount() {
@@ -136,7 +143,7 @@ public final class CatRealmRadarMobService {
 		return radarFurnitureByEntityId.size();
 	}
 
-	private static boolean isRadarActive() {
+	private static boolean computeRadarActive() {
 		return ModCompat.isXaeroMinimapLoaded()
 				&& (CatRealmServerTracker.isOnCatRealm() || SyncGatewayBridge.isGatewayReady())
 				&& CatRealmSyncConfig.get().xaeroRadar.enabled;
@@ -148,7 +155,7 @@ public final class CatRealmRadarMobService {
 	 * and non-representative {@link Interaction} hitboxes while optionally allowing recognized furniture.
 	 */
 	public static boolean shouldHideOnRadar(@Nullable Entity entity) {
-		if (entity == null || !isRadarActive()) {
+		if (entity == null || !radarActive) {
 			return false;
 		}
 		if (entity instanceof Display.ItemDisplay) {
@@ -171,7 +178,7 @@ public final class CatRealmRadarMobService {
 	 */
 	public static boolean isConfirmedRadarMob(@Nullable Entity entity) {
 		return entity != null
-				&& isRadarActive()
+				&& radarActive
 				&& radarMobsByEntityId.containsKey(entity.getId());
 	}
 
@@ -179,7 +186,7 @@ public final class CatRealmRadarMobService {
 	 * Returns {@code true} if this entity has a CatRealm-resolved radar label (confirmed mob or furniture).
 	 */
 	public static boolean isNamedRadarEntity(@Nullable Entity entity) {
-		if (entity == null || !isRadarActive()) {
+		if (entity == null || !radarActive) {
 			return false;
 		}
 		int id = entity.getId();
@@ -188,9 +195,10 @@ public final class CatRealmRadarMobService {
 
 	/**
 	 * Returns the CatRealm display name for Xaero's radar label, or {@code null} to keep default.
+	 * Strictly lock-free O(1) lookup for render-thread callers.
 	 */
 	public static @Nullable Component getRadarDisplayName(@Nullable Entity entity) {
-		if (entity == null || !isRadarActive()) {
+		if (entity == null || !radarActive) {
 			return null;
 		}
 		int id = entity.getId();
@@ -198,59 +206,50 @@ public final class CatRealmRadarMobService {
 		if (mobName != null) {
 			return mobName;
 		}
-		Component furnitureName = radarFurnitureByEntityId.get(id);
-		if (furnitureName != null) {
-			return furnitureName;
-		}
-		Optional<MobLook> crosshairCached = CatRealmMobLookService.getCached(entity);
-		if (crosshairCached.isPresent()) {
-			return CatRealmDisplayItemResolver.resolveMobName(crosshairCached.get(), entity)
-					.orElseGet(entity::getName);
-		}
-		return null;
+		return radarFurnitureByEntityId.get(id);
 	}
 
 	/**
 	 * Selects one deterministic representative entity per mob (lowest entity ID per {@code mobUuid}
 	 * and per non-null {@code vehicleId}) so multi-hitbox mobs appear once on the minimap.
 	 */
-	static Map<Integer, Component> selectRepresentatives(List<ConfirmedCandidate> candidates) {
+	static Int2ObjectMap<Component> selectRepresentatives(List<ConfirmedCandidate> candidates) {
 		if (candidates.isEmpty()) {
-			return Map.of();
+			return Int2ObjectMaps.emptyMap();
 		}
 		List<ConfirmedCandidate> ordered = new ArrayList<>(candidates);
 		ordered.sort(Comparator.comparingInt(ConfirmedCandidate::entityId));
 
 		Set<UUID> seenMobUuids = new HashSet<>(ordered.size());
-		Set<Integer> seenVehicles = new HashSet<>();
-		Map<Integer, Component> selected = new HashMap<>(ordered.size());
+		IntSet seenVehicles = new IntOpenHashSet();
+		Int2ObjectOpenHashMap<Component> selected = new Int2ObjectOpenHashMap<>(ordered.size());
 
 		for (ConfirmedCandidate candidate : ordered) {
 			if (!seenMobUuids.add(candidate.mobUuid())) {
 				continue;
 			}
 			Integer vehicleId = candidate.vehicleId();
-			if (vehicleId != null && !seenVehicles.add(vehicleId)) {
+			if (vehicleId != null && !seenVehicles.add(vehicleId.intValue())) {
 				continue;
 			}
 			selected.put(candidate.entityId(), candidate.name());
 		}
-		return Map.copyOf(selected);
+		return Int2ObjectMaps.unmodifiable(selected);
 	}
 
 	/**
 	 * Deduplicates multi-part furniture {@link Display.ItemDisplay} entities that share the same
 	 * block coordinates and resolved name.
 	 */
-	static Map<Integer, Component> selectFurnitureRepresentatives(List<FurnitureCandidate> candidates) {
+	static Int2ObjectMap<Component> selectFurnitureRepresentatives(List<FurnitureCandidate> candidates) {
 		if (candidates.isEmpty()) {
-			return Map.of();
+			return Int2ObjectMaps.emptyMap();
 		}
 		List<FurnitureCandidate> ordered = new ArrayList<>(candidates);
 		ordered.sort(Comparator.comparingInt(FurnitureCandidate::entityId));
 
 		Set<FurnitureDedupeKey> seen = new HashSet<>(ordered.size());
-		Map<Integer, Component> selected = new HashMap<>(ordered.size());
+		Int2ObjectOpenHashMap<Component> selected = new Int2ObjectOpenHashMap<>(ordered.size());
 
 		for (FurnitureCandidate candidate : ordered) {
 			FurnitureDedupeKey key = new FurnitureDedupeKey(
@@ -263,14 +262,14 @@ public final class CatRealmRadarMobService {
 				selected.put(candidate.entityId(), candidate.name());
 			}
 		}
-		return Map.copyOf(selected);
+		return Int2ObjectMaps.unmodifiable(selected);
 	}
 
 	/**
 	 * Collapses stacked/co-located magic circle center {@link Display.ItemDisplay} layers
 	 * (such as {@code sigil_*}, {@code disc_*}, {@code ring_*}) into one deterministic center marker.
 	 */
-	static Map<Integer, Component> selectMagicCircleRepresentatives(List<MagicCircleCandidate> candidates) {
+	static Int2ObjectMap<Component> selectMagicCircleRepresentatives(List<MagicCircleCandidate> candidates) {
 		return selectClusteredRepresentatives(candidates, MAGIC_CIRCLE_DEDUPE_XZ_DIST_SQR, MAGIC_CIRCLE_DEDUPE_Y_TOLERANCE);
 	}
 
@@ -278,31 +277,31 @@ public final class CatRealmRadarMobService {
 	 * Collapses multi-part magic summon models (e.g. body + hands under {@code spell_fx/a/*})
 	 * into one deterministic body-anchored marker.
 	 */
-	static Map<Integer, Component> selectMagicSummonRepresentatives(List<MagicCircleCandidate> candidates) {
+	static Int2ObjectMap<Component> selectMagicSummonRepresentatives(List<MagicCircleCandidate> candidates) {
 		return selectClusteredRepresentatives(candidates, MAGIC_SUMMON_DEDUPE_XZ_DIST_SQR, MAGIC_SUMMON_DEDUPE_Y_TOLERANCE);
 	}
 
 	/**
 	 * Deduplicates stacked layers of the same floating magic entity while keeping separate orbs visible.
 	 */
-	static Map<Integer, Component> selectMagicEntityRepresentatives(List<MagicCircleCandidate> candidates) {
+	static Int2ObjectMap<Component> selectMagicEntityRepresentatives(List<MagicCircleCandidate> candidates) {
 		return selectClusteredRepresentatives(candidates, MAGIC_ENTITY_DEDUPE_XZ_DIST_SQR, MAGIC_ENTITY_DEDUPE_Y_TOLERANCE);
 	}
 
-	private static Map<Integer, Component> selectClusteredRepresentatives(
+	private static Int2ObjectMap<Component> selectClusteredRepresentatives(
 			List<MagicCircleCandidate> candidates,
 			double maxXzDistSqr,
 			double maxYDelta
 	) {
 		if (candidates.isEmpty()) {
-			return Map.of();
+			return Int2ObjectMaps.emptyMap();
 		}
 		List<MagicCircleCandidate> ordered = new ArrayList<>(candidates);
 		ordered.sort(Comparator.comparingInt(MagicCircleCandidate::priority)
 				.thenComparingInt(MagicCircleCandidate::entityId));
 
 		List<Vec3Pos> chosenCenters = new ArrayList<>();
-		Map<Integer, Component> selected = new HashMap<>();
+		Int2ObjectOpenHashMap<Component> selected = new Int2ObjectOpenHashMap<>();
 		for (MagicCircleCandidate candidate : ordered) {
 			boolean merged = false;
 			for (Vec3Pos center : chosenCenters) {
@@ -321,46 +320,23 @@ public final class CatRealmRadarMobService {
 				selected.put(candidate.entityId(), candidate.name());
 			}
 		}
-		return Map.copyOf(selected);
+		return Int2ObjectMaps.unmodifiable(selected);
 	}
 
 	static boolean isEntitySkeletonStack(@Nullable ItemStack stack) {
-		if (stack == null || stack.isEmpty()) {
-			return false;
-		}
-		Identifier model = stack.get(DataComponents.ITEM_MODEL);
-		return model != null && model.getPath().toLowerCase(Locale.ROOT).contains("entity_skeleton");
+		return CatRealmDisplayItemResolver.isEntitySkeletonStack(stack);
 	}
 
 	static boolean isDeadSkeletonStack(@Nullable ItemStack stack) {
-		if (!isEntitySkeletonStack(stack)) {
-			return false;
-		}
-		CustomModelData cmd = stack.get(DataComponents.CUSTOM_MODEL_DATA);
-		if (cmd == null) {
-			return false;
-		}
-		for (String token : cmd.strings()) {
-			if (isDeathStateToken(token)) {
-				return true;
-			}
-		}
-		return false;
+		return CatRealmDisplayItemResolver.isDeadSkeletonStack(stack);
 	}
 
 	static boolean isDeathStateToken(@Nullable String token) {
-		if (token == null || token.isBlank()) {
-			return false;
-		}
-		String normalized = token.trim().toLowerCase(Locale.ROOT);
-		return normalized.equals("death")
-				|| normalized.equals("dead")
-				|| normalized.endsWith("_death")
-				|| normalized.startsWith("death_");
+		return CatRealmDisplayItemResolver.isDeathStateToken(token);
 	}
 
 	public static boolean isDeadMobLook(MobLook mob) {
-		return mob.maxHealth() > 0.0F && mob.health() <= 0.0F;
+		return CatRealmDisplayItemResolver.isDeadMobLook(mob);
 	}
 
 	static @Nullable Component resolveRadarMobName(MobLook mob, @Nullable Component entityCustomName) {
@@ -375,43 +351,15 @@ public final class CatRealmRadarMobService {
 	}
 
 	public static boolean isPartOfEntitySkeleton(Display.ItemDisplay display) {
-		if (isEntitySkeletonStack(display.getItemStack())) {
-			return true;
-		}
-		Entity vehicle = display.getVehicle();
-		return vehicle instanceof Display.ItemDisplay parent && isEntitySkeletonStack(parent.getItemStack());
+		return CatRealmDisplayItemResolver.isPartOfEntitySkeleton(display);
 	}
 
 	public static boolean hasNearbyDeadSkeleton(@Nullable Entity entity) {
-		if (entity == null || entity.level() == null) {
-			return false;
-		}
-		Entity vehicle = entity.getVehicle();
-		if (vehicle instanceof Display.ItemDisplay parent && isDeadSkeletonStack(parent.getItemStack())) {
-			return true;
-		}
-		for (Entity passenger : entity.getPassengers()) {
-			if (passenger instanceof Display.ItemDisplay child && isDeadSkeletonStack(child.getItemStack())) {
-				return true;
-			}
-		}
-		List<Display.ItemDisplay> nearby = entity.level().getEntitiesOfClass(
-				Display.ItemDisplay.class,
-				entity.getBoundingBox().inflate(0.8, DEAD_MOB_Y_TOLERANCE, 0.8),
-				display -> !display.isRemoved() && isDeadSkeletonStack(display.getItemStack())
-		);
-		for (Display.ItemDisplay display : nearby) {
-			double dx = entity.getX() - display.getX();
-			double dz = entity.getZ() - display.getZ();
-			if (dx * dx + dz * dz <= DEAD_MOB_XZ_DIST_SQR) {
-				return true;
-			}
-		}
-		return false;
+		return CatRealmDisplayItemResolver.hasNearbyDeadSkeleton(entity);
 	}
 
 	private static @Nullable Component resolveFurnitureName(Display.ItemDisplay display) {
-		if (isPartOfEntitySkeleton(display)) {
+		if (CatRealmDisplayItemResolver.isPartOfEntitySkeleton(display)) {
 			return null;
 		}
 		ItemStack stack = display.getItemStack();
@@ -431,26 +379,29 @@ public final class CatRealmRadarMobService {
 		}
 		ClientLevel level = client.level;
 		LocalPlayer player = client.player;
-		if (level == null || player == null || !isRadarActive()) {
+		boolean active = level != null && player != null && computeRadarActive();
+		radarActive = active;
+		if (!active) {
 			if (!radarMobsByEntityId.isEmpty()) {
-				radarMobsByEntityId = Map.of();
+				radarMobsByEntityId = Int2ObjectMaps.emptyMap();
 			}
 			if (!radarFurnitureByEntityId.isEmpty()) {
-				radarFurnitureByEntityId = Map.of();
+				radarFurnitureByEntityId = Int2ObjectMaps.emptyMap();
 			}
 			if (!radarHiddenDeadEntityIds.isEmpty()) {
-				radarHiddenDeadEntityIds = Set.of();
+				radarHiddenDeadEntityIds = IntSets.emptySet();
 			}
 			return;
 		}
 
 		tickCounter++;
 		boolean fullScan = (tickCounter % SCAN_INTERVAL_TICKS) == 1;
-		boolean needsRebuild = dirty;
+		boolean needsRebuild = dirty && (tickCounter - lastScanTick) >= MIN_DIRTY_REBUILD_INTERVAL_TICKS;
 		if (!fullScan && !needsRebuild) {
 			return;
 		}
 		dirty = false;
+		lastScanTick = tickCounter;
 
 		AABB scanBox = player.getBoundingBox().inflate(SCAN_HORIZONTAL_RADIUS, SCAN_VERTICAL_RADIUS, SCAN_HORIZONTAL_RADIUS);
 		boolean gatewayReady = SyncGatewayBridge.isGatewayReady();
@@ -462,15 +413,24 @@ public final class CatRealmRadarMobService {
 		boolean showMagicSummons = radarConfig.showMagicSummons;
 		boolean showAnyDisplayProp = showFurniture || showManaBalls || showMagicCircles || showMagicEntities || showMagicSummons;
 
-		List<Interaction> interactions = gatewayReady
-				? level.getEntitiesOfClass(Interaction.class, scanBox, entity -> !entity.isRemoved() && !entity.isSpectator())
-				: List.of();
+		List<Interaction> interactions = gatewayReady ? new ArrayList<>() : List.of();
+		List<Display.ItemDisplay> itemDisplays = new ArrayList<>();
+		List<LivingEntity> nearbyLiving = new ArrayList<>();
 
-		List<Display.ItemDisplay> itemDisplays = level.getEntitiesOfClass(
-				Display.ItemDisplay.class,
-				scanBox,
-				entity -> !entity.isRemoved()
-		);
+		for (Entity entity : level.entitiesForRendering()) {
+			if (entity.isRemoved() || !scanBox.intersects(entity.getBoundingBox())) {
+				continue;
+			}
+			if (entity instanceof Display.ItemDisplay display) {
+				itemDisplays.add(display);
+			} else if (gatewayReady && entity instanceof Interaction interaction) {
+				if (!interaction.isSpectator()) {
+					interactions.add(interaction);
+				}
+			} else if (entity instanceof LivingEntity living && !(entity instanceof Player)) {
+				nearbyLiving.add(living);
+			}
+		}
 
 		List<Vec3Pos> furniturePositions = List.of();
 		List<FurnitureCandidate> displayPropCandidates = List.of();
@@ -478,14 +438,16 @@ public final class CatRealmRadarMobService {
 		List<MagicCircleCandidate> magicSummonCandidates = List.of();
 		List<MagicCircleCandidate> magicEntityCandidates = List.of();
 		List<Vec3Pos> deadSkeletonPositions = List.of();
-		Set<Integer> deadSkeletonIds = Set.of();
-		Map<Integer, Component> skeletonNameByEntityId = Map.of();
+		IntSet deadSkeletonIds = IntSets.emptySet();
+		Int2ObjectMap<Component> skeletonNameByEntityId = Int2ObjectMaps.emptyMap();
 		List<CatRealmDisplayItemResolver.SkeletonAnchor> skeletonAnchors = List.of();
 		if (!itemDisplays.isEmpty()) {
 			furniturePositions = new ArrayList<>();
 			deadSkeletonPositions = new ArrayList<>();
-			deadSkeletonIds = new HashSet<>();
-			skeletonNameByEntityId = new HashMap<>();
+			IntOpenHashSet deadIds = new IntOpenHashSet();
+			deadSkeletonIds = deadIds;
+			Int2ObjectOpenHashMap<Component> skeletonNames = new Int2ObjectOpenHashMap<>();
+			skeletonNameByEntityId = skeletonNames;
 			skeletonAnchors = new ArrayList<>();
 			if (showFurniture || showManaBalls) {
 				displayPropCandidates = new ArrayList<>();
@@ -501,8 +463,8 @@ public final class CatRealmRadarMobService {
 			}
 			for (Display.ItemDisplay display : itemDisplays) {
 				ItemStack stack = display.getItemStack();
-				if (isDeadSkeletonStack(stack)) {
-					deadSkeletonIds.add(display.getId());
+				if (CatRealmDisplayItemResolver.isDeadSkeletonStack(stack)) {
+					deadIds.add(display.getId());
 					deadSkeletonPositions.add(new Vec3Pos(display.getX(), display.getY(), display.getZ()));
 					continue;
 				}
@@ -510,7 +472,7 @@ public final class CatRealmRadarMobService {
 						CatRealmDisplayItemResolver.resolveEntitySkeletonStack(stack);
 				if (skeletonInfo.isPresent()) {
 					CatRealmDisplayItemResolver.EntitySkeletonInfo info = skeletonInfo.get();
-					skeletonNameByEntityId.put(display.getId(), info.name());
+					skeletonNames.put(display.getId(), info.name());
 					skeletonAnchors.add(new CatRealmDisplayItemResolver.SkeletonAnchor(
 							display.getId(),
 							display.getX(),
@@ -554,7 +516,7 @@ public final class CatRealmRadarMobService {
 									display.getX(),
 									display.getY(),
 									display.getZ(),
-									CatRealmDisplayItemResolver.spellEffectPartPriority(stack),
+									0,
 									MAGIC_ENTITY_NAME
 							));
 						}
@@ -583,10 +545,10 @@ public final class CatRealmRadarMobService {
 
 		if (deadSkeletonPositions.isEmpty()) {
 			if (!radarHiddenDeadEntityIds.isEmpty()) {
-				radarHiddenDeadEntityIds = Set.of();
+				radarHiddenDeadEntityIds = IntSets.emptySet();
 			}
 		} else {
-			rebuildHiddenDeadEntities(level, scanBox, deadSkeletonIds, deadSkeletonPositions);
+			rebuildHiddenDeadEntities(nearbyLiving, deadSkeletonIds, deadSkeletonPositions);
 		}
 
 		if (gatewayReady) {
@@ -594,8 +556,7 @@ public final class CatRealmRadarMobService {
 				queryUnresolvedInteractions(player, interactions, furniturePositions, deadSkeletonIds, deadSkeletonPositions);
 			}
 			rebuildRepresentatives(
-					level,
-					scanBox,
+					nearbyLiving,
 					interactions,
 					deadSkeletonIds,
 					deadSkeletonPositions,
@@ -603,61 +564,58 @@ public final class CatRealmRadarMobService {
 					skeletonAnchors
 			);
 		} else if (!radarMobsByEntityId.isEmpty()) {
-			radarMobsByEntityId = Map.of();
+			radarMobsByEntityId = Int2ObjectMaps.emptyMap();
 		}
 
 		if (showAnyDisplayProp) {
-			Map<Integer, Component> props = selectFurnitureRepresentatives(displayPropCandidates);
-			Map<Integer, Component> circles = selectMagicCircleRepresentatives(magicCircleCandidates);
-			Map<Integer, Component> summons = selectMagicSummonRepresentatives(magicSummonCandidates);
-			Map<Integer, Component> magicEntities = selectMagicEntityRepresentatives(magicEntityCandidates);
+			Int2ObjectMap<Component> props = selectFurnitureRepresentatives(displayPropCandidates);
+			Int2ObjectMap<Component> circles = selectMagicCircleRepresentatives(magicCircleCandidates);
+			Int2ObjectMap<Component> summons = selectMagicSummonRepresentatives(magicSummonCandidates);
+			Int2ObjectMap<Component> magicEntities = selectMagicEntityRepresentatives(magicEntityCandidates);
 			int total = props.size() + circles.size() + summons.size() + magicEntities.size();
 			if (total == 0) {
-				radarFurnitureByEntityId = Map.of();
+				radarFurnitureByEntityId = Int2ObjectMaps.emptyMap();
 			} else {
-				Map<Integer, Component> merged = new HashMap<>(total);
+				Int2ObjectOpenHashMap<Component> merged = new Int2ObjectOpenHashMap<>(total);
 				merged.putAll(props);
 				merged.putAll(circles);
 				merged.putAll(summons);
 				merged.putAll(magicEntities);
-				radarFurnitureByEntityId = Map.copyOf(merged);
+				radarFurnitureByEntityId = Int2ObjectMaps.unmodifiable(merged);
 			}
 		} else if (!radarFurnitureByEntityId.isEmpty()) {
-			radarFurnitureByEntityId = Map.of();
+			radarFurnitureByEntityId = Int2ObjectMaps.emptyMap();
 		}
 	}
 
 	private static void rebuildHiddenDeadEntities(
-			ClientLevel level,
-			AABB scanBox,
-			Set<Integer> deadSkeletonIds,
+			List<LivingEntity> livingEntities,
+			IntSet deadSkeletonIds,
 			List<Vec3Pos> deadSkeletonPositions
 	) {
-		List<LivingEntity> livingEntities = level.getEntitiesOfClass(
-				LivingEntity.class,
-				scanBox,
-				entity -> !(entity instanceof Player) && !entity.isRemoved()
-		);
 		if (livingEntities.isEmpty()) {
-			radarHiddenDeadEntityIds = Set.of();
+			radarHiddenDeadEntityIds = IntSets.emptySet();
 			return;
 		}
-		Set<Integer> hidden = new HashSet<>();
+		IntOpenHashSet hidden = null;
 		for (LivingEntity living : livingEntities) {
 			if (living.isDeadOrDying()
 					|| hasPassengerInSet(living, deadSkeletonIds)
 					|| (living.isInvisible() && isNearAny(living, deadSkeletonPositions, DEAD_MOB_XZ_DIST_SQR, DEAD_MOB_Y_TOLERANCE))) {
+				if (hidden == null) {
+					hidden = new IntOpenHashSet();
+				}
 				hidden.add(living.getId());
 			}
 		}
-		radarHiddenDeadEntityIds = hidden.isEmpty() ? Set.of() : Set.copyOf(hidden);
+		radarHiddenDeadEntityIds = hidden == null ? IntSets.emptySet() : IntSets.unmodifiable(hidden);
 	}
 
 	private static void queryUnresolvedInteractions(
 			LocalPlayer player,
 			List<Interaction> interactions,
 			List<Vec3Pos> furniturePositions,
-			Set<Integer> deadSkeletonIds,
+			IntSet deadSkeletonIds,
 			List<Vec3Pos> deadSkeletonPositions
 	) {
 		List<Interaction> toQuery = new ArrayList<>();
@@ -693,7 +651,7 @@ public final class CatRealmRadarMobService {
 
 	private static boolean isAssociatedWithDeadSkeleton(
 			Entity entity,
-			Set<Integer> deadSkeletonIds,
+			IntSet deadSkeletonIds,
 			List<Vec3Pos> deadSkeletonPositions
 	) {
 		if (deadSkeletonIds.isEmpty() && deadSkeletonPositions.isEmpty()) {
@@ -709,7 +667,7 @@ public final class CatRealmRadarMobService {
 		return isNearAny(entity, deadSkeletonPositions, DEAD_MOB_XZ_DIST_SQR, DEAD_MOB_Y_TOLERANCE);
 	}
 
-	private static boolean hasPassengerInSet(Entity entity, Set<Integer> entityIds) {
+	private static boolean hasPassengerInSet(Entity entity, IntSet entityIds) {
 		if (entityIds.isEmpty()) {
 			return false;
 		}
@@ -740,7 +698,7 @@ public final class CatRealmRadarMobService {
 
 	private static @Nullable Component resolveSkeletonNameForEntity(
 			Entity entity,
-			Map<Integer, Component> skeletonNameByEntityId,
+			Int2ObjectMap<Component> skeletonNameByEntityId,
 			List<CatRealmDisplayItemResolver.SkeletonAnchor> skeletonAnchors
 	) {
 		if (skeletonNameByEntityId.isEmpty() && skeletonAnchors.isEmpty()) {
@@ -775,14 +733,14 @@ public final class CatRealmRadarMobService {
 	}
 
 	private static void rebuildRepresentatives(
-			ClientLevel level,
-			AABB scanBox,
+			List<LivingEntity> nearbyLiving,
 			List<Interaction> interactions,
-			Set<Integer> deadSkeletonIds,
+			IntSet deadSkeletonIds,
 			List<Vec3Pos> deadSkeletonPositions,
-			Map<Integer, Component> skeletonNameByEntityId,
+			Int2ObjectMap<Component> skeletonNameByEntityId,
 			List<CatRealmDisplayItemResolver.SkeletonAnchor> skeletonAnchors
 	) {
+		boolean mobLookActive = CatRealmMobLookService.isActive();
 		List<ConfirmedCandidate> confirmed = new ArrayList<>();
 		List<Vec3Pos> confirmedInteractionPositions = new ArrayList<>();
 		for (Interaction interaction : interactions) {
@@ -790,11 +748,14 @@ public final class CatRealmRadarMobService {
 				continue;
 			}
 			Optional<MobLook> cached = CACHE.getCached(interaction.getUUID());
+			if (cached.isEmpty() && mobLookActive) {
+				cached = CatRealmMobLookService.getCached(interaction);
+			}
 			if (cached.isEmpty()) {
 				continue;
 			}
 			MobLook mob = cached.get();
-			if (isDeadMobLook(mob)) {
+			if (CatRealmDisplayItemResolver.isDeadMobLook(mob)) {
 				continue;
 			}
 			Component resolvedName = resolveRadarMobName(mob, interaction.getCustomName());
@@ -815,43 +776,55 @@ public final class CatRealmRadarMobService {
 			confirmedInteractionPositions.add(new Vec3Pos(interaction.getX(), interaction.getY(), interaction.getZ()));
 		}
 
-		Map<Integer, Component> selected = selectRepresentatives(confirmed);
-		if (skeletonAnchors.isEmpty()) {
-			radarMobsByEntityId = selected;
-			return;
+		Int2ObjectMap<Component> selected = selectRepresentatives(confirmed);
+		Int2ObjectOpenHashMap<Component> merged = null;
+
+		// Pre-merge any crosshair-aimed custom mob confirmed via CatRealmMobLookService so render-thread lookups stay lock-free O(1).
+		if (mobLookActive) {
+			Entity aimed = CatRealmMobLookService.getLastAimedEntity();
+			if (aimed != null
+					&& !selected.containsKey(aimed.getId())
+					&& !isAssociatedWithDeadSkeleton(aimed, deadSkeletonIds, deadSkeletonPositions)) {
+				Optional<MobLook> aimedMob = CatRealmMobLookService.getCached(aimed);
+				if (aimedMob.isPresent() && !CatRealmDisplayItemResolver.isDeadMobLook(aimedMob.get())) {
+					Component name = resolveRadarMobName(aimedMob.get(), aimed.getCustomName());
+					if (name == null) {
+						name = resolveSkeletonNameForEntity(aimed, skeletonNameByEntityId, skeletonAnchors);
+					}
+					if (name == null) {
+						name = aimed.getName();
+					}
+					merged = new Int2ObjectOpenHashMap<>(selected);
+					merged.put(aimed.getId(), name);
+				}
+			}
 		}
 
-		// Also label unnamed invisible LivingEntity summons when they carry a known skeleton without a confirmed Interaction.
-		List<LivingEntity> invisibleLiving = level.getEntitiesOfClass(
-				LivingEntity.class,
-				scanBox,
-				entity -> !(entity instanceof Player)
-						&& !(entity instanceof ArmorStand)
-						&& !entity.isRemoved()
-						&& entity.isInvisible()
-						&& !entity.isDeadOrDying()
-						&& entity.getCustomName() == null
-						&& !radarHiddenDeadEntityIds.contains(entity.getId())
-		);
-		if (invisibleLiving.isEmpty()) {
-			radarMobsByEntityId = selected;
-			return;
+		if (!skeletonAnchors.isEmpty() && !nearbyLiving.isEmpty()) {
+			// Also label unnamed invisible LivingEntity summons when they carry a known skeleton without a confirmed Interaction.
+			for (LivingEntity living : nearbyLiving) {
+				if (living instanceof ArmorStand
+						|| !living.isInvisible()
+						|| living.isDeadOrDying()
+						|| living.getCustomName() != null
+						|| radarHiddenDeadEntityIds.contains(living.getId())) {
+					continue;
+				}
+				if (isAssociatedWithDeadSkeleton(living, deadSkeletonIds, deadSkeletonPositions)
+						|| isNearAny(living, confirmedInteractionPositions, DEAD_MOB_XZ_DIST_SQR, DEAD_MOB_Y_TOLERANCE)) {
+					continue;
+				}
+				Component skeletonName = resolveSkeletonNameForEntity(living, skeletonNameByEntityId, skeletonAnchors);
+				if (skeletonName == null) {
+					continue;
+				}
+				if (merged == null) {
+					merged = new Int2ObjectOpenHashMap<>(selected);
+				}
+				merged.putIfAbsent(living.getId(), skeletonName);
+			}
 		}
-		Map<Integer, Component> merged = null;
-		for (LivingEntity living : invisibleLiving) {
-			if (isAssociatedWithDeadSkeleton(living, deadSkeletonIds, deadSkeletonPositions)
-					|| isNearAny(living, confirmedInteractionPositions, DEAD_MOB_XZ_DIST_SQR, DEAD_MOB_Y_TOLERANCE)) {
-				continue;
-			}
-			Component skeletonName = resolveSkeletonNameForEntity(living, skeletonNameByEntityId, skeletonAnchors);
-			if (skeletonName == null) {
-				continue;
-			}
-			if (merged == null) {
-				merged = new HashMap<>(selected);
-			}
-			merged.putIfAbsent(living.getId(), skeletonName);
-		}
-		radarMobsByEntityId = merged != null ? Map.copyOf(merged) : selected;
+
+		radarMobsByEntityId = merged != null ? Int2ObjectMaps.unmodifiable(merged) : selected;
 	}
 }

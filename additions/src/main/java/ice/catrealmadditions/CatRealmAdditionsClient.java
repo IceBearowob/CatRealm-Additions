@@ -8,6 +8,7 @@ import ice.catrealmadditions.command.AdditionsCommands;
 import ice.catrealmadditions.config.AdditionsConfigTab;
 import ice.catrealmadditions.config.CatRealmConfig;
 import ice.catrealmadditions.gui.CatRealmGuiSplitClickEnhancer;
+import ice.catrealmadditions.sound.CatRealmSoundRouter;
 import ice.catrealmadditions.warp.CatRealmEnvironmentTracker;
 import ice.catrealmadditions.warp.PublicWarpSuggestionFeature;
 import ice.catrealmcore.CatRealmCoreClient;
@@ -42,6 +43,7 @@ public final class CatRealmAdditionsClient implements ClientModInitializer {
 		ChatLogCleanFeature.init();
 		PublicWarpSuggestionFeature.init();
 		CatRealmGuiSplitClickEnhancer.init();
+		CatRealmSoundRouter.init();
 
 		CatRealmConfigRegistry.registerTab(new AdditionsConfigTab());
 		CatRealmConfigRegistry.registerCacheClearAction(

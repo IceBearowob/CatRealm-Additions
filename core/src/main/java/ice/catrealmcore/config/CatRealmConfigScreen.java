@@ -56,12 +56,12 @@ public final class CatRealmConfigScreen extends Screen implements CatRealmConfig
 		this.layout = new HeaderAndFooterLayout(this, 24, FOOTER_HEIGHT);
 
 		if (!this.entries.isEmpty()) {
-			List<ConfigTabBarCompat.TabSpec> specs = new ArrayList<>(this.entries.size());
+			List<ConfigTabBarTypes.TabSpec> specs = new ArrayList<>(this.entries.size());
 			for (int i = 0; i < this.entries.size(); i++) {
 				TabEntry entry = this.entries.get(i);
 				CatRealmConfigUi.ConfigList list = new CatRealmConfigUi.ConfigList(this.minecraft, this.width, this.layout);
 				entry.session().populate(list, this);
-				specs.add(new ConfigTabBarCompat.TabSpec(entry.provider().title(), list));
+				specs.add(new ConfigTabBarTypes.TabSpec(entry.provider().title(), list));
 			}
 
 			this.tabManager = new TabManager(
@@ -75,7 +75,14 @@ public final class CatRealmConfigScreen extends Screen implements CatRealmConfig
 							}
 						}
 					},
-					ignored -> {}
+					tab -> {
+						if (this.tabNavigationBar != null) {
+							int index = this.tabNavigationBar.indexOf(tab);
+							if (index >= 0 && index < this.entries.size()) {
+								this.entries.get(index).session().onTabDeselected();
+							}
+						}
+					}
 			);
 
 			this.tabNavigationBar = ConfigTabBarCompat.create(this.tabManager, this.width, specs);
@@ -135,8 +142,8 @@ public final class CatRealmConfigScreen extends Screen implements CatRealmConfig
 
 	@Override
 	public boolean keyPressed(KeyEvent event) {
-		for (TabEntry entry : this.entries) {
-			if (entry.session().handleKeyPressed(event)) {
+		if (this.selectedTabIndex >= 0 && this.selectedTabIndex < this.entries.size()) {
+			if (this.entries.get(this.selectedTabIndex).session().handleKeyPressed(event)) {
 				return true;
 			}
 		}

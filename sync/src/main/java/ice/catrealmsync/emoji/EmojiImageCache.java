@@ -1,8 +1,11 @@
 package ice.catrealmsync.emoji;
 
 import cat.realm.gateway.api.Emoji;
-import com.mojang.blaze3d.platform.NativeImage;
+import ice.catrealmcore.compat.GpuTextureLruCache;
 import ice.catrealmcore.compat.McTextureHandle;
+import ice.catrealmcore.compat.McTextureUtils;
+import ice.catrealmcore.util.CatRealmHttp;
+import ice.catrealmcore.util.DiskCacheUtils;
 import ice.catrealmcore.util.GifDecoder;
 import ice.catrealmsync.CatRealmSyncClient;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
@@ -11,24 +14,23 @@ import net.minecraft.client.Minecraft;
 import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.URI;
-import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.time.Duration;
-import java.util.Iterator;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.stream.Stream;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
 
 /**
  * Two-tier cache (disk + GPU LRU) for CatRealm Discord emojis and hover-animated GIFs.
@@ -43,11 +45,13 @@ public final class EmojiImageCache {
 	private static final int MAX_UPLOADS_PER_FRAME = 4;
 	private static final long FAILURE_RETRY_COOLDOWN_MS = 60_000L;
 	private static final int MAX_DOWNLOAD_BYTES = 4 * 1024 * 1024;
+	private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(8);
 
 	private static final EmojiImageCache INSTANCE = new EmojiImageCache();
 
-	public record StaticTexture(McTextureHandle texture, int width, int height) {
-		void close() {
+	public record StaticTexture(McTextureHandle texture, int width, int height) implements AutoCloseable {
+		@Override
+		public void close() {
 			texture.close();
 		}
 	}
@@ -61,20 +65,21 @@ public final class EmojiImageCache {
 			int frameCount,
 			int[] frameDelaysMs,
 			int totalDurationMs
-	) {
+	) implements AutoCloseable {
 		public int frameIndexAt(long elapsedMs) {
 			return GifDecoder.frameIndexAt(frameCount, frameDelaysMs, totalDurationMs, elapsedMs);
 		}
 
-		void close() {
+		@Override
+		public void close() {
 			texture.close();
 		}
 	}
 
-	private record PendingStaticUpload(long emojiId, GifDecoder.DecodedImage decoded) {
+	private record PendingStaticUpload(long emojiId, long generation, GifDecoder.DecodedImage decoded) {
 	}
 
-	private record PendingAnimUpload(long emojiId, GifDecoder.DecodedSpriteSheet decoded) {
+	private record PendingAnimUpload(long emojiId, long generation, GifDecoder.DecodedSpriteSheet decoded) {
 	}
 
 	private static final String USER_AGENT = "CatRealmAdditions/" + FabricLoader.getInstance()
@@ -83,11 +88,12 @@ public final class EmojiImageCache {
 			.orElse("unknown");
 
 	private final Path diskCacheDir;
-	private final HttpClient httpClient;
 	private final ExecutorService workerPool;
 
-	private final LinkedHashMap<Long, StaticTexture> staticGpuCache = new LinkedHashMap<>(64, 0.75f, true);
-	private final LinkedHashMap<Long, AnimatedTexture> animGpuCache = new LinkedHashMap<>(16, 0.75f, true);
+	private final GpuTextureLruCache<Long, StaticTexture> staticGpuCache =
+			new GpuTextureLruCache<>(MAX_STATIC_GPU_ENTRIES);
+	private final GpuTextureLruCache<Long, AnimatedTexture> animGpuCache =
+			new GpuTextureLruCache<>(MAX_ANIM_GPU_ENTRIES);
 
 	private final Set<Long> inFlightStatic = ConcurrentHashMap.newKeySet();
 	private final Set<Long> inFlightAnim = ConcurrentHashMap.newKeySet();
@@ -97,9 +103,13 @@ public final class EmojiImageCache {
 	private final ConcurrentLinkedQueue<PendingStaticUpload> pendingStaticUploads = new ConcurrentLinkedQueue<>();
 	private final ConcurrentLinkedQueue<PendingAnimUpload> pendingAnimUploads = new ConcurrentLinkedQueue<>();
 
+	private final AtomicLong cacheGeneration = new AtomicLong();
+	private final AtomicInteger diskTrimCounter = new AtomicInteger();
+	private final AtomicBoolean trimmingDisk = new AtomicBoolean();
+	private final AtomicInteger loggedErrors = new AtomicInteger();
+	private final AtomicInteger cachedDiskFileCount = new AtomicInteger(-1);
+
 	private volatile boolean shutdownRegistered;
-	private volatile int diskTrimCounter;
-	private int loggedErrors;
 
 	private EmojiImageCache() {
 		this.diskCacheDir = FabricLoader.getInstance()
@@ -107,16 +117,7 @@ public final class EmojiImageCache {
 				.resolve("cache")
 				.resolve("catrealm-sync")
 				.resolve("emojis");
-		this.workerPool = Executors.newFixedThreadPool(6, runnable -> {
-			Thread t = new Thread(runnable, "catrealm-emoji-loader");
-			t.setDaemon(true);
-			return t;
-		});
-		// Do NOT share workerPool with HttpClient: blocking send() on workerPool would starve HttpClient callbacks.
-		this.httpClient = HttpClient.newBuilder()
-				.connectTimeout(Duration.ofSeconds(6))
-				.followRedirects(HttpClient.Redirect.NORMAL)
-				.build();
+		this.workerPool = CatRealmHttp.newDaemonPool(6, "catrealm-emoji-loader");
 	}
 
 	public static EmojiImageCache get() {
@@ -139,14 +140,16 @@ public final class EmojiImageCache {
 		while (uploaded < MAX_UPLOADS_PER_FRAME) {
 			PendingAnimUpload anim = pendingAnimUploads.poll();
 			if (anim != null) {
-				uploadAnimatedOnRenderThread(anim);
-				uploaded++;
+				if (uploadAnimatedOnRenderThread(anim)) {
+					uploaded++;
+				}
 				continue;
 			}
 			PendingStaticUpload stat = pendingStaticUploads.poll();
 			if (stat != null) {
-				uploadStaticOnRenderThread(stat);
-				uploaded++;
+				if (uploadStaticOnRenderThread(stat)) {
+					uploaded++;
+				}
 				continue;
 			}
 			break;
@@ -166,9 +169,10 @@ public final class EmojiImageCache {
 		}
 
 		if (inFlightStatic.add(id)) {
+			long gen = cacheGeneration.get();
 			URI imageUri = emoji.image();
 			int maxDim = emoji.sticker() ? MAX_STATIC_STICKER_PX : MAX_STATIC_EMOJI_PX;
-			workerPool.submit(() -> loadStaticAsync(id, imageUri, maxDim));
+			workerPool.submit(() -> loadStaticAsync(id, imageUri, maxDim, gen));
 		}
 		return null;
 	}
@@ -190,7 +194,8 @@ public final class EmojiImageCache {
 		}
 
 		if (inFlightAnim.add(id)) {
-			workerPool.submit(() -> loadAnimationAsync(id, animUri));
+			long gen = cacheGeneration.get();
+			workerPool.submit(() -> loadAnimationAsync(id, animUri, gen));
 		}
 		return null;
 	}
@@ -205,14 +210,13 @@ public final class EmojiImageCache {
 	}
 
 	public int getDiskCacheFileCount() {
-		if (!Files.isDirectory(diskCacheDir)) {
-			return 0;
+		int cached = cachedDiskFileCount.get();
+		if (cached >= 0) {
+			return cached;
 		}
-		try (Stream<Path> stream = Files.list(diskCacheDir)) {
-			return (int) stream.filter(Files::isRegularFile).count();
-		} catch (IOException e) {
-			return 0;
-		}
+		int counted = DiskCacheUtils.countRegularFiles(diskCacheDir);
+		cachedDiskFileCount.compareAndSet(-1, counted);
+		return counted;
 	}
 
 	public void clearGpuCache() {
@@ -220,23 +224,32 @@ public final class EmojiImageCache {
 	}
 
 	public int clearAllCaches() {
-		clearGpuCache();
+		invalidateInMemoryState();
+		int deleted = DiskCacheUtils.clearDirectory(diskCacheDir);
+		cachedDiskFileCount.set(0);
+		return deleted;
+	}
+
+	/**
+	 * Immediately clears in-memory/GPU caches and deletes disk cache files asynchronously on the worker pool,
+	 * invoking {@code onComplete} on the Minecraft client thread with the number of deleted files.
+	 */
+	public void clearAllCachesAsync(Consumer<Integer> onComplete) {
+		invalidateInMemoryState();
+		workerPool.submit(() -> {
+			int deleted = DiskCacheUtils.clearDirectory(diskCacheDir);
+			cachedDiskFileCount.set(0);
+			Minecraft.getInstance().execute(() -> onComplete.accept(deleted));
+		});
+	}
+
+	private void invalidateInMemoryState() {
+		cacheGeneration.incrementAndGet();
 		failedStaticUntil.clear();
 		failedAnimUntil.clear();
-		int deleted = 0;
-		if (Files.isDirectory(diskCacheDir)) {
-			try (Stream<Path> stream = Files.list(diskCacheDir)) {
-				List<Path> files = stream.filter(Files::isRegularFile).toList();
-				for (Path file : files) {
-					if (Files.deleteIfExists(file)) {
-						deleted++;
-					}
-				}
-			} catch (IOException e) {
-				CatRealmSyncClient.LOGGER.warn("[CRAdd] Failed to clear emoji disk cache.", e);
-			}
-		}
-		return deleted;
+		inFlightStatic.clear();
+		inFlightAnim.clear();
+		clearGpuCache();
 	}
 
 	private void shutdown() {
@@ -245,20 +258,21 @@ public final class EmojiImageCache {
 	}
 
 	private void clearGpuCacheOnRenderThread() {
+		cacheGeneration.incrementAndGet();
 		pendingStaticUploads.clear();
 		pendingAnimUploads.clear();
-		for (StaticTexture texture : staticGpuCache.values()) {
-			texture.close();
-		}
+		inFlightStatic.clear();
+		inFlightAnim.clear();
 		staticGpuCache.clear();
-		for (AnimatedTexture texture : animGpuCache.values()) {
-			texture.close();
-		}
 		animGpuCache.clear();
 	}
 
-	private void loadStaticAsync(long id, URI originalUri, int maxDim) {
+	private void loadStaticAsync(long id, URI originalUri, int maxDim, long gen) {
+		boolean handedOff = false;
 		try {
+			if (cacheGeneration.get() != gen) {
+				return;
+			}
 			Path diskFile = diskCacheDir.resolve("static_" + id + ".img");
 			byte[] bytes = readDiskCache(diskFile);
 			if (bytes == null) {
@@ -267,11 +281,14 @@ public final class EmojiImageCache {
 				if (bytes == null && !sizedUri.equals(originalUri)) {
 					bytes = downloadBytes(originalUri);
 				}
-				if (bytes != null) {
-					writeDiskCache(diskFile, bytes);
+				if (bytes != null && cacheGeneration.get() == gen) {
+					writeDiskCache(diskFile, bytes, gen);
 				}
 			}
 
+			if (cacheGeneration.get() != gen) {
+				return;
+			}
 			if (bytes == null) {
 				failedStaticUntil.put(id, System.currentTimeMillis() + FAILURE_RETRY_COOLDOWN_MS);
 				return;
@@ -279,24 +296,38 @@ public final class EmojiImageCache {
 
 			GifDecoder.DecodedImage decoded = GifDecoder.decodeStatic(bytes, maxDim);
 			if (decoded == null) {
-				Files.deleteIfExists(diskFile);
+				if (Files.deleteIfExists(diskFile)) {
+					adjustCachedDiskCount(-1);
+				}
 				failedStaticUntil.put(id, System.currentTimeMillis() + FAILURE_RETRY_COOLDOWN_MS);
 				logLoadFailure("Failed to decode static image for emoji " + id + " (" + originalUri + ")");
 				return;
 			}
 
+			if (cacheGeneration.get() != gen) {
+				return;
+			}
 			failedStaticUntil.remove(id);
-			pendingStaticUploads.offer(new PendingStaticUpload(id, decoded));
+			pendingStaticUploads.offer(new PendingStaticUpload(id, gen, decoded));
+			handedOff = true;
 		} catch (Exception e) {
-			failedStaticUntil.put(id, System.currentTimeMillis() + FAILURE_RETRY_COOLDOWN_MS);
+			if (cacheGeneration.get() == gen) {
+				failedStaticUntil.put(id, System.currentTimeMillis() + FAILURE_RETRY_COOLDOWN_MS);
+			}
 			logLoadFailure("Failed to load static emoji " + id + " (" + originalUri + "): " + e.getClass().getSimpleName() + " " + e.getMessage());
 		} finally {
-			inFlightStatic.remove(id);
+			if (!handedOff && cacheGeneration.get() == gen) {
+				inFlightStatic.remove(id);
+			}
 		}
 	}
 
-	private void loadAnimationAsync(long id, URI originalUri) {
+	private void loadAnimationAsync(long id, URI originalUri, long gen) {
+		boolean handedOff = false;
 		try {
+			if (cacheGeneration.get() != gen) {
+				return;
+			}
 			Path diskFile = diskCacheDir.resolve("anim_" + id + ".gif");
 			byte[] bytes = readDiskCache(diskFile);
 			if (bytes == null) {
@@ -305,11 +336,14 @@ public final class EmojiImageCache {
 				if (bytes == null && !sizedUri.equals(originalUri)) {
 					bytes = downloadBytes(originalUri);
 				}
-				if (bytes != null) {
-					writeDiskCache(diskFile, bytes);
+				if (bytes != null && cacheGeneration.get() == gen) {
+					writeDiskCache(diskFile, bytes, gen);
 				}
 			}
 
+			if (cacheGeneration.get() != gen) {
+				return;
+			}
 			if (bytes == null) {
 				failedAnimUntil.put(id, System.currentTimeMillis() + FAILURE_RETRY_COOLDOWN_MS);
 				return;
@@ -317,87 +351,87 @@ public final class EmojiImageCache {
 
 			GifDecoder.DecodedSpriteSheet decoded = GifDecoder.decodeAnimatedGif(bytes, MAX_GIF_FRAME_PX);
 			if (decoded == null) {
-				Files.deleteIfExists(diskFile);
+				if (Files.deleteIfExists(diskFile)) {
+					adjustCachedDiskCount(-1);
+				}
 				failedAnimUntil.put(id, System.currentTimeMillis() + FAILURE_RETRY_COOLDOWN_MS);
 				return;
 			}
 
+			if (cacheGeneration.get() != gen) {
+				return;
+			}
 			failedAnimUntil.remove(id);
-			pendingAnimUploads.offer(new PendingAnimUpload(id, decoded));
+			pendingAnimUploads.offer(new PendingAnimUpload(id, gen, decoded));
+			handedOff = true;
 		} catch (Exception e) {
-			failedAnimUntil.put(id, System.currentTimeMillis() + FAILURE_RETRY_COOLDOWN_MS);
+			if (cacheGeneration.get() == gen) {
+				failedAnimUntil.put(id, System.currentTimeMillis() + FAILURE_RETRY_COOLDOWN_MS);
+			}
 			CatRealmSyncClient.LOGGER.debug("[CRAdd] Failed to load animated emoji {}: {}", id, e.getMessage());
 		} finally {
-			inFlightAnim.remove(id);
-		}
-	}
-
-	private void uploadStaticOnRenderThread(PendingStaticUpload pending) {
-		if (staticGpuCache.containsKey(pending.emojiId())) {
-			return;
-		}
-		GifDecoder.DecodedImage img = pending.decoded();
-		McTextureHandle texture = uploadArgbToGpu(
-				"catrealm_emoji_" + pending.emojiId(),
-				img.width(),
-				img.height(),
-				img.argbPixels()
-		);
-		staticGpuCache.put(pending.emojiId(), new StaticTexture(texture, img.width(), img.height()));
-		trimStaticGpuCache();
-	}
-
-	private void uploadAnimatedOnRenderThread(PendingAnimUpload pending) {
-		if (animGpuCache.containsKey(pending.emojiId())) {
-			return;
-		}
-		GifDecoder.DecodedSpriteSheet sheet = pending.decoded();
-		McTextureHandle texture = uploadArgbToGpu(
-				"catrealm_emoji_anim_" + pending.emojiId(),
-				sheet.sheetWidth(),
-				sheet.sheetHeight(),
-				sheet.argbPixels()
-		);
-		animGpuCache.put(pending.emojiId(), new AnimatedTexture(
-				texture,
-				sheet.frameWidth(),
-				sheet.frameHeight(),
-				sheet.cols(),
-				sheet.rows(),
-				sheet.frameCount(),
-				sheet.frameDelaysMs(),
-				sheet.totalDurationMs()
-		));
-		trimAnimGpuCache();
-	}
-
-	private static McTextureHandle uploadArgbToGpu(String label, int width, int height, int[] argbPixels) {
-		try (NativeImage nativeImage = new NativeImage(width, height, false)) {
-			for (int y = 0; y < height; y++) {
-				int rowOffset = y * width;
-				for (int x = 0; x < width; x++) {
-					nativeImage.setPixel(x, y, argbPixels[rowOffset + x]);
-				}
+			if (!handedOff && cacheGeneration.get() == gen) {
+				inFlightAnim.remove(id);
 			}
-			return McTextureHandle.fromNativeImage(label, nativeImage, false);
 		}
 	}
 
-	private void trimStaticGpuCache() {
-		Iterator<Map.Entry<Long, StaticTexture>> it = staticGpuCache.entrySet().iterator();
-		while (staticGpuCache.size() > MAX_STATIC_GPU_ENTRIES && it.hasNext()) {
-			Map.Entry<Long, StaticTexture> eldest = it.next();
-			eldest.getValue().close();
-			it.remove();
+	private boolean uploadStaticOnRenderThread(PendingStaticUpload pending) {
+		try {
+			if (pending.generation() != cacheGeneration.get()) {
+				return false;
+			}
+			if (staticGpuCache.containsKey(pending.emojiId())) {
+				return false;
+			}
+			GifDecoder.DecodedImage img = pending.decoded();
+			McTextureHandle texture = McTextureUtils.fromArgbPixels(
+					"catrealm_emoji_" + pending.emojiId(),
+					img.width(),
+					img.height(),
+					img.argbPixels(),
+					false
+			);
+			staticGpuCache.put(pending.emojiId(), new StaticTexture(texture, img.width(), img.height()));
+			return true;
+		} finally {
+			if (pending.generation() == cacheGeneration.get()) {
+				inFlightStatic.remove(pending.emojiId());
+			}
 		}
 	}
 
-	private void trimAnimGpuCache() {
-		Iterator<Map.Entry<Long, AnimatedTexture>> it = animGpuCache.entrySet().iterator();
-		while (animGpuCache.size() > MAX_ANIM_GPU_ENTRIES && it.hasNext()) {
-			Map.Entry<Long, AnimatedTexture> eldest = it.next();
-			eldest.getValue().close();
-			it.remove();
+	private boolean uploadAnimatedOnRenderThread(PendingAnimUpload pending) {
+		try {
+			if (pending.generation() != cacheGeneration.get()) {
+				return false;
+			}
+			if (animGpuCache.containsKey(pending.emojiId())) {
+				return false;
+			}
+			GifDecoder.DecodedSpriteSheet sheet = pending.decoded();
+			McTextureHandle texture = McTextureUtils.fromArgbPixels(
+					"catrealm_emoji_anim_" + pending.emojiId(),
+					sheet.sheetWidth(),
+					sheet.sheetHeight(),
+					sheet.argbPixels(),
+					false
+			);
+			animGpuCache.put(pending.emojiId(), new AnimatedTexture(
+					texture,
+					sheet.frameWidth(),
+					sheet.frameHeight(),
+					sheet.cols(),
+					sheet.rows(),
+					sheet.frameCount(),
+					sheet.frameDelaysMs(),
+					sheet.totalDurationMs()
+			));
+			return true;
+		} finally {
+			if (pending.generation() == cacheGeneration.get()) {
+				inFlightAnim.remove(pending.emojiId());
+			}
 		}
 	}
 
@@ -408,24 +442,31 @@ public final class EmojiImageCache {
 		try {
 			HttpRequest request = HttpRequest.newBuilder(uri)
 					.GET()
-					.timeout(Duration.ofSeconds(8))
+					.timeout(REQUEST_TIMEOUT)
 					.header("User-Agent", USER_AGENT)
 					.build();
-			HttpResponse<byte[]> response = httpClient.send(request, HttpResponse.BodyHandlers.ofByteArray());
-			if (!EmojiChatHelper.isAllowedDiscordUri(response.uri())) {
-				logLoadFailure("Blocked redirect to non-Discord host: " + response.uri());
-				return null;
+			HttpResponse<InputStream> response = CatRealmHttp.client()
+					.send(request, HttpResponse.BodyHandlers.ofInputStream());
+			try (InputStream bodyStream = response.body()) {
+				if (!EmojiChatHelper.isAllowedDiscordUri(response.uri())) {
+					logLoadFailure("Blocked redirect to non-Discord host: " + response.uri());
+					return null;
+				}
+				if (response.statusCode() < 200 || response.statusCode() >= 300) {
+					logLoadFailure("HTTP " + response.statusCode() + " fetching " + uri);
+					return null;
+				}
+				if (CatRealmHttp.exceedsContentLength(response, MAX_DOWNLOAD_BYTES)) {
+					logLoadFailure("Response exceeds max size fetching " + uri);
+					return null;
+				}
+				byte[] body = CatRealmHttp.readBoundedBytes(bodyStream, MAX_DOWNLOAD_BYTES);
+				if (body == null || body.length == 0) {
+					logLoadFailure("Invalid response body size fetching " + uri);
+					return null;
+				}
+				return body;
 			}
-			if (response.statusCode() < 200 || response.statusCode() >= 300) {
-				logLoadFailure("HTTP " + response.statusCode() + " fetching " + uri);
-				return null;
-			}
-			byte[] body = response.body();
-			if (body == null || body.length == 0 || body.length > MAX_DOWNLOAD_BYTES) {
-				logLoadFailure("Invalid response body size fetching " + uri);
-				return null;
-			}
-			return body;
 		} catch (InterruptedException e) {
 			Thread.currentThread().interrupt();
 			return null;
@@ -436,8 +477,7 @@ public final class EmojiImageCache {
 	}
 
 	private void logLoadFailure(String message) {
-		if (loggedErrors < 10) {
-			loggedErrors++;
+		if (loggedErrors.getAndIncrement() < 10) {
 			CatRealmSyncClient.LOGGER.warn("[CRAdd] {}", message);
 		} else {
 			CatRealmSyncClient.LOGGER.debug("[CRAdd] {}", message);
@@ -451,62 +491,52 @@ public final class EmojiImageCache {
 		try {
 			long size = Files.size(file);
 			if (size <= 0 || size > MAX_DOWNLOAD_BYTES) {
-				Files.deleteIfExists(file);
+				if (Files.deleteIfExists(file)) {
+					adjustCachedDiskCount(-1);
+				}
 				return null;
 			}
-			return Files.readAllBytes(file);
+			byte[] bytes = Files.readAllBytes(file);
+			DiskCacheUtils.touchQuietly(file);
+			return bytes;
 		} catch (IOException e) {
 			return null;
 		}
 	}
 
-	private void writeDiskCache(Path file, byte[] bytes) {
-		Path tmp = diskCacheDir.resolve(file.getFileName() + ".tmp");
-		try {
-			Files.createDirectories(diskCacheDir);
-			Files.write(tmp, bytes);
-			try {
-				Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-			} catch (IOException atomicError) {
-				Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING);
-			}
-			if ((++diskTrimCounter % 32) == 0) {
-				trimDiskCacheIfNeeded();
-			}
-		} catch (IOException e) {
-			try {
-				Files.deleteIfExists(tmp);
-			} catch (IOException ignored) {
-			}
-		}
-	}
-
-	private void trimDiskCacheIfNeeded() {
-		if (!Files.isDirectory(diskCacheDir)) {
+	private void writeDiskCache(Path file, byte[] bytes, long gen) {
+		if (cacheGeneration.get() != gen) {
 			return;
 		}
-		try (Stream<Path> stream = Files.list(diskCacheDir)) {
-			List<Path> files = stream.filter(Files::isRegularFile).toList();
-			if (files.size() <= MAX_DISK_CACHE_ENTRIES) {
-				return;
+		boolean existed = Files.isRegularFile(file);
+		try {
+			DiskCacheUtils.writeAtomic(file, bytes);
+			if (!existed) {
+				adjustCachedDiskCount(1);
 			}
-			List<Path> sortedByMtime = files.stream()
-					.sorted((a, b) -> Long.compare(lastModifiedMillis(a), lastModifiedMillis(b)))
-					.toList();
-			int toDelete = sortedByMtime.size() - MAX_DISK_CACHE_ENTRIES;
-			for (int i = 0; i < toDelete; i++) {
-				Files.deleteIfExists(sortedByMtime.get(i));
+			if ((diskTrimCounter.incrementAndGet() % 32) == 0) {
+				trimDiskCacheIfNeeded(file);
 			}
 		} catch (IOException ignored) {
-			// Best-effort cleanup
+			// Best-effort disk cache write
 		}
 	}
 
-	private static long lastModifiedMillis(Path path) {
-		try {
-			return Files.getLastModifiedTime(path).toMillis();
-		} catch (IOException e) {
-			return 0L;
+	private void trimDiskCacheIfNeeded(@Nullable Path keepFile) {
+		if (!trimmingDisk.compareAndSet(false, true)) {
+			return;
 		}
+		try {
+			List<Path> deleted = DiskCacheUtils.trimByFileCount(diskCacheDir, MAX_DISK_CACHE_ENTRIES, keepFile);
+			if (!deleted.isEmpty()) {
+				adjustCachedDiskCount(-deleted.size());
+			}
+		} finally {
+			trimmingDisk.set(false);
+		}
+	}
+
+	private void adjustCachedDiskCount(int delta) {
+		cachedDiskFileCount.updateAndGet(current -> current >= 0 ? Math.max(0, current + delta) : current);
 	}
 }

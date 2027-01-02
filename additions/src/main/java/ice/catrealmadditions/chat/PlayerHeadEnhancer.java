@@ -9,6 +9,7 @@ import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.chat.Style;
 import net.minecraft.network.chat.contents.ObjectContents;
 import net.minecraft.network.chat.contents.PlainTextContents;
+import net.minecraft.network.chat.contents.TranslatableContents;
 import net.minecraft.network.chat.contents.objects.PlayerSprite;
 import org.jspecify.annotations.Nullable;
 
@@ -59,11 +60,29 @@ public final class PlayerHeadEnhancer {
 			FaceLookup faceLookup,
 			@Nullable PendingConsumer onPending
 	) {
+		return enhance(
+				original,
+				transformed,
+				context,
+				WhisperReplyEnhancer.resolveHeaderOnce(original, context),
+				faceLookup,
+				onPending
+		);
+	}
+
+	static Component enhance(
+			Component original,
+			Component transformed,
+			ChatLinkContext context,
+			WhisperReplyEnhancer.ResolvedHeader resolved,
+			FaceLookup faceLookup,
+			@Nullable PendingConsumer onPending
+	) {
 		if (!context.config().enabled || !context.config().showPlayerHeads) {
 			return transformed;
 		}
 
-		HeaderTarget target = findHeaderTarget(original, transformed, context);
+		HeaderTarget target = findHeaderTarget(original, transformed, context, resolved);
 		if (target == null) {
 			return transformed;
 		}
@@ -89,15 +108,36 @@ public final class PlayerHeadEnhancer {
 			Component transformed,
 			ChatLinkContext context
 	) {
-		String fullText = context.fullMessageText();
-		if (fullText.isEmpty() || fullText.indexOf('<') < 0) {
-			return null;
-		}
+		return findHeaderTarget(original, transformed, context, WhisperReplyEnhancer.resolveHeaderOnce(original, context));
+	}
 
+	private static @Nullable HeaderTarget findHeaderTarget(
+			Component original,
+			Component transformed,
+			ChatLinkContext context,
+			WhisperReplyEnhancer.ResolvedHeader resolved
+	) {
 		// Case 1: Whisper header ([M] <我> → <target> ... or [M] <sender> → <我> ...)
-		WhisperReplyEnhancer.ParsedWhisper whisper = WhisperReplyEnhancer.parseHeader(original, fullText);
+		WhisperReplyEnhancer.ParsedWhisper whisper = resolved.whisper();
 		if (whisper != null) {
-			String query = resolveWhisperQuery(original, transformed, whisper, context);
+			String username = resolved.resolvedUsername();
+			if (username == null && transformed != original) {
+				username = WhisperReplyEnhancer.extractTargetFromComponentSpan(
+						transformed,
+						whisper.partyStart(),
+						whisper.partyEnd(),
+						context.players()
+				);
+			}
+			String query;
+			if (username != null) {
+				query = preferUuidOrName(username, context.players());
+			} else {
+				String cleaned = resolved.cleanedPartyText() != null
+						? resolved.cleanedPartyText()
+						: WhisperReplyEnhancer.extractCleanPartyDisplayText(original, whisper);
+				query = fallbackNicknameQuery(cleaned);
+			}
 			if (query == null) {
 				return null;
 			}
@@ -105,12 +145,32 @@ public final class PlayerHeadEnhancer {
 		}
 
 		// Case 2: Normal channel chat header ([^] <[rank]sender> msg, [HH:mm] <sender> msg, <sender> msg)
-		NormalHeaderSpan header = findNormalHeaderSpan(original, fullText);
+		NormalHeaderSpan header = resolved.normalHeader();
 		if (header == null) {
 			return null;
 		}
 		int tagStart = header.openIdx() + 1;
-		String query = resolveNormalHeaderQuery(original, transformed, tagStart, header.closeIdx(), header.rawTag(), context);
+		String username = resolved.resolvedUsername();
+		if (username == null && transformed != original) {
+			username = WhisperReplyEnhancer.extractTargetFromComponentSpan(
+					transformed,
+					tagStart,
+					header.closeIdx(),
+					context.players()
+			);
+		}
+		String query;
+		if (username != null) {
+			query = preferUuidOrName(username, context.players());
+		} else {
+			String cleaned = WhisperReplyEnhancer.extractCleanDisplayTextInSpan(
+					original,
+					tagStart,
+					header.closeIdx(),
+					header.rawTag()
+			);
+			query = fallbackNicknameQuery(cleaned);
+		}
 		if (query == null) {
 			return null;
 		}
@@ -171,20 +231,6 @@ public final class PlayerHeadEnhancer {
 		return cleaned.trim().isEmpty();
 	}
 
-	private static @Nullable String resolveWhisperQuery(
-			Component original,
-			Component transformed,
-			WhisperReplyEnhancer.ParsedWhisper whisper,
-			ChatLinkContext context
-	) {
-		String resolvedUsername = WhisperReplyEnhancer.resolveTargetUsername(original, transformed, whisper, context);
-		if (resolvedUsername != null) {
-			return preferUuidOrName(resolvedUsername, context.players());
-		}
-		String cleaned = WhisperReplyEnhancer.extractCleanPartyDisplayText(original, whisper);
-		return fallbackNicknameQuery(cleaned);
-	}
-
 	static @Nullable String resolveNormalHeaderUsername(
 			Component original,
 			Component transformed,
@@ -235,24 +281,6 @@ public final class PlayerHeadEnhancer {
 			return rawCleaned;
 		}
 		return null;
-	}
-
-	private static @Nullable String resolveNormalHeaderQuery(
-			Component original,
-			Component transformed,
-			int tagStart,
-			int tagEnd,
-			String rawTag,
-			ChatLinkContext context
-	) {
-		String username = resolveNormalHeaderUsername(original, transformed, tagStart, tagEnd, rawTag, context);
-		if (username != null) {
-			return preferUuidOrName(username, context.players());
-		}
-
-		// 4. Direct nickname lookup via CatRealm web API (/discord/face/{nickname}); non-players return 404 and stay untouched.
-		String cleaned = WhisperReplyEnhancer.extractCleanDisplayTextInSpan(original, tagStart, tagEnd, rawTag);
-		return fallbackNicknameQuery(cleaned);
 	}
 
 	private static String preferUuidOrName(String username, GatewayPlayerIndex.Snapshot players) {
@@ -332,7 +360,7 @@ public final class PlayerHeadEnhancer {
 
 		Style effectiveStyle = node.getStyle().applyTo(parentStyle);
 		int start = cursor[0];
-		String selfText = node.plainCopy().getString();
+		String selfText = WhisperReplyEnhancer.selfText(node);
 		int end = start + selfText.length();
 		cursor[0] = end;
 
@@ -355,6 +383,11 @@ public final class PlayerHeadEnhancer {
 					inserted[0] = true;
 					return Component.empty().append(applyInteractionFrom(head.copy(), effectiveStyle)).append(node);
 				}
+			}
+		} else if (node.getContents() instanceof TranslatableContents) {
+			if (!selfText.isEmpty() && start == targetOffset && !selfText.startsWith("<")) {
+				inserted[0] = true;
+				return Component.empty().append(applyInteractionFrom(head.copy(), effectiveStyle)).append(node);
 			}
 		} else if (!selfText.isEmpty() && start == targetOffset) {
 			inserted[0] = true;
@@ -397,7 +430,7 @@ public final class PlayerHeadEnhancer {
 	) {
 		Style effectiveStyle = node.getStyle().applyTo(parentStyle);
 		int start = cursor[0];
-		String selfText = node.plainCopy().getString();
+		String selfText = WhisperReplyEnhancer.selfText(node);
 		int end = start + selfText.length();
 		cursor[0] = end;
 

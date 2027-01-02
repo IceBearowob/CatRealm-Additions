@@ -22,20 +22,24 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.concurrent.atomic.AtomicReference;
+
 /**
  * Client-only entrypoint for CatRealm Wiki (in-game Ponder Wiki, catalog, recipes, and MP4 skill previews).
  */
 public final class CatRealmWikiClient implements ClientModInitializer {
 	public static final String MOD_ID = "catrealm-wiki";
 	public static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
+	private static final int PENDING_OPEN_TTL_TICKS = 40;
 
-	private static boolean pendingOpenWikiIndex;
-	private static @Nullable String pendingWikiQuery;
+	private record PendingWikiOpen(@Nullable String query, int remainingTicks) {
+	}
+
+	private static final AtomicReference<@Nullable PendingWikiOpen> PENDING_WIKI_OPEN = new AtomicReference<>();
 	private static @Nullable KeyMapping openWikiIndexKey;
 
 	public static void requestOpenWikiIndexScreen(@Nullable String initialQuery) {
-		pendingWikiQuery = initialQuery;
-		pendingOpenWikiIndex = true;
+		PENDING_WIKI_OPEN.set(new PendingWikiOpen(initialQuery, PENDING_OPEN_TTL_TICKS));
 	}
 
 	@Override
@@ -52,20 +56,30 @@ public final class CatRealmWikiClient implements ClientModInitializer {
 		));
 
 		ClientTickEvents.END_CLIENT_TICK.register(client -> {
-			boolean openWikiRequested = pendingOpenWikiIndex;
-			String wikiQuery = pendingWikiQuery;
-			pendingOpenWikiIndex = false;
-			pendingWikiQuery = null;
+			boolean keyClicked = false;
 			if (openWikiIndexKey != null) {
 				while (openWikiIndexKey.consumeClick()) {
-					openWikiRequested = true;
+					keyClicked = true;
 				}
 			}
-			if (McScreenCompat.getScreen(client) == null && openWikiRequested && CatRealmWikiConfig.get().enabled) {
-				CatRealmWikiIndexScreen.Tab tab = (wikiQuery != null && !wikiQuery.isBlank())
-						? CatRealmWikiIndexScreen.Tab.ALL
-						: CatRealmWikiIndexScreen.Tab.CREATURES;
-				McScreenCompat.setScreen(client, CatRealmWikiScreen.forCatalog(null, tab, wikiQuery));
+			if (McScreenCompat.getScreen(client) == null) {
+				PendingWikiOpen pending = PENDING_WIKI_OPEN.getAndSet(null);
+				boolean openWikiRequested = keyClicked || pending != null;
+				String wikiQuery = pending != null ? pending.query() : null;
+				if (openWikiRequested && CatRealmWikiConfig.get().enabled) {
+					CatRealmWikiIndexScreen.Tab tab = (wikiQuery != null && !wikiQuery.isBlank())
+							? CatRealmWikiIndexScreen.Tab.ALL
+							: CatRealmWikiIndexScreen.Tab.CREATURES;
+					McScreenCompat.setScreen(client, CatRealmWikiScreen.forCatalog(null, tab, wikiQuery));
+				}
+			} else {
+				PENDING_WIKI_OPEN.updateAndGet(pending -> {
+					if (pending == null) {
+						return null;
+					}
+					int next = pending.remainingTicks() - 1;
+					return next > 0 ? new PendingWikiOpen(pending.query(), next) : null;
+				});
 			}
 		});
 

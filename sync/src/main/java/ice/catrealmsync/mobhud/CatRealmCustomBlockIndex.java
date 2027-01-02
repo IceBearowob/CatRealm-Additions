@@ -31,12 +31,16 @@ public final class CatRealmCustomBlockIndex {
 	}
 
 	public static Optional<CustomBlock> find(BlockState state) {
+		Map<BlockState, CustomBlock> map = byState;
+		if (map.isEmpty()) {
+			return Optional.empty();
+		}
 		CatRealmSyncConfig.MobHudConfig cfg = CatRealmSyncConfig.get().mobHud;
 		if (ModCompat.shouldSkipMobHud() || SyncGatewayBridge.isBlocksSkipped()
 				|| !cfg.enabled || !cfg.customBlocks || !SyncGatewayBridge.isGatewayReady()) {
 			return Optional.empty();
 		}
-		return Optional.ofNullable(byState.get(state));
+		return Optional.ofNullable(map.get(state));
 	}
 
 	public static int getBlockCount() {

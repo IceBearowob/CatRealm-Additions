@@ -5,6 +5,7 @@ import ice.catrealmadditions.chat.ChatLinkIcons;
 import ice.catrealmadditions.config.CatRealmConfig;
 import ice.catrealmcore.compat.McScreenCompat;
 import ice.catrealmcore.server.CatRealmServerTracker;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.item.v1.ItemTooltipCallback;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
@@ -32,9 +33,12 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.ItemLore;
 import org.jspecify.annotations.Nullable;
 
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
@@ -79,6 +83,11 @@ public final class CatRealmGuiSplitClickEnhancer {
 	static final int[] MAIL_EDITOR_SLOTS = {3, 4, 5, 12, 13, 14};
 	static final int[] ROOM_MODE_TAB_SLOTS = {0, 9, 18, 27, 36, 45};
 	static final long PENDING_TTL_MS = 2_000L;
+	static final long BYPASS_RETURN_TTL_MS = 3_000L;
+
+	public interface HoveredSlotAccess {
+		@Nullable Slot catrealmadditions$getHoveredSlot();
+	}
 
 	private static final Pattern UUID_PATTERN = Pattern.compile(
 			"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
@@ -91,7 +100,8 @@ public final class CatRealmGuiSplitClickEnhancer {
 	);
 
 	private static @Nullable PendingAction pendingAction;
-	private static @Nullable GuiProfile bypassReturnProfile;
+	private static @Nullable BypassReturn bypassReturn;
+	private static @Nullable Screen lastObservedScreen;
 
 	public enum GuiProfile {
 		MAIL_COMPOSE(EDIT_TITLE_TEXT, EDIT_BODY_TEXT, true, true),
@@ -150,6 +160,9 @@ public final class CatRealmGuiSplitClickEnhancer {
 	private record PendingAction(GuiProfile profile, String targetLabel, long expireAtMs) {
 	}
 
+	private record BypassReturn(GuiProfile profile, long expireAtMs) {
+	}
+
 	private CatRealmGuiSplitClickEnhancer() {
 	}
 
@@ -157,7 +170,24 @@ public final class CatRealmGuiSplitClickEnhancer {
 		CatRealmServerTracker.registerListener(connected -> {
 			if (!connected) {
 				clearState();
+				lastObservedScreen = null;
 			}
+		});
+
+		ClientTickEvents.END_CLIENT_TICK.register(client -> {
+			Screen current = McScreenCompat.getScreen(client);
+			if (current == null && lastObservedScreen != null) {
+				clearState();
+			} else if (pendingAction != null || bypassReturn != null) {
+				long now = System.currentTimeMillis();
+				if (pendingAction != null && now > pendingAction.expireAtMs()) {
+					pendingAction = null;
+				}
+				if (bypassReturn != null && now > bypassReturn.expireAtMs()) {
+					bypassReturn = null;
+				}
+			}
+			lastObservedScreen = current;
 		});
 
 		ItemTooltipCallback.EVENT.register((stack, context, flag, lines) -> {
@@ -171,7 +201,26 @@ public final class CatRealmGuiSplitClickEnhancer {
 			if (!(McScreenCompat.getScreen(client) instanceof AbstractContainerScreen<?> containerScreen)) {
 				return;
 			}
-			GuiProfile profile = resolveProfileForTooltipStack(containerScreen, client.player, stack);
+			if (!isEligibleContainerScreen(containerScreen)
+					|| stack.isEmpty()
+					|| !hasSelectActionLore(stack.get(DataComponents.LORE))) {
+				return;
+			}
+			GuiProfile profile = null;
+			if (containerScreen instanceof HoveredSlotAccess hoveredAccess) {
+				Slot hovered = hoveredAccess.catrealmadditions$getHoveredSlot();
+				if (hovered != null) {
+					if (hovered.container == client.player.getInventory()) {
+						return;
+					}
+					if (matchesSlotStack(hovered.getItem(), stack)) {
+						profile = resolveProfileForSlot(containerScreen, client.player, hovered.index, stack);
+					}
+				}
+			}
+			if (profile == null) {
+				profile = resolveProfileForTooltipStack(containerScreen, client.player, stack);
+			}
 			if (profile == null) {
 				return;
 			}
@@ -185,7 +234,7 @@ public final class CatRealmGuiSplitClickEnhancer {
 
 	public static void clearState() {
 		pendingAction = null;
-		bypassReturnProfile = null;
+		bypassReturn = null;
 	}
 
 	public static int onContainerSlotClick(
@@ -293,7 +342,9 @@ public final class CatRealmGuiSplitClickEnhancer {
 				return false;
 			}
 
-			bypassReturnProfile = pending.profile().autoBypassReturnDialog() ? pending.profile() : null;
+			bypassReturn = pending.profile().autoBypassReturnDialog()
+					? new BypassReturn(pending.profile(), nowMs + BYPASS_RETURN_TTL_MS)
+					: null;
 			CatRealmAdditionsClient.LOGGER.debug(
 					"[CRAdd][GuiSplit] Auto-dispatched '{}' ({}) via {}",
 					pending.targetLabel(),
@@ -303,38 +354,43 @@ public final class CatRealmGuiSplitClickEnhancer {
 			return true;
 		}
 
-		GuiProfile returnProfile = bypassReturnProfile;
-		if (returnProfile != null && matchesProfileDialog(multiDialog, returnProfile)) {
-			bypassReturnProfile = null;
-			Optional<Action> cancelActionOpt = multiDialog.onCancel();
-			if (cancelActionOpt.isPresent()) {
-				Optional<ClickEvent> clickEventOpt = cancelActionOpt.get().createAction(Map.of());
-				if (clickEventOpt.isPresent()) {
-					ClickEvent clickEvent = clickEventOpt.get();
-					if (!dispatchClickEvent(clickEvent, dialogAccess, previousScreen)) {
+		BypassReturn currentReturn = bypassReturn;
+		if (currentReturn != null) {
+			if (nowMs > currentReturn.expireAtMs()) {
+				bypassReturn = null;
+			} else if (matchesProfileDialog(multiDialog, currentReturn.profile())) {
+				GuiProfile returnProfile = currentReturn.profile();
+				bypassReturn = null;
+				Optional<Action> cancelActionOpt = multiDialog.onCancel();
+				if (cancelActionOpt.isPresent()) {
+					Optional<ClickEvent> clickEventOpt = cancelActionOpt.get().createAction(Map.of());
+					if (clickEventOpt.isPresent()) {
+						ClickEvent clickEvent = clickEventOpt.get();
+						if (!dispatchClickEvent(clickEvent, dialogAccess, previousScreen)) {
+							CatRealmAdditionsClient.LOGGER.debug(
+									"[CRAdd][GuiSplit] Unsupported cancel click event {}; falling back to vanilla dialog",
+									clickEvent.getClass().getSimpleName()
+							);
+							return false;
+						}
 						CatRealmAdditionsClient.LOGGER.debug(
-								"[CRAdd][GuiSplit] Unsupported cancel click event {}; falling back to vanilla dialog",
+								"[CRAdd][GuiSplit] Auto-cancelled return dialog '{}' ({}) via {}",
+								SELECT_ACTION_TEXT,
+								returnProfile,
 								clickEvent.getClass().getSimpleName()
 						);
-						return false;
+						return true;
 					}
-					CatRealmAdditionsClient.LOGGER.debug(
-							"[CRAdd][GuiSplit] Auto-cancelled return dialog '{}' ({}) via {}",
-							SELECT_ACTION_TEXT,
-							returnProfile,
-							clickEvent.getClass().getSimpleName()
-					);
-					return true;
 				}
-			}
 
-			syncScreenIfDifferent(previousScreen);
-			CatRealmAdditionsClient.LOGGER.debug(
-					"[CRAdd][GuiSplit] Auto-dismissed return dialog '{}' ({}, no cancel action)",
-					SELECT_ACTION_TEXT,
-					returnProfile
-			);
-			return true;
+				syncScreenIfDifferent(previousScreen);
+				CatRealmAdditionsClient.LOGGER.debug(
+						"[CRAdd][GuiSplit] Auto-dismissed return dialog '{}' ({}, no cancel action)",
+						SELECT_ACTION_TEXT,
+						returnProfile
+				);
+				return true;
+			}
 		}
 
 		return false;
@@ -484,14 +540,24 @@ public final class CatRealmGuiSplitClickEnhancer {
 		if (stack == null || stack.isEmpty()) {
 			return false;
 		}
+		if (EMPTY_MENU_MODEL.equals(stack.get(DataComponents.ITEM_MODEL))) {
+			return false;
+		}
 		ItemLore lore = stack.get(DataComponents.LORE);
 		if (!hasSelectActionLore(lore)) {
+			return false;
+		}
+		String hoverName = stack.getHoverName().getString();
+		if (stripLeadingIconsAndTrim(hoverName).isEmpty()) {
 			return false;
 		}
 		if (stack.is(Items.PLAYER_HEAD) && hasUuidLore(lore)) {
 			return false;
 		}
-		return !hasBeaconCoordsLore(lore);
+		if (hasBeaconCoordsLore(lore) || hasLandCoordsName(hoverName) || hasLandLoreMarker(lore)) {
+			return false;
+		}
+		return !isMonthlyCardWarpItem(hoverName, lore) && !isMenuRankLiveItem(hoverName, lore);
 	}
 
 	static boolean isRoomModeSlotIndex(int slotIndex) {
@@ -713,19 +779,41 @@ public final class CatRealmGuiSplitClickEnhancer {
 		if (containerSlotCount != CHEST_6_ROW_SIZE || slots.size() < CHEST_6_ROW_SIZE) {
 			return false;
 		}
-		// Require the first 5 vertical category tabs (slots 0, 9, 18, 27, 36) to be populated,
-		// and ensure none of the column-0 slots (including optional 6th tab at slot 45) carry "選擇操作".
+		List<@Nullable String> tabNames = new ArrayList<>(ROOM_MODE_TAB_SLOTS.length);
+		boolean anyTabHasSelectAction = false;
 		for (int i = 0; i < ROOM_MODE_TAB_SLOTS.length; i++) {
 			int tabSlot = ROOM_MODE_TAB_SLOTS[i];
-			boolean populated = isSlotPopulated(slots, tabSlot);
-			if (i < 5 && !populated) {
-				return false;
+			if (!isSlotPopulated(slots, tabSlot)) {
+				tabNames.add(null);
+				continue;
 			}
-			if (populated && hasSelectActionLore(slots.get(tabSlot).getItem().get(DataComponents.LORE))) {
-				return false;
+			ItemStack tabStack = slots.get(tabSlot).getItem();
+			if (hasSelectActionLore(tabStack.get(DataComponents.LORE))) {
+				anyTabHasSelectAction = true;
 			}
+			tabNames.add(tabStack.getHoverName().getString());
 		}
-		return true;
+		return isRoomModeTabLayout(containerSlotCount, tabNames, anyTabHasSelectAction);
+	}
+
+	static boolean isRoomModeTabLayout(
+			int containerSlotCount,
+			List<@Nullable String> tabNames,
+			boolean anyTabHasSelectAction
+	) {
+		if (containerSlotCount != CHEST_6_ROW_SIZE || anyTabHasSelectAction || tabNames.size() < 5) {
+			return false;
+		}
+		Set<String> distinctRequiredTabs = new HashSet<>();
+		for (int i = 0; i < 5; i++) {
+			String normalized = stripLeadingIconsAndTrim(tabNames.get(i));
+			if (normalized.isEmpty()) {
+				return false;
+			}
+			distinctRequiredTabs.add(normalized);
+		}
+		// Reject unrelated 54-slot menus whose column-0 slots are uniform decorative borders/spacers.
+		return distinctRequiredTabs.size() >= 2;
 	}
 
 	private static @Nullable GuiProfile resolveProfileForSlot(
@@ -734,11 +822,20 @@ public final class CatRealmGuiSplitClickEnhancer {
 			int slotIndex,
 			ItemStack stack
 	) {
-		if (!isEligibleContainerScreen(screen) || stack.isEmpty()) {
+		if (!isEligibleContainerScreen(screen) || stack.isEmpty() || !hasSelectActionLore(stack.get(DataComponents.LORE))) {
 			return null;
 		}
 		List<Slot> slots = screen.getMenu().slots;
 		int containerSlotCount = countContainerSlots(slots, player);
+		return resolveProfileForSlot(slots, containerSlotCount, slotIndex, stack);
+	}
+
+	private static @Nullable GuiProfile resolveProfileForSlot(
+			List<Slot> slots,
+			int containerSlotCount,
+			int slotIndex,
+			ItemStack stack
+	) {
 		if (slotIndex < 0 || slotIndex >= containerSlotCount || slotIndex >= slots.size()) {
 			return null;
 		}
@@ -784,69 +881,15 @@ public final class CatRealmGuiSplitClickEnhancer {
 		List<Slot> slots = screen.getMenu().slots;
 		int containerSlotCount = countContainerSlots(slots, player);
 		int limit = Math.min(containerSlotCount, slots.size());
-
-		if (isMainMenuContainer(slots, containerSlotCount)) {
-			if (MAIN_MENU_RANK_SLOT_INDEX < limit
-					&& isMenuRankLiveItem(stack)
-					&& matchesSlotStack(slots.get(MAIN_MENU_RANK_SLOT_INDEX).getItem(), stack)) {
-				return GuiProfile.MENU_RANK_LIVE;
-			}
-			return null;
-		}
-
-		if (isMonthlyCardWarpItem(stack) && stackInSlotRange(slots, 0, limit, stack)) {
-			return GuiProfile.MONTHLY_CARD_WARP;
-		}
-
-		if (isMailComposeContainer(slots, containerSlotCount)) {
-			if (!isMailActionButton(stack)) {
-				return null;
-			}
-			for (int index : MAIL_EDITOR_SLOTS) {
-				if (index < limit && matchesSlotStack(slots.get(index).getItem(), stack)) {
-					return GuiProfile.MAIL_COMPOSE;
-				}
-			}
-			return null;
-		}
-
-		if (isLandContainer(slots, containerSlotCount)) {
-			if (!isLandItem(stack)) {
-				return null;
-			}
-			return stackInSlotRange(slots, 0, Math.min(36, limit), stack) ? GuiProfile.LAND : null;
-		}
-
-		if (isPlayerPickerContainer(slots, containerSlotCount)
-				&& isPlayerPickerItem(stack)
-				&& stackInSlotRange(slots, 0, Math.min(45, limit), stack)) {
-			return GuiProfile.PLAYER_PICKER;
-		}
-
-		if (isBeaconContainer(slots, containerSlotCount)
-				&& isBeaconItem(stack)
-				&& stackInSlotRange(slots, 0, Math.min(45, limit), stack)) {
-			return GuiProfile.BEACON;
-		}
-
-		if (isRoomModeContainer(slots, containerSlotCount) && isRoomModeItem(stack)) {
-			for (int i = 0; i < limit; i++) {
-				if (isRoomModeSlotIndex(i) && matchesSlotStack(slots.get(i).getItem(), stack)) {
-					return GuiProfile.ROOM_MODE;
-				}
-			}
-		}
-
-		return null;
-	}
-
-	private static boolean stackInSlotRange(List<Slot> slots, int startInclusive, int endExclusive, ItemStack stack) {
-		for (int i = startInclusive; i < endExclusive; i++) {
+		for (int i = 0; i < limit; i++) {
 			if (matchesSlotStack(slots.get(i).getItem(), stack)) {
-				return true;
+				GuiProfile profile = resolveProfileForSlot(slots, containerSlotCount, i, stack);
+				if (profile != null) {
+					return profile;
+				}
 			}
 		}
-		return false;
+		return null;
 	}
 
 	private static boolean matchesSlotStack(ItemStack slotStack, ItemStack target) {

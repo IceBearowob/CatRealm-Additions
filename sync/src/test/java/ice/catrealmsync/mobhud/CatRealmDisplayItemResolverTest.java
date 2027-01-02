@@ -214,6 +214,19 @@ class CatRealmDisplayItemResolverTest {
 		assertTrue(CatRealmDisplayItemResolver.resolveKnownModelPath("custom/furniture/chair").isEmpty());
 	}
 
+	@Test
+	void hasPathSegmentChecksExactSlashBoundaries() {
+		assertTrue(CatRealmDisplayItemResolver.hasPathSegment("magic_fx", "magic_fx"));
+		assertTrue(CatRealmDisplayItemResolver.hasPathSegment("magic_fx/sigil", "magic_fx"));
+		assertTrue(CatRealmDisplayItemResolver.hasPathSegment("custom/magic_fx", "magic_fx"));
+		assertTrue(CatRealmDisplayItemResolver.hasPathSegment("custom/magic_fx/sigil", "magic_fx"));
+		assertTrue(CatRealmDisplayItemResolver.hasPathSegment("custom/not_magic_fx/magic_fx/sigil", "magic_fx"));
+		assertTrue(CatRealmDisplayItemResolver.hasPathSegment("custom/spell_fx/a/r70a", "spell_fx/a"));
+		assertFalse(CatRealmDisplayItemResolver.hasPathSegment("custom/not_magic_fx/sigil", "magic_fx"));
+		assertFalse(CatRealmDisplayItemResolver.hasPathSegment("custom/magic_fx2/sigil", "magic_fx"));
+		assertFalse(CatRealmDisplayItemResolver.hasPathSegment("", "magic_fx"));
+	}
+
 	private static void assertSkeletonKey(String skeletonId, String expectedKey) {
 		Optional<Component> resolved = CatRealmDisplayItemResolver.resolveKnownEntitySkeletonId(skeletonId);
 		assertTrue(resolved.isPresent(), "Expected match for " + skeletonId);

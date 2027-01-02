@@ -24,6 +24,7 @@ public final class LegacyConfigMigrator {
 
 	private static final Gson GSON = new Gson();
 	private static volatile @Nullable Path cachedLegacyDir;
+	private static volatile boolean legacyRootCached;
 	private static volatile @Nullable JsonObject cachedLegacyRoot;
 
 	private LegacyConfigMigrator() {
@@ -34,29 +35,49 @@ public final class LegacyConfigMigrator {
 	 * rewrites it, so sibling split modules initializing later in the same launch can still migrate
 	 * their legacy sections cleanly.
 	 */
-	public static void preloadLegacyRoot(Path configDir) {
+	public static void preloadLegacyRoot(@Nullable Path configDir) {
 		readLegacyRoot(configDir);
 	}
 
-	public static synchronized Optional<JsonObject> readLegacyRoot(Path configDir) {
-		if (cachedLegacyDir != null && cachedLegacyDir.equals(configDir) && cachedLegacyRoot != null) {
-			return Optional.of(cachedLegacyRoot);
+	/**
+	 * Releases any cached startup snapshot so later runtime reloads do not resurrect deleted configs.
+	 */
+	public static synchronized void clearCache() {
+		cachedLegacyDir = null;
+		legacyRootCached = false;
+		cachedLegacyRoot = null;
+	}
+
+	public static synchronized Optional<JsonObject> readLegacyRoot(@Nullable Path configDir) {
+		if (configDir == null) {
+			return Optional.empty();
 		}
-		Path legacyPath = configDir.resolve(LEGACY_CONFIG_FILE);
+		Path normalizedDir = configDir.toAbsolutePath().normalize();
+		if (legacyRootCached && normalizedDir.equals(cachedLegacyDir)) {
+			return Optional.ofNullable(cachedLegacyRoot);
+		}
+		Path legacyPath = normalizedDir.resolve(LEGACY_CONFIG_FILE);
 		if (!Files.exists(legacyPath)) {
+			cachedLegacyDir = normalizedDir;
+			cachedLegacyRoot = null;
+			legacyRootCached = true;
 			return Optional.empty();
 		}
 		try (Reader reader = Files.newBufferedReader(legacyPath, StandardCharsets.UTF_8)) {
 			JsonElement parsed = JsonParser.parseReader(reader);
 			if (parsed != null && parsed.isJsonObject()) {
 				JsonObject obj = parsed.getAsJsonObject();
-				cachedLegacyDir = configDir;
+				cachedLegacyDir = normalizedDir;
 				cachedLegacyRoot = obj;
+				legacyRootCached = true;
 				return Optional.of(obj);
 			}
 		} catch (IOException | JsonParseException e) {
 			CatRealmCoreClient.LOGGER.warn("[CRCore] Failed to read legacy config {} for migration.", legacyPath, e);
 		}
+		cachedLegacyDir = normalizedDir;
+		cachedLegacyRoot = null;
+		legacyRootCached = true;
 		return Optional.empty();
 	}
 
@@ -81,10 +102,7 @@ public final class LegacyConfigMigrator {
 			return false;
 		}
 		try {
-			if (targetFile.getParent() != null) {
-				Files.createDirectories(targetFile.getParent());
-			}
-			Files.copy(legacyFile, targetFile);
+			DiskCacheUtils.copyAtomic(legacyFile, targetFile);
 			return true;
 		} catch (IOException e) {
 			CatRealmCoreClient.LOGGER.warn("[CRCore] Failed to migrate {} -> {}", legacyFile, targetFile, e);

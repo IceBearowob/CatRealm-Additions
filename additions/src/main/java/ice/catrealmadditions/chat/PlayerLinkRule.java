@@ -60,11 +60,11 @@ public final class PlayerLinkRule implements ChatLinkRule {
 		}
 
 		// 2. Scan known Gateway nicknames (longest first) for friends/members
-		List<String> sortedNicks = players.sortedNicks();
+		List<GatewayPlayerIndex.LowerNickEntry> sortedNicks = players.sortedLowerNicks();
 		if (!sortedNicks.isEmpty()) {
 			String lowerText = text.toLowerCase(Locale.ROOT);
-			for (String nick : sortedNicks) {
-				String lowerNick = nick.toLowerCase(Locale.ROOT);
+			for (GatewayPlayerIndex.LowerNickEntry nickEntry : sortedNicks) {
+				String lowerNick = nickEntry.lowerNick();
 				int searchFrom = 0;
 				while (searchFrom < lowerText.length()) {
 					int found = lowerText.indexOf(lowerNick, searchFrom);
@@ -73,10 +73,7 @@ public final class PlayerLinkRule implements ChatLinkRule {
 					}
 					int end = found + lowerNick.length();
 					if (hasValidNickBoundary(text, found, end)) {
-						GatewayPlayerIndex.PlayerEntry entry = players.findByNick(nick);
-						if (entry != null) {
-							matches.add(createMatch(found, end, entry));
-						}
+						matches.add(createMatch(found, end, nickEntry.entry()));
 					}
 					searchFrom = end;
 				}

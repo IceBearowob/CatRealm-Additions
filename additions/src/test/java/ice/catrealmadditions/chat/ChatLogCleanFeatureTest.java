@@ -110,4 +110,25 @@ class ChatLogCleanFeatureTest {
 		assertEquals("系統圖示 [圖片]", ChatLogCleanFeature.formatComponent(standaloneImage));
 		assertNull(ChatLogCleanFeature.formatComponent(Component.literal("歡迎來到貓域伺服器！")));
 	}
+
+	@Test
+	void capsLearnedChannelIconsAt64Entries() {
+		for (int i = 0; i < 70; i++) {
+			String glyph = String.valueOf((char) (0xE200 + i));
+			MutableComponent legend = Component.empty()
+					.append(Component.literal(glyph).withStyle(Style.EMPTY.withFont(CUSTOM_ICON_FONT)))
+					.append(Component.literal(" = 房間頻道"));
+			ChatLogCleanFeature.formatComponent(legend);
+		}
+		// First 64 icons are learned; 65th+ are ignored once cap is reached
+		MutableComponent firstChat = Component.empty()
+				.append(Component.literal("\uE200").withStyle(Style.EMPTY.withFont(CUSTOM_ICON_FONT)))
+				.append(Component.literal("<Alice> hi"));
+		assertEquals("[!] <Alice> hi", ChatLogCleanFeature.formatComponent(firstChat));
+
+		MutableComponent overflowChat = Component.empty()
+				.append(Component.literal(String.valueOf((char) (0xE200 + 69))).withStyle(Style.EMPTY.withFont(CUSTOM_ICON_FONT)))
+				.append(Component.literal("<Alice> hi"));
+		assertEquals("<Alice> hi", ChatLogCleanFeature.formatComponent(overflowChat));
+	}
 }

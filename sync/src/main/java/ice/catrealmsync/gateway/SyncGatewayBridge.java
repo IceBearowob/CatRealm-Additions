@@ -7,6 +7,7 @@ import cat.realm.gateway.api.Emoji;
 import ice.catrealmcore.compat.ModCompat;
 import ice.catrealmsync.CatRealmSyncClient;
 import ice.catrealmsync.config.CatRealmSyncConfig;
+import ice.catrealmsync.emoji.EmojiChatDispatcher;
 import ice.catrealmsync.mobhud.CatRealmMobLookService;
 import ice.catrealmsync.mobhud.CatRealmRadarMobService;
 import org.jspecify.annotations.Nullable;
@@ -14,6 +15,7 @@ import org.jspecify.annotations.Nullable;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
@@ -42,6 +44,7 @@ public final class SyncGatewayBridge {
 
 	private static final class SectionSlot {
 		private final String label;
+		private final AtomicLong generation = new AtomicLong();
 		private volatile boolean skipped;
 		private volatile SyncState state = SyncState.IDLE;
 		private volatile @Nullable String lastError;
@@ -58,6 +61,7 @@ public final class SyncGatewayBridge {
 		}
 
 		private void onClosed(@Nullable Runnable clearedHandler) {
+			this.generation.incrementAndGet();
 			if (!this.skipped) {
 				this.state = SyncState.IDLE;
 				this.lastError = null;
@@ -79,9 +83,13 @@ public final class SyncGatewayBridge {
 			if (!CatrealmGateway.get().isReady()) {
 				return CompletableFuture.failedFuture(new IllegalStateException("CatrealmGateway is not ready"));
 			}
+			long reqGen = this.generation.incrementAndGet();
 			this.state = SyncState.LOADING;
 			this.lastError = null;
 			return call.get().whenComplete((ignored, error) -> {
+				if (this.generation.get() != reqGen) {
+					return;
+				}
 				if (error != null) {
 					Throwable cause = unwrap(error);
 					if (cause instanceof UnsupportedOperationException) {
@@ -146,6 +154,9 @@ public final class SyncGatewayBridge {
 		CatrealmGateway gateway = CatrealmGateway.get();
 		gateway.onReady(() -> {
 			gatewayReady = true;
+			if (ModCompat.isXaeroMinimapLoaded()) {
+				CatRealmRadarMobService.refreshActiveState();
+			}
 			CatRealmSyncClient.LOGGER.info("[CRSync] CatrealmGateway ready; requesting configured sections.");
 			requestConfiguredSections();
 		});
@@ -155,8 +166,11 @@ public final class SyncGatewayBridge {
 			ITEMS.onClosed(itemsClearedHandler);
 			EMOJIS.onClosed(emojisClearedHandler);
 			BLOCKS.onClosed(blocksClearedHandler);
+			EmojiChatDispatcher.clear();
 			CatRealmMobLookService.clear();
-			CatRealmRadarMobService.clear();
+			if (ModCompat.isXaeroMinimapLoaded()) {
+				CatRealmRadarMobService.clear();
+			}
 			CatRealmSyncClient.LOGGER.info("[CRSync] CatrealmGateway closed; cleared synced data.");
 		});
 
@@ -199,14 +213,22 @@ public final class SyncGatewayBridge {
 
 	public static boolean needsItemsSync(CatRealmSyncConfig config) {
 		return (!isItemsSkipped() && config.specialSync.enabled)
-				|| (!ModCompat.shouldSkipMobHud() && config.mobHud.enabled)
+				|| (ModCompat.isModLoaded(ModCompat.JADE_MOD_ID) && !ModCompat.shouldSkipMobHud() && config.mobHud.enabled)
 				|| (ModCompat.isXaeroMinimapLoaded() && config.xaeroRadar.enabled && config.xaeroRadar.showFurniture);
+	}
+
+	public static boolean needsBlocksSync(CatRealmSyncConfig config) {
+		return !BLOCKS.skipped
+				&& ModCompat.isModLoaded(ModCompat.JADE_MOD_ID)
+				&& !ModCompat.shouldSkipMobHud()
+				&& config.mobHud.enabled
+				&& config.mobHud.customBlocks;
 	}
 
 	public static boolean hasAnyConfiguredSection(CatRealmSyncConfig config) {
 		return needsItemsSync(config)
 				|| (!EMOJIS.skipped && config.emojiSync.enabled)
-				|| (!BLOCKS.skipped && config.mobHud.enabled && config.mobHud.customBlocks);
+				|| needsBlocksSync(config);
 	}
 
 	public static boolean isEmojisSkipped() {
@@ -242,7 +264,10 @@ public final class SyncGatewayBridge {
 	}
 
 	public static boolean requestConfiguredSections() {
-		CatRealmSyncConfig config = CatRealmSyncConfig.get();
+		return requestConfiguredSections(CatRealmSyncConfig.get());
+	}
+
+	public static boolean requestConfiguredSections(CatRealmSyncConfig config) {
 		boolean requested = false;
 		if (needsItemsSync(config)) {
 			requestItems();
@@ -252,7 +277,7 @@ public final class SyncGatewayBridge {
 			requestEmojis();
 			requested = true;
 		}
-		if (!BLOCKS.skipped && config.mobHud.enabled && config.mobHud.customBlocks) {
+		if (needsBlocksSync(config)) {
 			requestBlocks();
 			requested = true;
 		}

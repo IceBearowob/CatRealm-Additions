@@ -31,6 +31,7 @@ public final class CatRealmSoundRouter {
 	public static final String MUSIC_OPTION_KEY = "soundCategory.catrealm-additions.music";
 	public static final String SFX_OPTION_KEY = "soundCategory.catrealm-additions.sfx";
 
+	private static boolean initialized;
 	private static volatile @Nullable SoundInstance manualMusicInstance;
 	private static volatile @Nullable SoundInstance lastServerMusicInstance;
 	private static volatile @Nullable SoundManager cachedMusicManager;
@@ -43,6 +44,18 @@ public final class CatRealmSoundRouter {
 	}
 
 	private CatRealmSoundRouter() {
+	}
+
+	public static synchronized void init() {
+		if (initialized) {
+			return;
+		}
+		initialized = true;
+		CatRealmServerTracker.registerListener(connected -> {
+			if (!connected) {
+				lastServerMusicInstance = null;
+			}
+		});
 	}
 
 	public static boolean isEnabled() {
@@ -94,17 +107,15 @@ public final class CatRealmSoundRouter {
 		if (!enabled) {
 			return Category.NONE;
 		}
-		String normalizedEvent = normalizePath(eventPath);
-		String normalizedSound = normalizePath(soundPath);
-		if (!isPluginPath(normalizedEvent) && !isPluginPath(normalizedSound)) {
+		if (!isPluginPath(eventPath) && !isPluginPath(soundPath)) {
 			return Category.NONE;
 		}
 		// shortcut: treats all streamed plugins.* tracks as music; narrow if long ambient SFX use stream=true
 		if (source == SoundSource.MUSIC
 				|| source == SoundSource.RECORDS
 				|| stream
-				|| hasMusicSegment(normalizedEvent)
-				|| hasMusicSegment(normalizedSound)) {
+				|| hasMusicSegment(eventPath)
+				|| hasMusicSegment(soundPath)) {
 			return Category.MUSIC;
 		}
 		return Category.SFX;
@@ -159,7 +170,7 @@ public final class CatRealmSoundRouter {
 		}
 		List<Identifier> result = new ArrayList<>();
 		for (Identifier id : soundManager.getAvailableSounds()) {
-			String eventPath = normalizePath(id.getPath());
+			String eventPath = id.getPath();
 			if (!isPluginPath(eventPath)) {
 				continue;
 			}
@@ -170,7 +181,7 @@ public final class CatRealmSoundRouter {
 			WeighedSoundEvents events = soundManager.getSoundEvent(id);
 			if (events != null) {
 				Sound sample = events.getSound(SoundInstance.createUnseededRandom());
-				if (sample != null && (sample.shouldStream() || hasMusicSegment(normalizePath(sample.getLocation().getPath())))) {
+				if (sample != null && (sample.shouldStream() || hasMusicSegment(sample.getLocation().getPath()))) {
 					result.add(id);
 				}
 			}
@@ -189,6 +200,26 @@ public final class CatRealmSoundRouter {
 
 	public static void onMusicStarted(@Nullable SoundInstance soundInstance) {
 		if (soundInstance != null && soundInstance != manualMusicInstance) {
+			SoundInstance prevManual = manualMusicInstance;
+			manualMusicInstance = null;
+			if (prevManual != null) {
+				Minecraft client = Minecraft.getInstance();
+				if (client != null) {
+					if (client.isSameThread()) {
+						SoundManager sm = client.getSoundManager();
+						if (sm != null) {
+							sm.stop(prevManual);
+						}
+					} else {
+						client.execute(() -> {
+							SoundManager sm = client.getSoundManager();
+							if (sm != null) {
+								sm.stop(prevManual);
+							}
+						});
+					}
+				}
+			}
 			lastServerMusicInstance = soundInstance;
 		}
 	}
@@ -234,7 +265,7 @@ public final class CatRealmSoundRouter {
 	}
 
 	public static boolean isPluginIdentifier(@Nullable Identifier id) {
-		return id != null && isPluginPath(normalizePath(id.getPath()));
+		return id != null && isPluginPath(id.getPath());
 	}
 
 	public static void playManualMusic(SoundManager soundManager, Identifier id) {
@@ -298,15 +329,11 @@ public final class CatRealmSoundRouter {
 		);
 	}
 
-	private static @Nullable String normalizePath(@Nullable String path) {
-		if (path == null || path.isEmpty()) {
-			return null;
-		}
-		return path.toLowerCase(Locale.ROOT);
-	}
-
 	private static boolean isPluginPath(@Nullable String path) {
-		return path != null && (path.startsWith("plugins.") || path.startsWith("plugins/"));
+		return path != null
+				&& path.length() >= 8
+				&& (path.regionMatches(true, 0, "plugins.", 0, 8)
+				|| path.regionMatches(true, 0, "plugins/", 0, 8));
 	}
 
 	private static boolean hasMusicSegment(@Nullable String path) {
@@ -325,8 +352,8 @@ public final class CatRealmSoundRouter {
 				end++;
 			}
 			int segLen = end - start;
-			if ((segLen == 5 && path.regionMatches(start, "music", 0, 5))
-					|| (segLen == 3 && path.regionMatches(start, "bgm", 0, 3))) {
+			if ((segLen == 5 && path.regionMatches(true, start, "music", 0, 5))
+					|| (segLen == 3 && path.regionMatches(true, start, "bgm", 0, 3))) {
 				return true;
 			}
 			start = end + 1;

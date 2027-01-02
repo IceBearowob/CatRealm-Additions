@@ -134,6 +134,19 @@ class ChatComponentTransformerTest {
 		assertEquals("/fishing quit", assertInstanceOf(StringTag.class, fishingClick.payload().orElseThrow()).value());
 		HoverEvent.ShowText confirmHover = assertInstanceOf(HoverEvent.ShowText.class, fishingSpan.style().getHoverEvent());
 		assertTrue(confirmHover.value().getString().contains("gui.catrealm-additions.chat_links.hover.command_action"));
+		assertFalse(confirmHover.value().getString().contains("warning_caution"));
+
+		// Any valid backtick-wrapped slash command is allowed (no KNOWN_PLAYER_ROOTS allowlist or CAUTION banner)
+		Component customCmd = Component.literal("試試 `/customcmd foo 123` 吧");
+		Component customCmdOut = TRANSFORMER.transform(customCmd, ChatLinkContext.create(cfg, customCmd.getString(), samplePlayers()));
+		LeafSpan customLeaf = collectLeaves(customCmdOut, Style.EMPTY).stream()
+				.filter(s -> s.text().equals(" /customcmd foo 123"))
+				.findFirst()
+				.orElseThrow();
+		ClickEvent.Custom customClick = assertInstanceOf(ClickEvent.Custom.class, customLeaf.style().getClickEvent());
+		assertEquals("/customcmd foo 123", assertInstanceOf(StringTag.class, customClick.payload().orElseThrow()).value());
+		HoverEvent.ShowText customHover = assertInstanceOf(HoverEvent.ShowText.class, customLeaf.style().getHoverEvent());
+		assertFalse(customHover.value().getString().contains("warning_caution"));
 
 		// When skipCommandConfirm is enabled, hover text switches to direct execution
 		cfg.skipCommandConfirm = true;
@@ -144,6 +157,7 @@ class ChatComponentTransformerTest {
 				.orElseThrow();
 		HoverEvent.ShowText directHover = assertInstanceOf(HoverEvent.ShowText.class, directSpan.style().getHoverEvent());
 		assertTrue(directHover.value().getString().contains("gui.catrealm-additions.chat_links.hover.command_action_direct"));
+		assertFalse(directHover.value().getString().contains("warning_caution"));
 	}
 
 	@Test
@@ -942,6 +956,44 @@ class ChatComponentTransformerTest {
 		ClickEvent.Custom click = assertInstanceOf(ClickEvent.Custom.class, pixel.style().getClickEvent());
 		assertEquals(ChatLinkService.CONFIRM_URL_ID, click.id());
 		assertEquals(attachmentUrl, assertInstanceOf(StringTag.class, click.payload().orElseThrow()).value());
+	}
+
+	@Test
+	void translatableChatWrapperIsNotFalselyBoundAsWholeHeaderLink() {
+		CatRealmConfig.ChatLinksConfig cfg = new CatRealmConfig.ChatLinksConfig();
+		Component wrapped = Component.translatableWithFallback(
+				"chat.type.text",
+				"<%s> %s",
+				Component.literal("MohDragon"),
+				Component.literal("hello world")
+		);
+
+		Component output = TRANSFORMER.transform(
+				wrapped,
+				ChatLinkContext.create(cfg, wrapped.getString(), samplePlayers())
+		);
+		assertEquals(null, output.getStyle().getClickEvent(),
+				"Outer TranslatableContents chat wrapper must not be bound as a header link");
+	}
+
+	@Test
+	void mergeWithOnlinePlayersReusesGatewayNickIndexWhenNoNickConflicts() {
+		GatewayPlayerIndex.Snapshot gateway = samplePlayers();
+		GatewayPlayerIndex.PlayerEntry online = GatewayPlayerIndex.PlayerEntry.onlinePlayer(
+				"FreshOnlinePlayer",
+				UUID.fromString("99999999-9999-9999-9999-999999999999")
+		);
+		GatewayPlayerIndex.Snapshot merged = GatewayPlayerIndex.mergeWithOnlinePlayers(gateway, List.of(online));
+		assertTrue(merged.byLowerNick() == gateway.byLowerNick(), "Expected nick map reuse when online players have no nicks");
+		assertTrue(merged.sortedLowerNicks() == gateway.sortedLowerNicks(), "Expected sortedLowerNicks reuse");
+		assertEquals("FreshOnlinePlayer", merged.findByName("freshonlineplayer").name());
+		assertEquals("Ice_CatBear", merged.findByNick("aaaaaaaaaa").name());
+
+		// When an online player's real name shadows an existing nick, nick map is rebuilt cleanly
+		GatewayPlayerIndex.PlayerEntry shadowingOnline = GatewayPlayerIndex.PlayerEntry.onlinePlayer("AAAAAAAAAA", null);
+		GatewayPlayerIndex.Snapshot rebuilt = GatewayPlayerIndex.mergeWithOnlinePlayers(gateway, List.of(shadowingOnline));
+		assertEquals(null, rebuilt.findByNick("AAAAAAAAAA"));
+		assertEquals("AAAAAAAAAA", rebuilt.findByName("AAAAAAAAAA").name());
 	}
 
 	private static int countPlayerSprites(Component component) {

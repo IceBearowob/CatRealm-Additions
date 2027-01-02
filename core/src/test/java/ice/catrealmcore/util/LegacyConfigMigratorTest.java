@@ -52,4 +52,25 @@ class LegacyConfigMigratorTest {
 		assertFalse(LegacyConfigMigrator.copyFileIfAbsent(target, legacy));
 		assertEquals("[9]", Files.readString(target, StandardCharsets.UTF_8));
 	}
+
+	@Test
+	void cachesNormalizedPathAndClearsOnDemand(@TempDir Path tempDir) throws IOException {
+		LegacyConfigMigrator.clearCache();
+		Path legacy = tempDir.resolve(LegacyConfigMigrator.LEGACY_CONFIG_FILE);
+		Files.writeString(legacy, "{ \"wiki\": { \"enabled\": false } }", StandardCharsets.UTF_8);
+
+		Path unnormalized = tempDir.resolve("sub").resolve("..");
+		LegacyConfigMigrator.preloadLegacyRoot(unnormalized);
+
+		// Overwrite on disk; cached snapshot should still be returned for normalized path
+		Files.writeString(legacy, "{ \"wiki\": { \"enabled\": true } }", StandardCharsets.UTF_8);
+		Optional<JsonObject> cached = LegacyConfigMigrator.readLegacyRoot(tempDir);
+		assertTrue(cached.isPresent());
+		assertFalse(cached.get().getAsJsonObject("wiki").get("enabled").getAsBoolean());
+
+		// After clearCache, deleting the file should not resurrect the old snapshot
+		LegacyConfigMigrator.clearCache();
+		Files.deleteIfExists(legacy);
+		assertTrue(LegacyConfigMigrator.readLegacyRoot(tempDir).isEmpty());
+	}
 }

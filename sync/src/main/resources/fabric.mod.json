@@ -26,7 +26,12 @@
 	],
 	"custom": {
 		"modmenu": {
-			"parent": "catrealm-tools"
+			"parent": {
+				"id": "catrealm-tools",
+				"name": "CatRealm Tools",
+				"description": "貓域伺服器非官方輔助模組系列（包含 CatRealm Additions、CatRealm Sync 與 CatRealm Wiki）",
+				"icon": "assets/catrealm-tools/icon.png"
+			}
 		}
 	},
 	"depends": {
@@ -35,6 +40,6 @@
 		"java": ">=25",
 		"fabric-api": "*",
 		"catrealm_gateway": ">=26.12.1",
-		"catrealm-core": ">=1.1.0"
+		"catrealm-core": ">=${core_version}"
 	}
 }

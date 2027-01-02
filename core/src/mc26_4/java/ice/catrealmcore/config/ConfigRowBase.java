@@ -9,7 +9,7 @@ import net.minecraft.client.gui.components.ContainerObjectSelectionList;
 public abstract class ConfigRowBase extends ContainerObjectSelectionList.Entry<CatRealmConfigUi.ConfigRow> {
 	@Override
 	public final void extractContent(GuiGraphicsExtractor guiGraphics, boolean hovered) {
-		extractRowContent(guiGraphics, 0, 0, hovered, 0.0F);
+		extractRowContent(guiGraphics, guiGraphics.mouseX(), guiGraphics.mouseY(), hovered, 0.0F);
 	}
 
 	protected abstract void extractRowContent(

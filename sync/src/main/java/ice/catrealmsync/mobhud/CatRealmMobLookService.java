@@ -41,12 +41,13 @@ public final class CatRealmMobLookService {
 
 	private static boolean initialized;
 	private static @Nullable ClientLevel lastLevel;
+	private static volatile @Nullable Entity lastAimedEntity;
 
 	private CatRealmMobLookService() {
 	}
 
 	public static void init() {
-		if (initialized) {
+		if (initialized || !ModCompat.isModLoaded(ModCompat.JADE_MOD_ID)) {
 			return;
 		}
 		initialized = true;
@@ -55,10 +56,19 @@ public final class CatRealmMobLookService {
 
 	public static void clear() {
 		CACHE.clear();
+		lastAimedEntity = null;
 	}
 
 	public static boolean isActive() {
-		return !ModCompat.shouldSkipMobHud() && CatRealmSyncConfig.get().mobHud.enabled && SyncGatewayBridge.isGatewayReady();
+		return ModCompat.isModLoaded(ModCompat.JADE_MOD_ID)
+				&& !ModCompat.shouldSkipMobHud()
+				&& CatRealmSyncConfig.get().mobHud.enabled
+				&& SyncGatewayBridge.isGatewayReady();
+	}
+
+	public static @Nullable Entity getLastAimedEntity() {
+		Entity entity = lastAimedEntity;
+		return (entity != null && !entity.isRemoved()) ? entity : null;
 	}
 
 	public static boolean isConfirmedCustomMob(@Nullable Entity entity) {
@@ -134,11 +144,14 @@ public final class CatRealmMobLookService {
 		if (client.level != lastLevel) {
 			lastLevel = client.level;
 			CACHE.clear();
+			lastAimedEntity = null;
 		}
 		if (!isActive() || client.level == null) {
+			lastAimedEntity = null;
 			return;
 		}
 		Entity aimed = findAimedEntity(client);
+		lastAimedEntity = aimed;
 		if (aimed != null) {
 			CACHE.getOrRequest(aimed.getUUID(), CatRealmSyncConfig.get().mobHud.refreshIntervalMs);
 		}

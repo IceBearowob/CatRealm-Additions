@@ -85,4 +85,21 @@ class CatRealmSyncConfigTest {
 		cfg.xaeroRadar.showFurniture = false;
 		assertFalse(SyncGatewayBridge.needsItemsSync(cfg));
 	}
+
+	@Test
+	void mobHudOnlyItemsAndBlocksRequireJadeMod() {
+		ModCompat.setModLoadedCheckerForTest(Set.<String>of()::contains);
+		CatRealmSyncConfig cfg = new CatRealmSyncConfig();
+		cfg.specialSync.enabled = false;
+		assertFalse(SyncGatewayBridge.needsItemsSync(cfg));
+		assertFalse(SyncGatewayBridge.needsBlocksSync(cfg));
+
+		ModCompat.setModLoadedCheckerForTest(Set.of(ModCompat.JADE_MOD_ID)::contains);
+		assertTrue(SyncGatewayBridge.needsItemsSync(cfg));
+		assertTrue(SyncGatewayBridge.needsBlocksSync(cfg));
+
+		ModCompat.setModLoadedCheckerForTest(Set.of(ModCompat.JADE_MOD_ID, ModCompat.MYCOMPASS_MOD_ID)::contains);
+		assertFalse(SyncGatewayBridge.needsItemsSync(cfg));
+		assertFalse(SyncGatewayBridge.needsBlocksSync(cfg));
+	}
 }

@@ -44,19 +44,13 @@ final class WikiSidebarPanel {
 	private String activeSubCategory = "";
 	private String activeRarityFilter = "";
 	private String searchQuery;
+	private WikiData.@Nullable WikiIndex builtForIndex;
+	private CatRealmWikiIndexScreen.@Nullable Tab categoriesBuiltForTab;
 	private List<CatRealmWikiIndexScreen.CatalogEntry> allEntries = List.of();
 	private List<CatRealmWikiIndexScreen.CategoryOption> currentCategories = List.of();
 	private List<CatRealmWikiIndexScreen.CatalogEntry> filteredEntries = List.of();
 
-	private int scrollOffset;
-	private int maxScroll;
-	private boolean draggingScroll;
-	private double grabOffsetY;
-	private int trackX;
-	private int trackY;
-	private int trackH;
-	private int thumbY;
-	private int thumbH;
+	private final WikiScrollbar scrollbar = new WikiScrollbar(4, 18);
 
 	private int x;
 	private int y;
@@ -77,9 +71,6 @@ final class WikiSidebarPanel {
 	}
 
 	void init(Font font, Consumer<EditBox> widgetRegistrar) {
-		WikiData.WikiIndex index = WikiDataManager.get().getIndex();
-		this.allEntries = CatRealmWikiIndexScreen.buildCatalogEntries(index);
-
 		this.searchBox = new EditBox(
 				font,
 				0,
@@ -97,8 +88,8 @@ final class WikiSidebarPanel {
 		this.searchBox.setResponder(value -> {
 			if (!value.equals(this.searchQuery)) {
 				this.searchQuery = value;
-				this.scrollOffset = 0;
-				refreshData();
+				this.scrollbar.reset();
+				filterEntriesOnly();
 			}
 		});
 		widgetRegistrar.accept(this.searchBox);
@@ -107,7 +98,19 @@ final class WikiSidebarPanel {
 
 	void refreshData() {
 		WikiData.WikiIndex index = WikiDataManager.get().getIndex();
-		this.currentCategories = CatRealmWikiIndexScreen.buildCategories(this.allEntries, this.activeTab, index);
+		if (index != this.builtForIndex) {
+			this.allEntries = CatRealmWikiIndexScreen.buildCatalogEntries(index);
+			this.builtForIndex = index;
+			this.categoriesBuiltForTab = null;
+		}
+		if (this.categoriesBuiltForTab != this.activeTab) {
+			this.currentCategories = CatRealmWikiIndexScreen.buildCategories(this.allEntries, this.activeTab, index);
+			this.categoriesBuiltForTab = this.activeTab;
+		}
+		filterEntriesOnly();
+	}
+
+	private void filterEntriesOnly() {
 		this.filteredEntries = CatRealmWikiIndexScreen.filterEntries(
 				this.allEntries,
 				this.activeTab,
@@ -161,8 +164,8 @@ final class WikiSidebarPanel {
 
 	void selectCategory(String categoryKey) {
 		this.activeSubCategory = categoryKey;
-		this.scrollOffset = 0;
-		refreshData();
+		this.scrollbar.reset();
+		filterEntriesOnly();
 	}
 
 	void layout(boolean visible, int x, int y, int w, int h) {
@@ -242,8 +245,7 @@ final class WikiSidebarPanel {
 		int viewH = this.listRect.h();
 		int count = this.filteredEntries.size();
 		int totalH = count == 0 ? 0 : count * ROW_H + (count - 1) * ROW_GAP + 8;
-		this.maxScroll = Math.max(0, totalH - viewH);
-		this.scrollOffset = Math.clamp(this.scrollOffset, 0, this.maxScroll);
+		this.scrollbar.updateBounds(totalH, viewH);
 	}
 
 	void render(
@@ -255,6 +257,9 @@ final class WikiSidebarPanel {
 			int my,
 			float partialTick
 	) {
+		if (WikiDataManager.get().getIndex() != this.builtForIndex) {
+			refreshData();
+		}
 		guiGraphics.fill(x + 1, y + 1, x + w, y + h - 1, WikiUi.SIDEBAR_BG_COLOR);
 
 		// Search input box
@@ -375,12 +380,13 @@ final class WikiSidebarPanel {
 		}
 
 		int padX = 6;
-		int scrollReserve = maxScroll > 0 ? 8 : 0;
+		int scrollReserve = scrollbar.isScrollable() ? 8 : 0;
 		int rowW = Math.max(40, lw - padX * 2 - scrollReserve);
-		boolean pointerInList = !draggingScroll && WikiDocRenderer.isInside(mx, my, lx, ly, lw - scrollReserve, lh);
+		boolean pointerInList = !scrollbar.isDragging() && WikiUi.isInside(mx, my, lx, ly, lw - scrollReserve, lh);
 
 		guiGraphics.enableScissor(lx, ly, lx + lw, ly + lh);
 		try {
+			int scrollOffset = scrollbar.offset();
 			int firstIdx = Math.max(0, (scrollOffset - 4) / (ROW_H + ROW_GAP));
 			for (int i = firstIdx; i < filteredEntries.size(); i++) {
 				int ry = ly + 3 + i * (ROW_H + ROW_GAP) - scrollOffset;
@@ -393,7 +399,7 @@ final class WikiSidebarPanel {
 				CatRealmWikiIndexScreen.CatalogEntry item = filteredEntries.get(i);
 				int rx = lx + padX;
 				boolean selected = activeItemKey != null && activeItemKey.equals(item.key());
-				boolean hovered = pointerInList && WikiDocRenderer.isInside(mx, my, rx, ry, rowW, ROW_H);
+				boolean hovered = pointerInList && WikiUi.isInside(mx, my, rx, ry, rowW, ROW_H);
 
 				int bg = selected ? WikiUi.ACCENT_GOLD_BG : (hovered ? WikiUi.SURFACE_HOVER_COLOR : WikiUi.SURFACE_BG_COLOR);
 				guiGraphics.fill(rx, ry, rx + rowW, ry + ROW_H, bg);
@@ -442,17 +448,11 @@ final class WikiSidebarPanel {
 			guiGraphics.disableScissor();
 		}
 
-		if (maxScroll > 0) {
-			updateScrollbarMetrics();
-			boolean overTrack = draggingScroll || WikiDocRenderer.isInside(mx, my, trackX - 3, trackY, 10, trackH);
-			guiGraphics.fill(trackX, trackY, trackX + 4, trackY + trackH, WikiUi.SCROLLBAR_TRACK);
-			int thumbColor = draggingScroll ? WikiUi.ACCENT_GOLD : (overTrack ? 0xDDCCD7EA : WikiUi.SCROLLBAR_THUMB);
-			guiGraphics.fill(trackX, thumbY, trackX + 4, thumbY + thumbH, thumbColor);
-		}
+		scrollbar.render(guiGraphics, lx + lw - 6, ly + 2, lh - 4, lh, mx, my);
 	}
 
 	boolean containsPoint(double mx, double my) {
-		return WikiDocRenderer.isInside(mx, my, x, y, w, h);
+		return WikiUi.isInside(mx, my, x, y, w, h);
 	}
 
 	ClickAction mouseClicked(MouseButtonEvent event, boolean doubleClick, Consumer<@Nullable EditBox> focusRequester) {
@@ -462,12 +462,12 @@ final class WikiSidebarPanel {
 		if (searchFrameRect.contains(mx, my)) {
 			if (!this.searchQuery.isEmpty() && searchClearRect.contains(mx, my)) {
 				this.searchQuery = "";
-				this.scrollOffset = 0;
+				this.scrollbar.reset();
 				if (this.searchBox != null) {
 					this.searchBox.setValue("");
 					focusRequester.accept(this.searchBox);
 				}
-				refreshData();
+				filterEntriesOnly();
 				return new ClickAction.Handled();
 			}
 			if (this.searchBox != null) {
@@ -486,7 +486,7 @@ final class WikiSidebarPanel {
 					this.activeTab = tabs[i];
 					this.activeSubCategory = "";
 					this.activeRarityFilter = "";
-					this.scrollOffset = 0;
+					this.scrollbar.reset();
 					refreshData();
 					return new ClickAction.TabChanged();
 				}
@@ -507,25 +507,16 @@ final class WikiSidebarPanel {
 				if (rarityRects[i].w() > 0 && rarityRects[i].contains(mx, my)) {
 					String rk = WEAPON_RARITY_KEYS[i];
 					this.activeRarityFilter = this.activeRarityFilter.equals(rk) ? "" : rk;
-					this.scrollOffset = 0;
-					refreshData();
+					this.scrollbar.reset();
+					filterEntriesOnly();
 					return new ClickAction.FilterChanged();
 				}
 			}
 		}
 
-		if (maxScroll > 0) {
-			updateScrollbarMetrics();
-			if (WikiDocRenderer.isInside(mx, my, trackX - 3, trackY, 10, trackH)) {
-				draggingScroll = true;
-				if (my >= thumbY && my < thumbY + thumbH) {
-					grabOffsetY = my - thumbY;
-				} else {
-					grabOffsetY = thumbH * 0.5;
-					updateScrollFromMouseY(my);
-				}
-				return new ClickAction.Handled();
-			}
+		scrollbar.updateMetrics(listRect.x() + listRect.w() - 6, listRect.y() + 2, listRect.h() - 4, listRect.h());
+		if (scrollbar.mouseClicked(mx, my)) {
+			return new ClickAction.Handled();
 		}
 
 		if (listRect.contains(mx, my)) {
@@ -538,27 +529,15 @@ final class WikiSidebarPanel {
 	}
 
 	boolean mouseDragged(double mouseY) {
-		if (draggingScroll) {
-			updateScrollFromMouseY(mouseY);
-			return true;
-		}
-		return false;
+		return scrollbar.mouseDragged(mouseY);
 	}
 
 	boolean mouseReleased() {
-		if (draggingScroll) {
-			draggingScroll = false;
-			return true;
-		}
-		return false;
+		return scrollbar.mouseReleased();
 	}
 
 	boolean mouseScrolled(double mouseX, double mouseY, double verticalAmount) {
-		if (maxScroll > 0 && listRect.contains(mouseX, mouseY)) {
-			this.scrollOffset = Math.clamp(this.scrollOffset - (int) Math.round(verticalAmount * 26), 0, maxScroll);
-			return true;
-		}
-		return false;
+		return listRect.contains(mouseX, mouseY) && scrollbar.scrollByWheel(verticalAmount, 26);
 	}
 
 	CatRealmWikiIndexScreen.@Nullable CatalogEntry stepSelection(@Nullable String currentItemKey, int delta) {
@@ -580,46 +559,32 @@ final class WikiSidebarPanel {
 		}
 		int rowTop = nextIdx * (ROW_H + ROW_GAP);
 		int rowBottom = rowTop + ROW_H;
-		if (rowTop < this.scrollOffset) {
-			this.scrollOffset = rowTop;
-		} else if (rowBottom > this.scrollOffset + this.listRect.h() - 6) {
-			this.scrollOffset = Math.clamp(rowBottom - this.listRect.h() + 6, 0, this.maxScroll);
+		int currentScroll = this.scrollbar.offset();
+		if (rowTop < currentScroll) {
+			this.scrollbar.setOffset(rowTop);
+		} else if (rowBottom > currentScroll + this.listRect.h() - 6) {
+			this.scrollbar.setOffset(rowBottom - this.listRect.h() + 6);
 		}
 		return filteredEntries.get(nextIdx);
 	}
 
 	private CatRealmWikiIndexScreen.@Nullable CatalogEntry findEntryAt(double mx, double my) {
-		int scrollReserve = maxScroll > 0 ? 8 : 0;
+		int scrollReserve = scrollbar.isScrollable() ? 8 : 0;
 		int rowW = Math.max(40, listRect.w() - 12 - scrollReserve);
 		int rx = listRect.x() + 6;
-		for (int i = 0; i < filteredEntries.size(); i++) {
-			int ry = listRect.y() + 3 + i * (ROW_H + ROW_GAP) - scrollOffset;
-			if (WikiDocRenderer.isInside(mx, my, rx, ry, rowW, ROW_H)) {
-				return filteredEntries.get(i);
-			}
+		if (mx < rx || mx >= rx + rowW) {
+			return null;
 		}
-		return null;
-	}
-
-	private void updateScrollbarMetrics() {
-		int lh = listRect.h();
-		int totalH = lh + maxScroll;
-		this.trackX = listRect.x() + listRect.w() - 6;
-		this.trackY = listRect.y() + 2;
-		this.trackH = Math.max(1, lh - 4);
-		this.thumbH = Math.max(18, (int) ((long) trackH * lh / Math.max(1, totalH)));
-		int travel = Math.max(1, trackH - thumbH);
-		this.thumbY = trackY + (int) ((long) travel * scrollOffset / Math.max(1, maxScroll));
-	}
-
-	private void updateScrollFromMouseY(double mouseY) {
-		if (maxScroll <= 0) {
-			return;
+		int relY = (int) Math.floor(my) - (listRect.y() + 3) + scrollbar.offset();
+		if (relY < 0) {
+			return null;
 		}
-		updateScrollbarMetrics();
-		int travel = Math.max(1, trackH - thumbH);
-		double fraction = Math.clamp((mouseY - grabOffsetY - trackY) / (double) travel, 0.0, 1.0);
-		this.scrollOffset = Math.clamp((int) Math.round(fraction * maxScroll), 0, maxScroll);
+		int stride = ROW_H + ROW_GAP;
+		int idx = relY / stride;
+		if (idx < 0 || idx >= filteredEntries.size() || (relY % stride) >= ROW_H) {
+			return null;
+		}
+		return filteredEntries.get(idx);
 	}
 
 	private String currentFilterTriggerLabel() {

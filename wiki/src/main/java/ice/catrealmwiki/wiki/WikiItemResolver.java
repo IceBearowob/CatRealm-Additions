@@ -63,13 +63,23 @@ public final class WikiItemResolver {
 	private record CustomModelKey(Item item, CustomModelData customModelData) {
 	}
 
+	record GatewaySnapshot(
+			Map<Identifier, String> byItemModel,
+			Map<CustomModelKey, String> byCustomModelData,
+			Map<String, String> byNormalizedName,
+			Map<String, ItemStack> displayStackByKey
+	) {
+		static final GatewaySnapshot EMPTY = new GatewaySnapshot(Map.of(), Map.of(), Map.of(), Map.of());
+	}
+
 	private static boolean initialized;
-	private static volatile Map<Identifier, String> byItemModel = Map.of();
-	private static volatile Map<CustomModelKey, String> byCustomModelData = Map.of();
-	private static volatile Map<String, String> byNormalizedName = Map.of();
-	private static volatile Map<String, ItemStack> displayStackByKey = Map.of();
+	private static volatile GatewaySnapshot gatewaySnapshot = GatewaySnapshot.EMPTY;
 
 	private WikiItemResolver() {
+	}
+
+	static GatewaySnapshot currentGatewaySnapshot() {
+		return gatewaySnapshot;
 	}
 
 	public static void init() {
@@ -89,10 +99,7 @@ public final class WikiItemResolver {
 	}
 
 	public static void clearGatewayIndex() {
-		byItemModel = Map.of();
-		byCustomModelData = Map.of();
-		byNormalizedName = Map.of();
-		displayStackByKey = Map.of();
+		gatewaySnapshot = GatewaySnapshot.EMPTY;
 	}
 
 	public static ItemStack getDisplayStack(@Nullable String itemKey) {
@@ -108,7 +115,7 @@ public final class WikiItemResolver {
 		if (itemKey == null || itemKey.isBlank()) {
 			return ItemStack.EMPTY;
 		}
-		ItemStack stack = displayStackByKey.get(itemKey.trim().toLowerCase(Locale.ROOT));
+		ItemStack stack = gatewaySnapshot.displayStackByKey().get(itemKey.trim().toLowerCase(Locale.ROOT));
 		return stack != null && !stack.isEmpty() ? stack : ItemStack.EMPTY;
 	}
 
@@ -124,6 +131,7 @@ public final class WikiItemResolver {
 		if (index.isEmpty()) {
 			return Optional.empty();
 		}
+		GatewaySnapshot snapshot = gatewaySnapshot;
 
 		// 0a. Creature redirects via ITEM_MODEL (filled capture bottles & supported spawn eggs)
 		// Runs before Gateway byItemModel so bottle variants do not hijack filled bottles back to the empty bottle doc.
@@ -149,7 +157,7 @@ public final class WikiItemResolver {
 
 		// 1. ITEM_MODEL exact Gateway match, then path-based rule / model alias
 		if (itemModel != null) {
-			String gatewayKey = byItemModel.get(itemModel);
+			String gatewayKey = snapshot.byItemModel().get(itemModel);
 			ResolvedTarget creatureByGatewayKey = resolveCreatureTargetByUniqueKey(
 					gatewayKey, null, false, normalizedItemModel, index
 			);
@@ -171,7 +179,7 @@ public final class WikiItemResolver {
 					return Optional.of(creatureFromCmd);
 				}
 			}
-			String cmdGatewayKey = byCustomModelData.get(new CustomModelKey(stack.getItem(), cmd));
+			String cmdGatewayKey = snapshot.byCustomModelData().get(new CustomModelKey(stack.getItem(), cmd));
 			ResolvedTarget creatureFromCmdKey = resolveCreatureTargetByUniqueKey(
 					cmdGatewayKey, null, false, normalizedItemModel, index
 			);
@@ -194,7 +202,7 @@ public final class WikiItemResolver {
 		if (ItemStackUtils.hasExplicitName(stack)) {
 			String normalizedName = normalizeDisplayName(stack.getHoverName().getString());
 			if (!normalizedName.isEmpty()) {
-				WikiData.ResolvedEntry gatewayByName = index.resolveByKey(byNormalizedName.get(normalizedName));
+				WikiData.ResolvedEntry gatewayByName = index.resolveByKey(snapshot.byNormalizedName().get(normalizedName));
 				if (gatewayByName != null) {
 					return Optional.of(ResolvedTarget.of(gatewayByName));
 				}
@@ -377,17 +385,18 @@ public final class WikiItemResolver {
 		}
 
 		// Wiki model alias table (e.g. nekodragon/whistle_fire -> wiki.nekodragon_whistle)
-		String aliasKey = index.modelAliases().get(normalized);
+		Map<String, String> modelAliases = index.modelAliases();
+		String aliasKey = modelAliases.get(normalized);
 		if (aliasKey != null) {
 			return index.resolveByKey(aliasKey);
 		}
-		for (Map.Entry<String, String> entry : index.modelAliases().entrySet()) {
-			String alias = entry.getKey();
-			if (normalized.length() > alias.length()
-					&& normalized.charAt(normalized.length() - alias.length() - 1) == '/'
-					&& normalized.endsWith(alias)) {
-				return index.resolveByKey(entry.getValue());
+		int slash = normalized.indexOf('/');
+		while (slash >= 0 && slash + 1 < normalized.length()) {
+			aliasKey = modelAliases.get(normalized.substring(slash + 1));
+			if (aliasKey != null) {
+				return index.resolveByKey(aliasKey);
 			}
+			slash = normalized.indexOf('/', slash + 1);
 		}
 		return null;
 	}
@@ -480,10 +489,12 @@ public final class WikiItemResolver {
 				indexStack(variant, normalizedKey, nextModels, nextCmd, nextNames);
 			}
 		}
-		byItemModel = Map.copyOf(nextModels);
-		byCustomModelData = Map.copyOf(nextCmd);
-		byNormalizedName = Map.copyOf(nextNames);
-		displayStackByKey = Map.copyOf(nextStacks);
+		gatewaySnapshot = new GatewaySnapshot(
+				Map.copyOf(nextModels),
+				Map.copyOf(nextCmd),
+				Map.copyOf(nextNames),
+				Map.copyOf(nextStacks)
+		);
 	}
 
 	private static void indexStack(

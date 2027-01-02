@@ -65,26 +65,77 @@ public final class WhisperReplyEnhancer {
 	) {
 	}
 
+	record ResolvedHeader(
+			@Nullable ParsedWhisper whisper,
+			PlayerHeadEnhancer.@Nullable NormalHeaderSpan normalHeader,
+			@Nullable String resolvedUsername,
+			@Nullable String cleanedPartyText
+	) {
+		static final ResolvedHeader NONE = new ResolvedHeader(null, null, null, null);
+	}
+
+	static String selfText(Component node) {
+		if (node.getContents() instanceof PlainTextContents plain) {
+			return plain.text();
+		}
+		return node.plainCopy().getString();
+	}
+
+	static ResolvedHeader resolveHeaderOnce(Component original, ChatLinkContext context) {
+		var cfg = context.config();
+		if (!cfg.enabled || (!cfg.playerLinks && !cfg.whisperReply && !cfg.showPlayerHeads)) {
+			return ResolvedHeader.NONE;
+		}
+		String fullText = context.fullMessageText();
+		if (fullText.isEmpty() || fullText.indexOf('<') < 0) {
+			return ResolvedHeader.NONE;
+		}
+
+		ParsedWhisper whisper = parseHeader(original, fullText);
+		if (whisper != null) {
+			String targetName = resolveTargetUsername(original, original, whisper, context);
+			String cleanedParty = extractCleanPartyDisplayText(original, whisper);
+			if (targetName != null && isValidPlayerName(targetName) && !cleanedParty.isEmpty()) {
+				WhisperTargetTracker.rememberAlias(cleanedParty, targetName);
+			}
+			return new ResolvedHeader(whisper, null, targetName, cleanedParty);
+		}
+
+		PlayerHeadEnhancer.NormalHeaderSpan normal = PlayerHeadEnhancer.findNormalHeaderSpan(original, fullText);
+		if (normal != null) {
+			String targetName = PlayerHeadEnhancer.resolveNormalHeaderUsername(
+					original,
+					original,
+					normal.openIdx() + 1,
+					normal.closeIdx(),
+					normal.rawTag(),
+					context
+			);
+			return new ResolvedHeader(null, normal, targetName, null);
+		}
+		return ResolvedHeader.NONE;
+	}
+
 	/**
 	 * Makes the entire {@code <...>} player header tag (including {@code <}, rank icons,
 	 * nickname, parenthesized Bedrock/Java ID, and {@code >}) clickable to open
 	 * {@code /player show <name>}, for both whisper party tags and normal channel sender tags.
 	 */
 	public static Component linkHeaderPlayer(Component original, ChatLinkContext context) {
+		return linkHeaderPlayer(original, context, resolveHeaderOnce(original, context));
+	}
+
+	static Component linkHeaderPlayer(Component original, ChatLinkContext context, ResolvedHeader resolved) {
 		if (!context.config().enabled || !context.config().playerLinks) {
 			return original;
 		}
 
 		// Case 1: Whisper header (<我> → <party> or <party> → <我>)
-		ParsedWhisper parsed = parseHeader(original, context.fullMessageText());
+		ParsedWhisper parsed = resolved.whisper();
 		if (parsed != null) {
-			String targetName = resolveTargetUsername(original, original, parsed, context);
+			String targetName = resolved.resolvedUsername();
 			if (targetName == null || !isValidPlayerName(targetName)) {
 				return original;
-			}
-			String cleanedParty = extractCleanPartyDisplayText(original, parsed);
-			if (!cleanedParty.isEmpty()) {
-				WhisperTargetTracker.rememberAlias(cleanedParty, targetName);
 			}
 			int bracketStart = Math.max(0, parsed.partyStart() - 1);
 			int bracketEnd = Math.min(context.fullMessageText().length(), parsed.partyEnd() + 1);
@@ -100,23 +151,16 @@ public final class WhisperReplyEnhancer {
 		}
 
 		// Case 2: Normal channel chat header ([^] <[rank]sender> msg, <[rank]Nick(.BedrockID)> msg)
-		PlayerHeadEnhancer.NormalHeaderSpan header = PlayerHeadEnhancer.findNormalHeaderSpan(original, context.fullMessageText());
+		PlayerHeadEnhancer.NormalHeaderSpan header = resolved.normalHeader();
 		if (header == null) {
+			return original;
+		}
+		String targetName = resolved.resolvedUsername();
+		if (targetName == null || !isValidPlayerName(targetName)) {
 			return original;
 		}
 		int tagStart = header.openIdx() + 1;
 		int tagEnd = header.closeIdx();
-		String targetName = PlayerHeadEnhancer.resolveNormalHeaderUsername(
-				original,
-				original,
-				tagStart,
-				tagEnd,
-				header.rawTag(),
-				context
-		);
-		if (targetName == null || !isValidPlayerName(targetName)) {
-			return original;
-		}
 		HoverEvent existingHover = findExistingRealHoverInSpan(original, tagStart, tagEnd);
 		return attachLinkToSpan(
 				original,
@@ -129,6 +173,15 @@ public final class WhisperReplyEnhancer {
 	}
 
 	public static Component enhance(Component original, Component transformed, ChatLinkContext context) {
+		return enhance(original, transformed, context, resolveHeaderOnce(original, context));
+	}
+
+	static Component enhance(
+			Component original,
+			Component transformed,
+			ChatLinkContext context,
+			ResolvedHeader resolved
+	) {
 		if (!context.config().enabled || !context.config().whisperReply || ModCompat.shouldSkipWhisperReply()) {
 			return transformed;
 		}
@@ -136,18 +189,21 @@ public final class WhisperReplyEnhancer {
 			return transformed;
 		}
 
-		ParsedWhisper parsed = parseHeader(original, context.fullMessageText());
+		ParsedWhisper parsed = resolved.whisper();
 		if (parsed == null) {
 			return transformed;
 		}
 
-		String targetName = resolveTargetUsername(original, transformed, parsed, context);
+		String targetName = resolved.resolvedUsername();
+		if (targetName == null && transformed != original) {
+			targetName = extractTargetFromComponentSpan(transformed, parsed.partyStart(), parsed.partyEnd(), context.players());
+		}
 		if (targetName == null || !isValidPlayerName(targetName)) {
 			return transformed;
 		}
 
-		String cleanedParty = extractCleanPartyDisplayText(original, parsed);
-		if (!cleanedParty.isEmpty()) {
+		String cleanedParty = resolved.cleanedPartyText();
+		if (cleanedParty != null && !cleanedParty.isEmpty()) {
 			WhisperTargetTracker.rememberAlias(cleanedParty, targetName);
 		}
 
@@ -214,7 +270,7 @@ public final class WhisperReplyEnhancer {
 		Style effectiveStyle = nodeStyle.applyTo(parentStyle);
 
 		int start = cursor[0];
-		String selfText = node.plainCopy().getString();
+		String selfText = selfText(node);
 		int end = start + selfText.length();
 		cursor[0] = end;
 
@@ -243,9 +299,18 @@ public final class WhisperReplyEnhancer {
 			}
 		}
 
-		boolean overlapsSelf = !selfText.isEmpty()
-				? (start < spanEnd && end > spanStart)
-				: (node.getContents() instanceof ObjectContents && start >= spanStart && start < spanEnd);
+		boolean overlapsSelf;
+		if (!selfText.isEmpty()) {
+			if (node.getContents() instanceof TranslatableContents) {
+				// Never bind a larger TranslatableContents wrapper (e.g. "<%s> %s") as a header link;
+				// only bind it if the entire translatable lies inside [spanStart, spanEnd).
+				overlapsSelf = start >= spanStart && end <= spanEnd;
+			} else {
+				overlapsSelf = start < spanEnd && end > spanStart;
+			}
+		} else {
+			overlapsSelf = node.getContents() instanceof ObjectContents && start >= spanStart && start < spanEnd;
+		}
 
 		if (!hasClickEvent && overlapsSelf) {
 			Style linkStyle = Style.EMPTY.withClickEvent(clickEvent);
@@ -432,7 +497,7 @@ public final class WhisperReplyEnhancer {
 	) {
 		Style effectiveStyle = node.getStyle().applyTo(parentStyle);
 		int start = cursor[0];
-		String selfText = node.plainCopy().getString();
+		String selfText = selfText(node);
 		int end = start + selfText.length();
 		cursor[0] = end;
 
@@ -558,15 +623,12 @@ public final class WhisperReplyEnhancer {
 		}
 
 		// Longest-first Gateway nickname substring match inside the <party> tag
-		List<String> sortedNicks = players.sortedNicks();
+		List<GatewayPlayerIndex.LowerNickEntry> sortedNicks = players.sortedLowerNicks();
 		if (!sortedNicks.isEmpty()) {
 			String lowerCleaned = cleaned.toLowerCase(Locale.ROOT);
-			for (String nick : sortedNicks) {
-				if (lowerCleaned.contains(nick.toLowerCase(Locale.ROOT))) {
-					GatewayPlayerIndex.PlayerEntry entry = players.findByNick(nick);
-					if (entry != null) {
-						return entry.name();
-					}
+			for (GatewayPlayerIndex.LowerNickEntry nickEntry : sortedNicks) {
+				if (lowerCleaned.contains(nickEntry.lowerNick())) {
+					return nickEntry.entry().name();
 				}
 			}
 		}
@@ -747,7 +809,7 @@ public final class WhisperReplyEnhancer {
 	private static boolean containsOurWhisperIcon(Component node, Style parentStyle) {
 		Style effectiveStyle = node.getStyle().applyTo(parentStyle);
 		if (ChatLinkIcons.ICON_FONT.equals(effectiveStyle.getFont())) {
-			String selfText = node.plainCopy().getString();
+			String selfText = selfText(node);
 			if (selfText.contains(ChatLinkIcons.RESEND_GLYPH) || selfText.contains(ChatLinkIcons.REPLY_GLYPH)) {
 				return true;
 			}
@@ -763,7 +825,7 @@ public final class WhisperReplyEnhancer {
 	private static @Nullable LastLeaf findLastNonBlankLeaf(Component node, Style parentStyle) {
 		Style effectiveStyle = node.getStyle().applyTo(parentStyle);
 		LastLeaf last = null;
-		String selfText = node.plainCopy().getString();
+		String selfText = selfText(node);
 		if (!selfText.isBlank()) {
 			last = new LastLeaf(selfText, effectiveStyle);
 		}

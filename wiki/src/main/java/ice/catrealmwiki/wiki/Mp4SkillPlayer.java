@@ -2,6 +2,7 @@ package ice.catrealmwiki.wiki;
 
 import com.mojang.blaze3d.platform.NativeImage;
 import ice.catrealmcore.compat.McTextureHandle;
+import ice.catrealmcore.util.CatRealmHttp;
 import ice.catrealmwiki.CatRealmWikiClient;
 import org.jspecify.annotations.Nullable;
 
@@ -9,7 +10,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Objects;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -62,21 +62,20 @@ public final class Mp4SkillPlayer implements AutoCloseable {
 	private int @Nullable [] frontPixels;
 	private int bufferWidth;
 	private int bufferHeight;
+	private int bufferGeneration = -1;
 
-	// Single reusable GPU texture + NativeImage (Render Thread only)
+	// Single reusable GPU texture + NativeImage + upload snapshot (Render Thread only)
+	private int @Nullable [] uploadSnapshot;
 	private @Nullable NativeImage reusableImage;
 	private @Nullable McTextureHandle reusableTexture;
 	private int gpuWidth;
 	private int gpuHeight;
+	private int uploadedGeneration = -1;
 
 	private volatile boolean closed;
 
 	public Mp4SkillPlayer() {
-		this.worker = Executors.newSingleThreadExecutor(runnable -> {
-			Thread t = new Thread(runnable, "catrealm-wiki-mp4-decoder");
-			t.setDaemon(true);
-			return t;
-		});
+		this.worker = CatRealmHttp.newDaemonPool(1, "CatRealm-Wiki-MP4");
 	}
 
 	/**
@@ -102,7 +101,8 @@ public final class Mp4SkillPlayer implements AutoCloseable {
 		this.playing = true;
 		this.playheadSec = 0.0;
 		this.desiredFrame.set(0);
-		this.lastUpdateNanos = System.nanoTime();
+		this.lastUpdateNanos = 0L;
+		this.uploadedGeneration = -1;
 		this.frameDirty.set(false);
 		this.decodeQueued.set(false);
 
@@ -115,6 +115,34 @@ public final class Mp4SkillPlayer implements AutoCloseable {
 	}
 
 	/**
+	 * Detaches the currently playing skill and schedules decoder close on the worker thread
+	 * without shutting down the worker thread or destroying the reusable GPU texture.
+	 */
+	public void unbind() {
+		if (closed) {
+			return;
+		}
+		generation.incrementAndGet();
+		this.activeSkillKey = null;
+		this.activePath = null;
+		this.loaded = false;
+		this.hasFrame = false;
+		this.failed = false;
+		this.failedSkillKey = null;
+		this.playing = false;
+		this.playheadSec = 0.0;
+		this.lastUpdateNanos = 0L;
+		this.uploadedGeneration = -1;
+		this.desiredFrame.set(0);
+		this.frameDirty.set(false);
+		this.decodeQueued.set(false);
+		try {
+			worker.submit(this::closeWorkerDecoder);
+		} catch (Exception ignored) {
+		}
+	}
+
+	/**
 	 * Advances playback clock, schedules background decoding if needed, and uploads
 	 * the latest decoded frame into the single reusable GPU texture.
 	 * Must be called on the Minecraft render thread.
@@ -124,9 +152,21 @@ public final class Mp4SkillPlayer implements AutoCloseable {
 			return;
 		}
 
+		int currentGen = generation.get();
+		boolean firstUploadForGen = false;
+		if (frameDirty.compareAndSet(true, false)) {
+			int prevUploaded = this.uploadedGeneration;
+			uploadFrontBufferOnRenderThread(currentGen);
+			firstUploadForGen = (prevUploaded != currentGen && this.uploadedGeneration == currentGen);
+		}
+		if (this.uploadedGeneration != currentGen) {
+			return;
+		}
+
 		long now = System.nanoTime();
-		if (lastUpdateNanos == 0L) {
+		if (firstUploadForGen || lastUpdateNanos == 0L) {
 			lastUpdateNanos = now;
+			return;
 		}
 		double deltaSec = Math.clamp((now - lastUpdateNanos) / 1_000_000_000.0, 0.0, MAX_FRAME_DELTA_SEC);
 		lastUpdateNanos = now;
@@ -146,10 +186,6 @@ public final class Mp4SkillPlayer implements AutoCloseable {
 				scheduleDecode();
 			}
 		}
-
-		if (frameDirty.compareAndSet(true, false)) {
-			uploadFrontBufferOnRenderThread();
-		}
 	}
 
 	public boolean isFailedFor(String skillKey) {
@@ -157,7 +193,7 @@ public final class Mp4SkillPlayer implements AutoCloseable {
 	}
 
 	public boolean isReady() {
-		return loaded && hasFrame && !failed && reusableTexture != null;
+		return loaded && hasFrame && !failed && reusableTexture != null && uploadedGeneration == generation.get();
 	}
 
 	public @Nullable McTextureHandle textureResources() {
@@ -297,12 +333,16 @@ public final class Mp4SkillPlayer implements AutoCloseable {
 
 			int firstTarget = desiredFrame.get();
 			boolean updated = decoder.decodeFrameAt(firstTarget, backPixels);
+			if (decoder.totalFrames() != this.totalFrames) {
+				this.totalFrames = decoder.totalFrames();
+				this.durationSec = decoder.durationSec();
+			}
 			if (closed || generation.get() != gen) {
 				closeWorkerDecoder();
 				return;
 			}
 			if (updated) {
-				swapPixelBuffers(decoder.width(), decoder.height());
+				swapPixelBuffers(decoder.width(), decoder.height(), gen);
 			}
 			this.loaded = true;
 			// If desiredFrame moved while loading, kick off catch-up decode
@@ -337,11 +377,15 @@ public final class Mp4SkillPlayer implements AutoCloseable {
 					return;
 				}
 				boolean updated = decoder.decodeFrameAt(target, backPixels);
+				if (decoder.totalFrames() != this.totalFrames) {
+					this.totalFrames = decoder.totalFrames();
+					this.durationSec = decoder.durationSec();
+				}
 				if (closed || generation.get() != gen) {
 					return;
 				}
 				if (updated) {
-					swapPixelBuffers(decoder.width(), decoder.height());
+					swapPixelBuffers(decoder.width(), decoder.height(), gen);
 				}
 				if (desiredFrame.get() == target) {
 					return;
@@ -378,43 +422,57 @@ public final class Mp4SkillPlayer implements AutoCloseable {
 		}
 	}
 
-	private void swapPixelBuffers(int w, int h) {
+	private void swapPixelBuffers(int w, int h, int gen) {
 		synchronized (bufferLock) {
+			if (generation.get() != gen) {
+				return;
+			}
 			int[] tmp = frontPixels;
 			frontPixels = backPixels;
 			backPixels = tmp;
 			bufferWidth = w;
 			bufferHeight = h;
+			bufferGeneration = gen;
 		}
 		this.hasFrame = true;
 		this.frameDirty.set(true);
 	}
 
-	private void uploadFrontBufferOnRenderThread() {
+	private void uploadFrontBufferOnRenderThread(int expectedGen) {
 		int w;
 		int h;
+		int uploadedGen;
+		int[] snapshot;
 		synchronized (bufferLock) {
-			if (frontPixels == null || bufferWidth <= 0 || bufferHeight <= 0) {
+			if (frontPixels == null || bufferWidth <= 0 || bufferHeight <= 0 || bufferGeneration != expectedGen) {
 				return;
 			}
 			w = bufferWidth;
 			h = bufferHeight;
-			ensureGpuTextureOnRenderThread(w, h);
-			NativeImage image = this.reusableImage;
-			if (image == null) {
-				return;
+			uploadedGen = bufferGeneration;
+			int pixelCount = w * h;
+			if (uploadSnapshot == null || uploadSnapshot.length != pixelCount) {
+				uploadSnapshot = new int[pixelCount];
 			}
-			for (int y = 0; y < h; y++) {
-				int rowOffset = y * w;
-				for (int x = 0; x < w; x++) {
-					image.setPixel(x, y, frontPixels[rowOffset + x]);
-				}
-			}
+			System.arraycopy(frontPixels, 0, uploadSnapshot, 0, pixelCount);
+			snapshot = uploadSnapshot;
 		}
+
+		ensureGpuTextureOnRenderThread(w, h);
 		NativeImage image = this.reusableImage;
 		McTextureHandle texture = this.reusableTexture;
-		if (image != null && texture != null) {
-			texture.update(image);
+		if (image == null || texture == null) {
+			return;
+		}
+		for (int y = 0; y < h; y++) {
+			int rowOffset = y * w;
+			for (int x = 0; x < w; x++) {
+				image.setPixel(x, y, snapshot[rowOffset + x]);
+			}
+		}
+		texture.update(image);
+		if (generation.get() == uploadedGen) {
+			this.uploadedGeneration = uploadedGen;
 		}
 	}
 

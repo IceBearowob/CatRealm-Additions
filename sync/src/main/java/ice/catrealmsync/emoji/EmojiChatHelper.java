@@ -166,23 +166,51 @@ public final class EmojiChatHelper {
 		return CHANNEL_PREFIXES.indexOf(c) >= 0;
 	}
 
-	public static boolean matchesQuery(Emoji emoji, @Nullable String rawQuery) {
-		if (rawQuery == null || rawQuery.isBlank()) {
-			return true;
-		}
-		String name = emoji.name().toLowerCase(Locale.ROOT);
-		String tags = emoji.tags().toLowerCase(Locale.ROOT);
+	private static final String[] EMPTY_TOKENS = new String[0];
 
-		String[] tokens = rawQuery.trim().toLowerCase(Locale.ROOT).split("\\s+");
-		for (String token : tokens) {
-			if (token.isEmpty()) {
-				continue;
+	public static String[] tokenizeQuery(@Nullable String rawQuery) {
+		if (rawQuery == null || rawQuery.isBlank()) {
+			return EMPTY_TOKENS;
+		}
+		String lower = rawQuery.toLowerCase(Locale.ROOT);
+		int len = lower.length();
+		List<String> tokens = null;
+		int i = 0;
+		while (i < len) {
+			while (i < len && Character.isWhitespace(lower.charAt(i))) {
+				i++;
 			}
-			if (!name.contains(token) && !tags.contains(token)) {
+			int start = i;
+			while (i < len && !Character.isWhitespace(lower.charAt(i))) {
+				i++;
+			}
+			if (i > start) {
+				if (tokens == null) {
+					tokens = new ArrayList<>(4);
+				}
+				tokens.add(lower.substring(start, i));
+			}
+		}
+		return tokens == null ? EMPTY_TOKENS : tokens.toArray(String[]::new);
+	}
+
+	public static boolean matchesPrecomputed(String lowerName, String lowerTags, String[] lowerTokens) {
+		for (String token : lowerTokens) {
+			if (!lowerName.contains(token) && !lowerTags.contains(token)) {
 				return false;
 			}
 		}
 		return true;
+	}
+
+	public static boolean matchesQuery(Emoji emoji, @Nullable String rawQuery) {
+		String[] tokens = tokenizeQuery(rawQuery);
+		if (tokens.length == 0) {
+			return true;
+		}
+		String name = emoji.name().toLowerCase(Locale.ROOT);
+		String tags = emoji.tags().toLowerCase(Locale.ROOT);
+		return matchesPrecomputed(name, tags, tokens);
 	}
 
 	public static boolean isAllowedDiscordUri(@Nullable URI uri) {

@@ -1,10 +1,9 @@
 package ice.catrealmsync.config;
 
-import com.google.gson.Gson;
-import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
 import ice.catrealmcore.compat.ModCompat;
+import ice.catrealmcore.util.JsonConfigIO;
 import ice.catrealmcore.util.LegacyConfigMigrator;
 import ice.catrealmsync.CatRealmSyncClient;
 import ice.catrealmsync.emoji.EmojiSyncManager;
@@ -15,9 +14,6 @@ import ice.catrealmsync.special.SpecialSyncManager;
 import net.fabricmc.loader.api.FabricLoader;
 
 import java.io.IOException;
-import java.io.Reader;
-import java.io.Writer;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Optional;
@@ -27,7 +23,6 @@ import java.util.Optional;
  * Migrates sections from legacy config/catrealm-additions.json on first run if absent.
  */
 public final class CatRealmSyncConfig {
-	private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
 	private static final String FILE_NAME = "catrealm-sync.json";
 
 	private static volatile CatRealmSyncConfig instance = new CatRealmSyncConfig();
@@ -124,7 +119,7 @@ public final class CatRealmSyncConfig {
 	}
 
 	public static CatRealmSyncConfig fromJson(String json) {
-		CatRealmSyncConfig parsed = GSON.fromJson(json, CatRealmSyncConfig.class);
+		CatRealmSyncConfig parsed = JsonConfigIO.PRETTY_GSON.fromJson(json, CatRealmSyncConfig.class);
 		CatRealmSyncConfig loaded = parsed != null ? parsed : new CatRealmSyncConfig();
 		loaded.sanitize();
 		return loaded;
@@ -132,21 +127,21 @@ public final class CatRealmSyncConfig {
 
 	public String toJson() {
 		sanitize();
-		return GSON.toJson(this);
+		return JsonConfigIO.PRETTY_GSON.toJson(this);
 	}
 
 	public static void load() {
 		Path path = getConfigPath();
 		CatRealmSyncConfig loaded = readOrMigrateFromPath(path);
 		instance = loaded;
-		save();
+		saveIfChanged();
 	}
 
 	public static void reloadAndApply() {
 		CatRealmSyncConfig previous = instance.copy();
 		CatRealmSyncConfig loaded = readOrMigrateFromPath(getConfigPath());
 		instance = loaded;
-		save();
+		saveIfChanged();
 		applyRuntimeChanges(previous, loaded);
 	}
 
@@ -163,10 +158,18 @@ public final class CatRealmSyncConfig {
 		CatRealmSyncConfig current = instance;
 		current.sanitize();
 		try {
-			Files.createDirectories(path.getParent());
-			try (Writer writer = Files.newBufferedWriter(path, StandardCharsets.UTF_8)) {
-				GSON.toJson(current, writer);
-			}
+			JsonConfigIO.saveAtomic(path, current);
+		} catch (IOException e) {
+			CatRealmSyncClient.LOGGER.warn("[CRSync] Failed to save config {}", path, e);
+		}
+	}
+
+	private static void saveIfChanged() {
+		Path path = getConfigPath();
+		CatRealmSyncConfig current = instance;
+		current.sanitize();
+		try {
+			JsonConfigIO.saveAtomicIfChanged(path, current);
 		} catch (IOException e) {
 			CatRealmSyncClient.LOGGER.warn("[CRSync] Failed to save config {}", path, e);
 		}
@@ -175,8 +178,8 @@ public final class CatRealmSyncConfig {
 	static CatRealmSyncConfig readOrMigrateFromPath(Path path) {
 		CatRealmSyncConfig loaded = new CatRealmSyncConfig();
 		if (Files.exists(path)) {
-			try (Reader reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
-				CatRealmSyncConfig parsed = GSON.fromJson(reader, CatRealmSyncConfig.class);
+			try {
+				CatRealmSyncConfig parsed = JsonConfigIO.read(path, CatRealmSyncConfig.class);
 				if (parsed != null) {
 					loaded = parsed;
 				}
@@ -245,25 +248,24 @@ public final class CatRealmSyncConfig {
 			if (previous.mobHud.enabled && !current.mobHud.enabled) {
 				CatRealmMobLookService.clear();
 			}
-			boolean wasBlocksEnabled = previous.mobHud.enabled && previous.mobHud.customBlocks;
-			boolean nowBlocksEnabled = current.mobHud.enabled && current.mobHud.customBlocks;
-			if (!SyncGatewayBridge.isBlocksSkipped()
-					&& !wasBlocksEnabled
-					&& nowBlocksEnabled
+			if (!SyncGatewayBridge.needsBlocksSync(previous)
+					&& SyncGatewayBridge.needsBlocksSync(current)
 					&& SyncGatewayBridge.isGatewayReady()) {
 				SyncGatewayBridge.requestBlocks();
 			}
 		}
 
-		if (previous.xaeroRadar.enabled && !current.xaeroRadar.enabled) {
-			CatRealmRadarMobService.clear();
-		} else if (previous.xaeroRadar.enabled != current.xaeroRadar.enabled
-				|| previous.xaeroRadar.showFurniture != current.xaeroRadar.showFurniture
-				|| previous.xaeroRadar.showManaBalls != current.xaeroRadar.showManaBalls
-				|| previous.xaeroRadar.showMagicCircles != current.xaeroRadar.showMagicCircles
-				|| previous.xaeroRadar.showMagicEntities != current.xaeroRadar.showMagicEntities
-				|| previous.xaeroRadar.showMagicSummons != current.xaeroRadar.showMagicSummons) {
-			CatRealmRadarMobService.markDirty();
+		if (ModCompat.isXaeroMinimapLoaded()) {
+			if (previous.xaeroRadar.enabled && !current.xaeroRadar.enabled) {
+				CatRealmRadarMobService.clear();
+			} else if (previous.xaeroRadar.enabled != current.xaeroRadar.enabled
+					|| previous.xaeroRadar.showFurniture != current.xaeroRadar.showFurniture
+					|| previous.xaeroRadar.showManaBalls != current.xaeroRadar.showManaBalls
+					|| previous.xaeroRadar.showMagicCircles != current.xaeroRadar.showMagicCircles
+					|| previous.xaeroRadar.showMagicEntities != current.xaeroRadar.showMagicEntities
+					|| previous.xaeroRadar.showMagicSummons != current.xaeroRadar.showMagicSummons) {
+				CatRealmRadarMobService.markDirty();
+			}
 		}
 	}
 

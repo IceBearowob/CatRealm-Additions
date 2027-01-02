@@ -15,6 +15,7 @@ import java.io.IOException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class GifDecoderTest {
@@ -71,5 +72,21 @@ class GifDecoderTest {
 		assertTrue(sheet.totalDurationMs() >= GifDecoder.MIN_FRAME_DELAY_MS * 2);
 		assertEquals(0, sheet.frameIndexAt(0));
 		assertEquals(1, sheet.frameIndexAt(sheet.frameDelaysMs()[0] + 1));
+	}
+
+	@Test
+	void rejectsOversizedGifCanvasHeaderBeforeAllocation() throws IOException {
+		// Minimal GIF89a header with LogicalScreenDescriptor width=32768, height=32768 and a 1x1 image descriptor
+		byte[] crafted = new byte[] {
+				'G', 'I', 'F', '8', '9', 'a',
+				0x00, (byte) 0x80, // width = 32768 (LE)
+				0x00, (byte) 0x80, // height = 32768 (LE)
+				(byte) 0x80, 0x00, 0x00, // GCT flag=1, 2 colors
+				0x00, 0x00, 0x00, (byte) 0xFF, (byte) 0xFF, (byte) 0xFF,
+				0x2C, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00,
+				0x02, 0x02, 0x44, 0x01, 0x00,
+				0x3B
+		};
+		assertNull(GifDecoder.decodeAnimatedGif(crafted, 64));
 	}
 }

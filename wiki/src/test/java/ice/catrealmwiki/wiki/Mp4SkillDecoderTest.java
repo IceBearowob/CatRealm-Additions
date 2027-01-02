@@ -43,6 +43,76 @@ class Mp4SkillDecoderTest {
 	}
 
 	@Test
+	void yuvFullRangeToArgbEliminatesGreenBiasAndPreservesChannels() {
+		// Exact neutral black (Y=0 -> -128, Cb=0, Cr=0): must have 0 green bias
+		assertEquals(0xFF000000, Mp4SkillDecoder.yuvFullRangeToArgb(-128, 0, 0));
+		// Exact neutral mid-gray (Y=128 -> 0, Cb=0, Cr=0): R==G==B==128
+		assertEquals(0xFF808080, Mp4SkillDecoder.yuvFullRangeToArgb(0, 0, 0));
+		// Exact neutral white (Y=255 -> 127, Cb=0, Cr=0)
+		assertEquals(0xFFFFFFFF, Mp4SkillDecoder.yuvFullRangeToArgb(127, 0, 0));
+
+		// Warm red/orange & cool blue channel ordering
+		int red = Mp4SkillDecoder.yuvFullRangeToArgb(0, -40, 80);
+		assertTrue(((red >>> 16) & 0xFF) > 200 && (red & 0xFF) < 90);
+		int blue = Mp4SkillDecoder.yuvFullRangeToArgb(0, 80, -40);
+		assertTrue((blue & 0xFF) > 200 && ((blue >>> 16) & 0xFF) < 90);
+	}
+
+	@Test
+	void yuv420PictureToArgb2x2MatchesPerPixelForEvenAndOddDimensions() {
+		// {cropW, cropH, cropX, cropY, dstW, dstH} - JCodec requires even YUV420 crop dimensions,
+		// while dstW/dstH may be odd (e.g. clamped viewport or non-multiple-of-2 destination buffer).
+		int[][] cases = {
+				{10, 6, 0, 0, 10, 6},
+				{8, 6, 0, 0, 7, 5},
+				{2, 2, 0, 0, 1, 1},
+				{8, 6, 2, 2, 7, 5},
+				{6, 4, 2, 2, 6, 4}
+		};
+		for (ColorSpace cs : new ColorSpace[]{ColorSpace.YUV420, ColorSpace.YUV420J}) {
+			boolean fullRange = cs == ColorSpace.YUV420J;
+			for (int[] c : cases) {
+				int cropW = c[0];
+				int cropH = c[1];
+				int cropX = c[2];
+				int cropY = c[3];
+				int w = c[4];
+				int h = c[5];
+				Picture pic = Picture.createCropped(16, 16, cs, new Rect(cropX, cropY, cropW, cropH));
+				byte[] yPlane = pic.getPlaneData(0);
+				byte[] uPlane = pic.getPlaneData(1);
+				byte[] vPlane = pic.getPlaneData(2);
+				for (int i = 0; i < yPlane.length; i++) {
+					yPlane[i] = (byte) (((i * 37) % 220) - 110);
+				}
+				for (int i = 0; i < uPlane.length; i++) {
+					uPlane[i] = (byte) (((i * 29) % 160) - 80);
+					vPlane[i] = (byte) (((i * 53) % 160) - 80);
+				}
+
+				int[] actual = new int[w * h];
+				Mp4SkillDecoder.yuv420PictureToArgb(pic, w, h, actual);
+
+				int lumaStride = pic.getWidth();
+				int chromaStride = pic.getPlaneWidth(1);
+				for (int y = 0; y < h; y++) {
+					int sy = cropY + y;
+					for (int x = 0; x < w; x++) {
+						int sx = cropX + x;
+						int yVal = yPlane[sy * lumaStride + sx];
+						int uvIdx = (sy >> 1) * chromaStride + (sx >> 1);
+						int expected = fullRange
+								? Mp4SkillDecoder.yuvFullRangeToArgb(yVal, uPlane[uvIdx], vPlane[uvIdx])
+								: Mp4SkillDecoder.yuvLimitedRangeToArgb(yVal, uPlane[uvIdx], vPlane[uvIdx]);
+						assertEquals(expected, actual[y * w + x],
+								"Mismatch at (" + x + "," + y + ") for " + cs + " " + w + "x" + h + " crop(" + cropX + "," + cropY + ")");
+					}
+				}
+			}
+		}
+	}
+
+	@Test
 	void yuv420PictureToArgbRespectsCropRect() {
 		// 16x16 macroblock-aligned YUV420P picture cropped to 10x6 (matches 960x544 -> 960x540 H.264 crop)
 		Picture pic = Picture.createCropped(16, 16, ColorSpace.YUV420, new Rect(0, 0, 10, 6));
@@ -103,6 +173,8 @@ class Mp4SkillDecoderTest {
 
 		assertTrue(WikiDataManager.isValidCachedMp4(oldFile, 400));
 		assertFalse(WikiDataManager.isValidCachedMp4(oldFile, 401));
+		assertTrue(WikiDataManager.isValidCachedMp4(oldFile, 401, 400));
+		assertFalse(WikiDataManager.isValidCachedMp4(oldFile, 401, 399));
 		assertTrue(WikiDataManager.isValidCachedMp4(oldFile, 0));
 
 		// Soft limit 900 bytes with 1200 bytes present -> must evict oldest ("old.mp4") only

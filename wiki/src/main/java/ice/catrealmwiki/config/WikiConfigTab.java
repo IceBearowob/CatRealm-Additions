@@ -114,11 +114,14 @@ public final class WikiConfigTab implements CatRealmConfigRegistry.ConfigTabProv
 			this.wikiClearCacheBtn = Button.builder(
 							Component.translatable("gui.catrealm-wiki.config.action.clear_cache"),
 							btn -> {
-								int deleted = WikiDataManager.get().clearCaches();
-								host.setFeedback(Component.translatable(
-										"gui.catrealm-wiki.config.feedback.cache_cleared",
-										deleted
-								).withStyle(ChatFormatting.GREEN));
+								btn.active = false;
+								WikiDataManager.get().clearCachesAsync(deleted -> {
+									btn.active = true;
+									host.setFeedback(Component.translatable(
+											"gui.catrealm-wiki.config.feedback.cache_cleared",
+											deleted
+									).withStyle(ChatFormatting.GREEN));
+								});
 							}
 					)
 					.width(CatRealmConfigUi.HALF_WIDTH)
@@ -161,6 +164,15 @@ public final class WikiConfigTab implements CatRealmConfigRegistry.ConfigTabProv
 			this.capturingPonderKey = false;
 			updatePonderKeyButtonLabel();
 			return true;
+		}
+
+		@Override
+		public void onTabDeselected() {
+			if (this.capturingPonderKey) {
+				this.capturingPonderKey = false;
+				updatePonderKeyButtonLabel();
+				refreshWidgetStates();
+			}
 		}
 
 		@Override

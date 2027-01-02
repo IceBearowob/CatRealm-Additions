@@ -86,9 +86,11 @@ public final class CatRealmConfigUi {
 
 	public static final class FullWidthRow extends ConfigRow {
 		private final AbstractWidget widget;
+		private final List<AbstractWidget> widgets;
 
 		public FullWidthRow(AbstractWidget widget) {
 			this.widget = widget;
+			this.widgets = List.of(widget);
 		}
 
 		@Override
@@ -107,12 +109,12 @@ public final class CatRealmConfigUi {
 
 		@Override
 		public List<? extends GuiEventListener> children() {
-			return List.of(this.widget);
+			return this.widgets;
 		}
 
 		@Override
 		public List<? extends NarratableEntry> narratables() {
-			return List.of(this.widget);
+			return this.widgets;
 		}
 	}
 

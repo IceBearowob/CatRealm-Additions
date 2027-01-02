@@ -7,41 +7,56 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.HoverEvent;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.network.chat.Style;
-import net.minecraft.network.chat.contents.TranslatableContents;
 import org.jspecify.annotations.Nullable;
-
-import java.util.ArrayList;
-import java.util.List;
 
 /**
  * Turns only the bracketed subject (e.g. {@code [希望和你成為朋友]}) of CatRealm
  * new-mail notifications into a clickable {@code /mail} shortcut.
  */
-public final class MailLinkRule implements ChatLinkRule {
+public final class MailLinkRule {
 	static final String MAIL_TRANSLATION_KEY = "plugins.player_database.received_new_mail_from";
 	private static final String MAIL_COMMAND = "/mail";
 
-	@Override
-	public List<ChatLinkMatch> findMatches(String text, ChatLinkContext context) {
-		return List.of();
+	private MailLinkRule() {
+	}
+
+	static boolean isEnabled(ChatLinkContext context) {
+		return context.config().enabled
+				&& context.config().mailLinks
+				&& !ModCompat.shouldSkipMailLinks();
+	}
+
+	/**
+	 * Links the subject argument of a {@link #MAIL_TRANSLATION_KEY} translatable node inline
+	 * during {@link ChatComponentTransformer}'s main tree pass.
+	 */
+	static Component linkSubjectArg(
+			Component subjectArg,
+			ChatLinkContext context,
+			boolean inheritedClickEvent,
+			boolean inheritedRealHover
+	) {
+		if (inheritedClickEvent) {
+			return subjectArg;
+		}
+		String subject = context.mailSubject();
+		if (subject == null || subject.isBlank()) {
+			subject = extractSubjectFromComponent(subjectArg);
+		}
+		return applyLinkToSubject(
+				subjectArg,
+				new ClickEvent.RunCommand(MAIL_COMMAND),
+				buildHover(subject),
+				inheritedRealHover
+		);
 	}
 
 	/**
 	 * Links only the bracketed mail subject span ({@code [subject]} / {@code 【subject】})
-	 * across the component tree without overwriting any existing server click event.
+	 * in plain-text new-mail notifications without overwriting any existing server click event.
 	 */
-	public static Component linkMailSubject(Component root, ChatLinkContext context) {
-		if (!context.config().enabled
-				|| !context.config().mailLinks
-				|| ModCompat.shouldSkipMailLinks()) {
-			return root;
-		}
-		boolean[] matchedTranslation = {false};
-		Component translatedResult = linkMailTranslationNode(root, context, false, false, matchedTranslation);
-		if (matchedTranslation[0]) {
-			return translatedResult;
-		}
-		if (!context.mailNotification()) {
+	static Component linkPlainMailSubject(Component root, ChatLinkContext context) {
+		if (!isEnabled(context) || !context.mailNotification()) {
 			return root;
 		}
 		int start = context.mailSubjectStart();
@@ -57,74 +72,6 @@ public final class MailLinkRule implements ChatLinkRule {
 				buildHover(context.mailSubject()),
 				null
 		);
-	}
-
-	private static Component linkMailTranslationNode(
-			Component node,
-			ChatLinkContext context,
-			boolean inheritedClickEvent,
-			boolean inheritedRealHover,
-			boolean[] matchedTranslation
-	) {
-		Style style = node.getStyle();
-		boolean isMyCompassWrapper = ChatComponentTransformer.isMyCompassChatClickWrapper(node);
-		boolean hasClickEvent = inheritedClickEvent || (!isMyCompassWrapper && style.getClickEvent() != null);
-		boolean hasRealHover = inheritedRealHover || (!isMyCompassWrapper && style.getHoverEvent() != null);
-
-		if (node.getContents() instanceof TranslatableContents translatable
-				&& MAIL_TRANSLATION_KEY.equals(translatable.getKey())) {
-			matchedTranslation[0] = true;
-			Object[] args = translatable.getArgs();
-			if (hasClickEvent || args.length < 2 || !(args[1] instanceof Component subjectArg)) {
-				return node;
-			}
-			String subject = context.mailSubject();
-			if (subject == null || subject.isBlank()) {
-				subject = extractSubjectFromComponent(subjectArg);
-			}
-			Component linkedSubject = applyLinkToSubject(
-					subjectArg,
-					new ClickEvent.RunCommand(MAIL_COMMAND),
-					buildHover(subject),
-					hasRealHover
-			);
-			if (linkedSubject == subjectArg) {
-				return node;
-			}
-			Object[] nextArgs = args.clone();
-			nextArgs[1] = linkedSubject;
-			MutableComponent rebuilt = Component.translatableWithFallback(
-					translatable.getKey(),
-					translatable.getFallback(),
-					nextArgs
-			).withStyle(style);
-			for (Component sibling : node.getSiblings()) {
-				rebuilt.append(sibling);
-			}
-			return rebuilt;
-		}
-
-		List<Component> siblings = node.getSiblings();
-		if (siblings.isEmpty()) {
-			return node;
-		}
-		boolean changed = false;
-		List<Component> updatedSiblings = new ArrayList<>(siblings.size());
-		for (Component sibling : siblings) {
-			Component updated = linkMailTranslationNode(sibling, context, hasClickEvent, hasRealHover, matchedTranslation);
-			if (updated != sibling) {
-				changed = true;
-			}
-			updatedSiblings.add(updated);
-		}
-		if (!changed) {
-			return node;
-		}
-		MutableComponent copy = node.plainCopy().withStyle(style);
-		for (Component sibling : updatedSiblings) {
-			copy.append(sibling);
-		}
-		return copy;
 	}
 
 	private static Component applyLinkToSubject(

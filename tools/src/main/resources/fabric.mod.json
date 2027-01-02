@@ -20,8 +20,9 @@
 		"minecraft": "${minecraft_version_range}",
 		"java": ">=25",
 		"fabric-api": "*",
-		"catrealm-additions": "*",
-		"catrealm-sync": "*",
-		"catrealm-wiki": "*"
+		"catrealm-core": ">=${core_version}",
+		"catrealm-additions": ">=${additions_version}",
+		"catrealm-sync": ">=${sync_version}",
+		"catrealm-wiki": ">=${wiki_version}"
 	}
 }

@@ -44,7 +44,6 @@ public final class AdditionsConfigTab implements CatRealmConfigRegistry.ConfigTa
 		private @Nullable CycleButton<Boolean> chatSkipCommandConfirmBtn;
 		private @Nullable CycleButton<Boolean> chatWebLinksBtn;
 		private @Nullable CycleButton<Boolean> chatPlayerLinksBtn;
-		private @Nullable CycleButton<Boolean> chatPlayerUuidBtn;
 		private @Nullable CycleButton<Boolean> chatPlayerHeadsBtn;
 		private @Nullable CycleButton<Boolean> chatMailLinksBtn;
 		private @Nullable CycleButton<Boolean> chatWhisperReplyBtn;
@@ -92,16 +91,7 @@ public final class AdditionsConfigTab implements CatRealmConfigRegistry.ConfigTa
 					"gui.catrealm-additions.config.chat_links.players",
 					"gui.catrealm-additions.config.chat_links.players.tooltip",
 					this.draft.chatLinks.playerLinks,
-					val -> {
-						this.draft.chatLinks.playerLinks = val;
-						host.refreshAll();
-					}
-			);
-			this.chatPlayerUuidBtn = CatRealmConfigUi.toggle(
-					"gui.catrealm-additions.config.chat_links.player_uuid",
-					"gui.catrealm-additions.config.chat_links.player_uuid.tooltip",
-					this.draft.chatLinks.showPlayerUuid,
-					val -> this.draft.chatLinks.showPlayerUuid = val
+					val -> this.draft.chatLinks.playerLinks = val
 			);
 			this.chatMailLinksBtn = CatRealmConfigUi.toggle(
 					"gui.catrealm-additions.config.chat_links.mail",
@@ -119,10 +109,7 @@ public final class AdditionsConfigTab implements CatRealmConfigRegistry.ConfigTa
 					"gui.catrealm-additions.config.chat_links.player_heads",
 					"gui.catrealm-additions.config.chat_links.player_heads.tooltip",
 					this.draft.chatLinks.showPlayerHeads,
-					val -> {
-						this.draft.chatLinks.showPlayerHeads = val;
-						host.refreshAll();
-					}
+					val -> this.draft.chatLinks.showPlayerHeads = val
 			);
 			this.chatWebLinksBtn = CatRealmConfigUi.toggle(
 					"gui.catrealm-additions.config.chat_links.web_links",
@@ -133,9 +120,8 @@ public final class AdditionsConfigTab implements CatRealmConfigRegistry.ConfigTa
 
 			list.addRow(new CatRealmConfigUi.PairRow(this.chatLinksEnabledBtn, this.chatCommandLinksBtn));
 			list.addRow(new CatRealmConfigUi.PairRow(this.chatSkipCommandConfirmBtn, this.chatWebLinksBtn));
-			list.addRow(new CatRealmConfigUi.PairRow(this.chatPlayerLinksBtn, this.chatPlayerUuidBtn));
+			list.addRow(new CatRealmConfigUi.PairRow(this.chatPlayerLinksBtn, this.chatPlayerHeadsBtn));
 			list.addRow(new CatRealmConfigUi.PairRow(this.chatMailLinksBtn, this.chatWhisperReplyBtn));
-			list.addRow(new CatRealmConfigUi.PairRow(this.chatPlayerHeadsBtn, null));
 
 			list.addRow(CatRealmConfigUi.headerEntry(host.font(),
 					Component.translatable("gui.catrealm-additions.config.section.chat_log_and_warp")
@@ -181,13 +167,11 @@ public final class AdditionsConfigTab implements CatRealmConfigRegistry.ConfigTa
 							.withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD)));
 			Button clearFaceCacheBtn = Button.builder(
 							Component.translatable("gui.catrealm-additions.config.action.clear_face_cache"),
-							btn -> {
-								int deleted = PlayerFaceCache.get().clearAllCaches();
-								host.setFeedback(Component.translatable(
-										"gui.catrealm-additions.config.feedback.face_cache_cleared",
-										deleted
-								).withStyle(ChatFormatting.GREEN));
-							}
+							btn -> PlayerFaceCache.get().clearAllCachesAsync(deleted ->
+									host.setFeedback(Component.translatable(
+											"gui.catrealm-additions.config.feedback.face_cache_cleared",
+											deleted
+									).withStyle(ChatFormatting.GREEN)))
 					)
 					.width(CatRealmConfigUi.HALF_WIDTH)
 					.tooltip(Tooltip.create(Component.translatable("gui.catrealm-additions.config.action.clear_face_cache.tooltip")))
@@ -209,9 +193,6 @@ public final class AdditionsConfigTab implements CatRealmConfigRegistry.ConfigTa
 			}
 			if (this.chatPlayerLinksBtn != null) {
 				this.chatPlayerLinksBtn.active = chatLinksActive;
-			}
-			if (this.chatPlayerUuidBtn != null) {
-				this.chatPlayerUuidBtn.active = chatLinksActive && this.draft.chatLinks.playerLinks;
 			}
 			if (this.chatMailLinksBtn != null) {
 				this.chatMailLinksBtn.active = chatLinksActive && !mailSkipped;
@@ -238,6 +219,10 @@ public final class AdditionsConfigTab implements CatRealmConfigRegistry.ConfigTa
 
 		@Override
 		public void saveAndApply() {
+			// Sound sliders live in vanilla Sound Options, so preserve live volumes on save.
+			CatRealmConfig.SoundConfig currentSound = CatRealmConfig.get().sound;
+			this.draft.sound.musicVolume = currentSound.musicVolume;
+			this.draft.sound.sfxVolume = currentSound.sfxVolume;
 			CatRealmConfig.applyAndSave(this.draft);
 		}
 	}

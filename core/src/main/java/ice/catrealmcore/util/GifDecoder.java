@@ -13,11 +13,10 @@ import java.awt.AlphaComposite;
 import java.awt.Graphics2D;
 import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
+import java.awt.image.DataBufferInt;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
-import java.util.ArrayList;
 import java.util.Iterator;
-import java.util.List;
 
 /**
  * Decodes static images (PNG/GIF/JPEG) and multi-frame animated GIFs into bounded ARGB pixel arrays
@@ -26,6 +25,8 @@ import java.util.List;
 public final class GifDecoder {
 	public static final int MAX_ANIMATION_FRAMES = 60;
 	public static final int MAX_SHEET_DIMENSION = 4096;
+	public static final int MAX_INPUT_DIMENSION = 4096;
+	public static final long MAX_INPUT_PIXELS = 16_777_216L;
 	public static final int MIN_FRAME_DELAY_MS = 20;
 	public static final int DEFAULT_FRAME_DELAY_MS = 100;
 
@@ -72,23 +73,43 @@ public final class GifDecoder {
 	}
 
 	public static @Nullable DecodedImage decodeStatic(byte[] bytes, int maxDimension) throws IOException {
-		if (bytes.length == 0) {
+		if (bytes.length == 0 || maxDimension <= 0) {
 			return null;
 		}
-		BufferedImage raw = ImageIO.read(new ByteArrayInputStream(bytes));
-		if (raw == null || raw.getWidth() <= 0 || raw.getHeight() <= 0) {
+		BufferedImage raw;
+		try (ImageInputStream input = ImageIO.createImageInputStream(new ByteArrayInputStream(bytes))) {
+			if (input == null) {
+				return null;
+			}
+			Iterator<ImageReader> readers = ImageIO.getImageReaders(input);
+			if (!readers.hasNext()) {
+				return null;
+			}
+			ImageReader reader = readers.next();
+			try {
+				reader.setInput(input, true, true);
+				int rawW = reader.getWidth(0);
+				int rawH = reader.getHeight(0);
+				if (!isAllowedInputDimensions(rawW, rawH)) {
+					return null;
+				}
+				raw = reader.read(0);
+			} finally {
+				reader.dispose();
+			}
+		}
+		if (raw == null || !isAllowedInputDimensions(raw.getWidth(), raw.getHeight())) {
 			return null;
 		}
 		BufferedImage scaled = scaleDownIfNeeded(raw, maxDimension);
 		int width = scaled.getWidth();
 		int height = scaled.getHeight();
-		int[] pixels = new int[width * height];
-		scaled.getRGB(0, 0, width, height, pixels, 0, width);
+		int[] pixels = extractArgbPixels(scaled);
 		return new DecodedImage(width, height, pixels);
 	}
 
 	public static @Nullable DecodedSpriteSheet decodeAnimatedGif(byte[] bytes, int maxFrameDimension) throws IOException {
-		if (bytes.length == 0) {
+		if (bytes.length == 0 || maxFrameDimension <= 0) {
 			return null;
 		}
 
@@ -109,8 +130,9 @@ public final class GifDecoder {
 				return null;
 			}
 			// Keep sprite sheet within 4096x4096 GPU texture limits while preserving crisp 640px frames on typical clips
-			int gridCols = (int) Math.ceil(Math.sqrt(numImages));
-			int effectiveMaxDim = Math.max(1, Math.min(maxFrameDimension, MAX_SHEET_DIMENSION / Math.max(1, gridCols)));
+			int cols = (int) Math.ceil(Math.sqrt(numImages));
+			int rows = (int) Math.ceil((double) numImages / cols);
+			int effectiveMaxDim = Math.max(1, Math.min(maxFrameDimension, MAX_SHEET_DIMENSION / Math.max(1, cols)));
 
 			int canvasWidth = 0;
 			int canvasHeight = 0;
@@ -124,23 +146,46 @@ public final class GifDecoder {
 				}
 			}
 
-			BufferedImage firstFrame = reader.read(0);
+			int firstW = reader.getWidth(0);
+			int firstH = reader.getHeight(0);
 			if (canvasWidth <= 0) {
-				canvasWidth = firstFrame.getWidth();
+				canvasWidth = firstW;
 			}
 			if (canvasHeight <= 0) {
-				canvasHeight = firstFrame.getHeight();
+				canvasHeight = firstH;
 			}
-			if (canvasWidth <= 0 || canvasHeight <= 0) {
+			if (!isAllowedInputDimensions(canvasWidth, canvasHeight) || !isAllowedInputDimensions(firstW, firstH)) {
+				return null;
+			}
+
+			int frameWidth = canvasWidth;
+			int frameHeight = canvasHeight;
+			if (canvasWidth > effectiveMaxDim || canvasHeight > effectiveMaxDim) {
+				double scale = Math.min((double) effectiveMaxDim / canvasWidth, (double) effectiveMaxDim / canvasHeight);
+				frameWidth = Math.max(1, (int) Math.round(canvasWidth * scale));
+				frameHeight = Math.max(1, (int) Math.round(canvasHeight * scale));
+			}
+			int sheetWidth = cols * frameWidth;
+			int sheetHeight = rows * frameHeight;
+			if (sheetWidth <= 0 || sheetHeight <= 0 || sheetWidth > MAX_SHEET_DIMENSION || sheetHeight > MAX_SHEET_DIMENSION) {
+				return null;
+			}
+
+			BufferedImage firstFrame = reader.read(0);
+			if (firstFrame == null) {
 				return null;
 			}
 
 			BufferedImage master = new BufferedImage(canvasWidth, canvasHeight, BufferedImage.TYPE_INT_ARGB);
+			BufferedImage sheet = new BufferedImage(sheetWidth, sheetHeight, BufferedImage.TYPE_INT_ARGB);
 			Graphics2D masterG = master.createGraphics();
+			Graphics2D sheetG = sheet.createGraphics();
 			masterG.setComposite(AlphaComposite.SrcOver);
+			sheetG.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+			sheetG.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
 
-			List<BufferedImage> frames = new ArrayList<>(numImages);
-			List<Integer> delays = new ArrayList<>(numImages);
+			int[] delayArray = new int[numImages];
+			int totalMs = 0;
 
 			try {
 				for (int i = 0; i < numImages; i++) {
@@ -152,11 +197,17 @@ public final class GifDecoder {
 						backup = copyImage(master);
 					}
 
-					masterG.drawImage(frame, meta.left, meta.top, null);
-					frames.add(scaleDownIfNeeded(master, effectiveMaxDim));
-					delays.add(meta.delayMs);
+					if (frame != null) {
+						masterG.drawImage(frame, meta.left, meta.top, null);
+					}
+					int col = i % cols;
+					int row = i / cols;
+					sheetG.drawImage(master, col * frameWidth, row * frameHeight, frameWidth, frameHeight, null);
 
-					if ("restoreToBackgroundColor".equals(meta.disposal)) {
+					delayArray[i] = meta.delayMs;
+					totalMs += meta.delayMs;
+
+					if ("restoreToBackgroundColor".equals(meta.disposal) && frame != null) {
 						masterG.setComposite(AlphaComposite.Clear);
 						masterG.fillRect(meta.left, meta.top, frame.getWidth(), frame.getHeight());
 						masterG.setComposite(AlphaComposite.SrcOver);
@@ -168,43 +219,10 @@ public final class GifDecoder {
 				}
 			} finally {
 				masterG.dispose();
-			}
-
-			if (frames.isEmpty()) {
-				return null;
-			}
-
-			int frameWidth = frames.getFirst().getWidth();
-			int frameHeight = frames.getFirst().getHeight();
-			int count = frames.size();
-			int cols = (int) Math.ceil(Math.sqrt(count));
-			int rows = (int) Math.ceil((double) count / cols);
-			int sheetWidth = cols * frameWidth;
-			int sheetHeight = rows * frameHeight;
-
-			BufferedImage sheet = new BufferedImage(sheetWidth, sheetHeight, BufferedImage.TYPE_INT_ARGB);
-			Graphics2D sheetG = sheet.createGraphics();
-			try {
-				for (int i = 0; i < count; i++) {
-					int col = i % cols;
-					int row = i / cols;
-					sheetG.drawImage(frames.get(i), col * frameWidth, row * frameHeight, null);
-				}
-			} finally {
 				sheetG.dispose();
 			}
 
-			int[] pixels = new int[sheetWidth * sheetHeight];
-			sheet.getRGB(0, 0, sheetWidth, sheetHeight, pixels, 0, sheetWidth);
-
-			int[] delayArray = new int[count];
-			int totalMs = 0;
-			for (int i = 0; i < count; i++) {
-				int d = delays.get(i);
-				delayArray[i] = d;
-				totalMs += d;
-			}
-
+			int[] pixels = extractArgbPixels(sheet);
 			return new DecodedSpriteSheet(
 					sheetWidth,
 					sheetHeight,
@@ -212,7 +230,7 @@ public final class GifDecoder {
 					frameHeight,
 					cols,
 					rows,
-					count,
+					numImages,
 					delayArray,
 					totalMs,
 					pixels
@@ -222,11 +240,31 @@ public final class GifDecoder {
 		}
 	}
 
+	private static boolean isAllowedInputDimensions(int width, int height) {
+		return width > 0
+				&& height > 0
+				&& width <= MAX_INPUT_DIMENSION
+				&& height <= MAX_INPUT_DIMENSION
+				&& (long) width * (long) height <= MAX_INPUT_PIXELS;
+	}
+
+	private static int[] extractArgbPixels(BufferedImage image) {
+		if (image.getType() == BufferedImage.TYPE_INT_ARGB
+				&& image.getRaster().getDataBuffer() instanceof DataBufferInt dataBuffer) {
+			return dataBuffer.getData();
+		}
+		int width = image.getWidth();
+		int height = image.getHeight();
+		int[] pixels = new int[width * height];
+		image.getRGB(0, 0, width, height, pixels, 0, width);
+		return pixels;
+	}
+
 	private static BufferedImage scaleDownIfNeeded(BufferedImage source, int maxDimension) {
 		int srcW = source.getWidth();
 		int srcH = source.getHeight();
 		if (srcW <= maxDimension && srcH <= maxDimension && source.getType() == BufferedImage.TYPE_INT_ARGB) {
-			return copyImage(source);
+			return source;
 		}
 		int dstW = srcW;
 		int dstH = srcH;

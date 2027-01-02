@@ -26,7 +26,7 @@ public abstract class ChatScreenMixin extends Screen {
 			boolean insertionMode,
 			CallbackInfoReturnable<Boolean> cir
 	) {
-		if (insertionMode || this.minecraft == null) {
+		if (style == null || insertionMode || this.minecraft == null) {
 			return;
 		}
 		if (style.getClickEvent() instanceof ClickEvent.Custom custom

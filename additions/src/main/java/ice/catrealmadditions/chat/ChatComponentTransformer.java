@@ -28,8 +28,7 @@ public final class ChatComponentTransformer {
 	private static final List<ChatLinkRule> DEFAULT_RULES = List.of(
 			new WebLinkRule(),
 			new CommandLinkRule(),
-			new PlayerLinkRule(),
-			new MailLinkRule()
+			new PlayerLinkRule()
 	);
 
 	private final List<ChatLinkRule> rules;
@@ -55,23 +54,30 @@ public final class ChatComponentTransformer {
 		if (!context.config().enabled) {
 			return message;
 		}
-		Component withSpanLinks = WhisperReplyEnhancer.linkHeaderPlayer(message, context);
-		withSpanLinks = MailLinkRule.linkMailSubject(withSpanLinks, context);
-		Component transformed = transformNode(withSpanLinks, context, false, null, false);
-		Component withWhisper = WhisperReplyEnhancer.enhance(message, transformed, context);
-		return PlayerHeadEnhancer.enhance(message, withWhisper, context, faceLookup, onPendingHead);
+		WhisperReplyEnhancer.ResolvedHeader resolvedHeader = WhisperReplyEnhancer.resolveHeaderOnce(message, context);
+		Component withSpanLinks = WhisperReplyEnhancer.linkHeaderPlayer(message, context, resolvedHeader);
+		boolean[] matchedMailTranslation = {false};
+		Component transformed = transformNode(withSpanLinks, context, false, false, null, false, matchedMailTranslation);
+		if (!matchedMailTranslation[0] && context.mailNotification() && MailLinkRule.isEnabled(context)) {
+			transformed = MailLinkRule.linkPlainMailSubject(transformed, context);
+		}
+		Component withWhisper = WhisperReplyEnhancer.enhance(message, transformed, context, resolvedHeader);
+		return PlayerHeadEnhancer.enhance(message, withWhisper, context, resolvedHeader, faceLookup, onPendingHead);
 	}
 
 	private Component transformNode(
 			Component node,
 			ChatLinkContext context,
 			boolean inheritedClickEvent,
+			boolean inheritedRealHover,
 			@Nullable TextColor inheritedColor,
-			boolean inheritedCodeSpan
+			boolean inheritedCodeSpan,
+			boolean[] matchedMailTranslation
 	) {
 		Style style = node.getStyle();
 		boolean isMyCompassWrapper = isMyCompassChatClickWrapper(node);
 		boolean hasClickEvent = inheritedClickEvent || (!isMyCompassWrapper && style.getClickEvent() != null);
+		boolean hasRealHover = inheritedRealHover || (!isMyCompassWrapper && style.getHoverEvent() != null);
 		TextColor nodeColor = style.getColor();
 		TextColor effectiveColor = nodeColor != null ? nodeColor : inheritedColor;
 		boolean isCodeSpan = nodeColor != null
@@ -127,7 +133,15 @@ public final class ChatComponentTransformer {
 		if (!workingSiblings.isEmpty()) {
 			transformedSiblings = new ArrayList<>(workingSiblings.size());
 			for (Component sibling : workingSiblings) {
-				Component updated = transformNode(sibling, context, hasClickEvent, effectiveColor, isCodeSpan);
+				Component updated = transformNode(
+						sibling,
+						context,
+						hasClickEvent,
+						hasRealHover,
+						effectiveColor,
+						isCodeSpan,
+						matchedMailTranslation
+				);
 				if (updated != sibling) {
 					siblingsChanged = true;
 				}
@@ -140,12 +154,30 @@ public final class ChatComponentTransformer {
 			Object[] args = translatable.getArgs();
 			boolean argsChanged = false;
 			Object[] nextArgs = args;
+			boolean isMailTranslation = MailLinkRule.MAIL_TRANSLATION_KEY.equals(translatable.getKey())
+					&& MailLinkRule.isEnabled(context);
+			if (isMailTranslation) {
+				matchedMailTranslation[0] = true;
+			}
 			if (args.length > 0) {
 				nextArgs = new Object[args.length];
 				for (int i = 0; i < args.length; i++) {
 					Object arg = args[i];
 					if (arg instanceof Component argComponent) {
-						Component updatedArg = transformNode(argComponent, context, hasClickEvent, effectiveColor, isCodeSpan);
+						Component updatedArg;
+						if (isMailTranslation && i == 1) {
+							updatedArg = MailLinkRule.linkSubjectArg(argComponent, context, hasClickEvent, hasRealHover);
+						} else {
+							updatedArg = transformNode(
+									argComponent,
+									context,
+									hasClickEvent,
+									hasRealHover,
+									effectiveColor,
+									isCodeSpan,
+									matchedMailTranslation
+							);
+						}
 						if (updatedArg != argComponent) {
 							argsChanged = true;
 						}
@@ -316,7 +348,7 @@ public final class ChatComponentTransformer {
 					String combined = sb.toString();
 					// Only collapse server-injected PlayerSprites inside a code span when the
 					// combined text actually forms a valid slash command; otherwise keep sprites intact.
-					if (!hasSprite || (commandLinksEnabled && CommandLinkRule.matchCodeSpanText(combined) != null)) {
+					if (!hasSprite || (commandLinksEnabled && CatRealmCommandPolicy.evaluate(combined.trim(), true) != null)) {
 						if (merged == null) {
 							merged = new ArrayList<>(siblings.subList(0, i));
 						}
@@ -372,57 +404,16 @@ public final class ChatComponentTransformer {
 				.thenComparingInt(m -> -(m.end() - m.start()))
 				.thenComparingInt(ChatLinkMatch::start));
 
-		// Accept matches in priority order; lower-priority matches (such as MailLinkRule)
-		// are split around already-claimed higher-priority spans (such as PlayerLinkRule).
+		// Accept non-overlapping matches in priority order.
 		List<ChatLinkMatch> accepted = new ArrayList<>();
 		for (ChatLinkMatch candidate : raw) {
-			if (candidate.priority() <= ChatLinkMatch.PRIORITY_MAIL) {
-				addWithGapSplitting(accepted, candidate);
-			} else if (!overlapsAny(accepted, candidate.start(), candidate.end())) {
+			if (!overlapsAny(accepted, candidate.start(), candidate.end())) {
 				accepted.add(candidate);
 			}
 		}
 
 		accepted.sort(Comparator.comparingInt(ChatLinkMatch::start));
 		return accepted;
-	}
-
-	private static void addWithGapSplitting(List<ChatLinkMatch> accepted, ChatLinkMatch candidate) {
-		List<int[]> gaps = List.of(new int[]{candidate.start(), candidate.end()});
-		for (ChatLinkMatch existing : accepted) {
-			List<int[]> nextGaps = new ArrayList<>();
-			for (int[] gap : gaps) {
-				int gs = gap[0];
-				int ge = gap[1];
-				if (existing.end() <= gs || existing.start() >= ge) {
-					nextGaps.add(gap);
-				} else {
-					if (existing.start() > gs) {
-						nextGaps.add(new int[]{gs, existing.start()});
-					}
-					if (existing.end() < ge) {
-						nextGaps.add(new int[]{existing.end(), ge});
-					}
-				}
-			}
-			gaps = nextGaps;
-			if (gaps.isEmpty()) {
-				return;
-			}
-		}
-
-		for (int[] gap : gaps) {
-			if (gap[1] > gap[0]) {
-				accepted.add(new ChatLinkMatch(
-						gap[0],
-						gap[1],
-						candidate.priority(),
-						candidate.clickEvent(),
-						candidate.hoverEvent(),
-						candidate.insertion()
-				));
-			}
-		}
 	}
 
 	private static boolean overlapsAny(List<ChatLinkMatch> accepted, int start, int end) {

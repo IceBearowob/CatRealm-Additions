@@ -60,15 +60,27 @@ public final class ChatLinkService {
 	);
 	private static final int MAX_PENDING_HEAD_PATCHES = 32;
 	private static final long PENDING_HEAD_TTL_MS = 15_000L;
+	private static final long PLAYER_CACHE_TTL_MS = 1_000L;
 	private static final Deque<PendingHeadPatch> PENDING_HEAD_PATCHES = new ArrayDeque<>();
+	private static @Nullable CachedPlayerContext cachedPlayers;
 	private static boolean initialized;
 	private static volatile boolean debugLogging;
 
 	public interface ChatHeadBackfill {
 		boolean catrealmadditions$applyPendingHead(Component targetContent, String cacheKey, int insertOffset);
+
+		void catrealmadditions$refreshTrimmedMessages();
 	}
 
 	private record PendingHeadPatch(Component targetContent, String cacheKey, int insertOffset, long createdAtMs) {
+	}
+
+	private record CachedPlayerContext(
+			GatewayPlayerIndex.Snapshot gatewaySnapshot,
+			GatewayPlayerIndex.Snapshot mergedSnapshot,
+			Map<String, String> tabDisplayNames,
+			long cachedAtMs
+	) {
 	}
 
 	private ChatLinkService() {
@@ -87,13 +99,26 @@ public final class ChatLinkService {
 		// Incoming system and player messages are enhanced via ChatComponentMixin so
 		// ChatListener logs the original server text to latest.log without PUA icon glyphs.
 		CatRealmServerTracker.registerListener(onCatRealm -> {
+			cachedPlayers = null;
 			if (!onCatRealm) {
 				WhisperTargetTracker.clear();
 				PENDING_HEAD_PATCHES.clear();
 			}
 		});
-		ClientTickEvents.END_CLIENT_TICK.register(client -> PlayerFaceCache.get().drainUploads(ChatLinkService::onPlayerFaceReady));
+		ClientTickEvents.END_CLIENT_TICK.register(ChatLinkService::drainFaceUploads);
 		initialized = true;
+	}
+
+	private static void drainFaceUploads(Minecraft client) {
+		boolean[] anyPatched = {false};
+		PlayerFaceCache.get().drainUploads(cacheKey -> {
+			if (onPlayerFaceReady(client, cacheKey)) {
+				anyPatched[0] = true;
+			}
+		});
+		if (anyPatched[0] && McScreenCompat.getChat(client) instanceof ChatHeadBackfill backfill) {
+			backfill.catrealmadditions$refreshTrimmedMessages();
+		}
 	}
 
 	private static void recordPendingHeadPatch(Component targetContent, String cacheKey, int insertOffset) {
@@ -105,24 +130,27 @@ public final class ChatLinkService {
 		PENDING_HEAD_PATCHES.addLast(new PendingHeadPatch(targetContent, cacheKey, insertOffset, now));
 	}
 
-	private static void onPlayerFaceReady(String cacheKey) {
+	private static boolean onPlayerFaceReady(Minecraft client, String cacheKey) {
 		long now = System.currentTimeMillis();
 		pruneExpiredPendingPatches(now);
 		if (PENDING_HEAD_PATCHES.isEmpty()) {
-			return;
+			return false;
 		}
-		Minecraft client = Minecraft.getInstance();
 		if (!(McScreenCompat.getChat(client) instanceof ChatHeadBackfill backfill)) {
-			return;
+			return false;
 		}
+		boolean anyPatched = false;
 		Iterator<PendingHeadPatch> it = PENDING_HEAD_PATCHES.iterator();
 		while (it.hasNext()) {
 			PendingHeadPatch patch = it.next();
 			if (patch.cacheKey().equals(cacheKey)) {
-				backfill.catrealmadditions$applyPendingHead(patch.targetContent(), cacheKey, patch.insertOffset());
+				if (backfill.catrealmadditions$applyPendingHead(patch.targetContent(), cacheKey, patch.insertOffset())) {
+					anyPatched = true;
+				}
 				it.remove();
 			}
 		}
+		return anyPatched;
 	}
 
 	private static void pruneExpiredPendingPatches(long now) {
@@ -207,10 +235,16 @@ public final class ChatLinkService {
 	 */
 	public static boolean handleCustomClick(ClickEvent.Custom custom, Minecraft client, @Nullable Screen parentScreen) {
 		if (CONFIRM_URL_ID.equals(custom.id())) {
+			if (!CatRealmServerTracker.isOnCatRealm() || !CatRealmConfig.get().chatLinks.enabled) {
+				return true;
+			}
 			return handleConfirmUrlClick(custom, parentScreen);
 		}
 		if (!CONFIRM_COMMAND_ID.equals(custom.id())) {
 			return false;
+		}
+		if (!CatRealmServerTracker.isOnCatRealm() || !CatRealmConfig.get().chatLinks.enabled) {
+			return true;
 		}
 
 		Optional<Tag> payload = custom.payload();
@@ -236,12 +270,6 @@ public final class ChatLinkService {
 				.withStyle(ChatFormatting.WHITE)
 				.append(Component.literal("\n\n"))
 				.append(ChatLinkIcons.commandPreview(eval.normalizedCommand()));
-
-		if (eval.isCaution()) {
-			body.append(Component.literal("\n\n"))
-					.append(Component.translatable("gui.catrealm-additions.chat_links.confirm.warning_caution")
-							.withStyle(ChatFormatting.YELLOW));
-		}
 
 		ConfirmScreen confirmScreen = new ConfirmScreen(
 				confirmed -> {
@@ -395,18 +423,40 @@ public final class ChatLinkService {
 			CatRealmConfig.ChatLinksConfig config,
 			List<GatewayPlayerIndex.PlayerEntry> extraPlayers
 	) {
-		OnlinePlayerData onlineData = collectOnlinePlayers();
-		List<GatewayPlayerIndex.PlayerEntry> onlineEntries = onlineData.entries();
-		if (!extraPlayers.isEmpty()) {
-			onlineEntries = new ArrayList<>(onlineEntries);
+		GatewayPlayerIndex.Snapshot merged;
+		Map<String, String> tabDisplayNames;
+		if (extraPlayers.isEmpty()) {
+			CachedPlayerContext playerCtx = getOrBuildPlayerContext();
+			merged = playerCtx.mergedSnapshot();
+			tabDisplayNames = playerCtx.tabDisplayNames();
+		} else {
+			OnlinePlayerData onlineData = collectOnlinePlayers();
+			List<GatewayPlayerIndex.PlayerEntry> onlineEntries = new ArrayList<>(onlineData.entries());
 			onlineEntries.addAll(extraPlayers);
+			merged = GatewayPlayerIndex.mergeWithOnlinePlayers(GatewayPlayerIndex.getSnapshot(), onlineEntries);
+			tabDisplayNames = onlineData.tabDisplayNames();
 		}
-		GatewayPlayerIndex.Snapshot merged = GatewayPlayerIndex.mergeWithOnlinePlayers(
-				GatewayPlayerIndex.getSnapshot(),
-				onlineEntries
-		);
-		ChatLinkContext context = ChatLinkContext.create(config, message.getString(), merged, onlineData.tabDisplayNames());
+		ChatLinkContext context = ChatLinkContext.create(config, message.getString(), merged, tabDisplayNames);
 		return TRANSFORMER.transform(message, context, PlayerFaceCache.get()::requestFace, ChatLinkService::recordPendingHeadPatch);
+	}
+
+	private static CachedPlayerContext getOrBuildPlayerContext() {
+		GatewayPlayerIndex.Snapshot gatewaySnapshot = GatewayPlayerIndex.getSnapshot();
+		long now = System.currentTimeMillis();
+		CachedPlayerContext current = cachedPlayers;
+		if (current != null
+				&& current.gatewaySnapshot() == gatewaySnapshot
+				&& now - current.cachedAtMs() < PLAYER_CACHE_TTL_MS) {
+			return current;
+		}
+		OnlinePlayerData onlineData = collectOnlinePlayers();
+		GatewayPlayerIndex.Snapshot merged = GatewayPlayerIndex.mergeWithOnlinePlayers(
+				gatewaySnapshot,
+				onlineData.entries()
+		);
+		CachedPlayerContext built = new CachedPlayerContext(gatewaySnapshot, merged, onlineData.tabDisplayNames(), now);
+		cachedPlayers = built;
+		return built;
 	}
 
 	private static OnlinePlayerData collectOnlinePlayers() {

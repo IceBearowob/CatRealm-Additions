@@ -1,19 +1,15 @@
 package ice.catrealmwiki.config;
 
 import cat.realm.gateway.api.CatrealmGateway;
-import com.google.gson.Gson;
-import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
+import ice.catrealmcore.util.JsonConfigIO;
 import ice.catrealmcore.util.LegacyConfigMigrator;
 import ice.catrealmwiki.CatRealmWikiClient;
 import ice.catrealmwiki.wiki.WikiDataManager;
 import net.fabricmc.loader.api.FabricLoader;
 
 import java.io.IOException;
-import java.io.Reader;
-import java.io.Writer;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Optional;
@@ -23,7 +19,6 @@ import java.util.Optional;
  * Migrates the legacy {@code wiki} section from config/catrealm-additions.json on first run if absent.
  */
 public final class CatRealmWikiConfig {
-	private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
 	private static final String FILE_NAME = "catrealm-wiki.json";
 
 	private static volatile CatRealmWikiConfig instance = new CatRealmWikiConfig();
@@ -49,25 +44,25 @@ public final class CatRealmWikiConfig {
 	}
 
 	public static CatRealmWikiConfig fromJson(String json) {
-		CatRealmWikiConfig parsed = GSON.fromJson(json, CatRealmWikiConfig.class);
+		CatRealmWikiConfig parsed = JsonConfigIO.PRETTY_GSON.fromJson(json, CatRealmWikiConfig.class);
 		return parsed != null ? parsed : new CatRealmWikiConfig();
 	}
 
 	public String toJson() {
-		return GSON.toJson(this);
+		return JsonConfigIO.PRETTY_GSON.toJson(this);
 	}
 
 	public static void load() {
 		Path path = getConfigPath();
 		instance = readOrMigrateFromPath(path);
-		save();
+		saveIfChanged();
 	}
 
 	public static void reloadAndApply() {
 		CatRealmWikiConfig previous = instance.copy();
 		CatRealmWikiConfig loaded = readOrMigrateFromPath(getConfigPath());
 		instance = loaded;
-		save();
+		saveIfChanged();
 		applyRuntimeChanges(previous, loaded);
 	}
 
@@ -83,10 +78,17 @@ public final class CatRealmWikiConfig {
 		Path path = getConfigPath();
 		CatRealmWikiConfig current = instance;
 		try {
-			Files.createDirectories(path.getParent());
-			try (Writer writer = Files.newBufferedWriter(path, StandardCharsets.UTF_8)) {
-				GSON.toJson(current, writer);
-			}
+			JsonConfigIO.saveAtomic(path, current);
+		} catch (IOException e) {
+			CatRealmWikiClient.LOGGER.warn("[CRWiki] Failed to save config {}", path, e);
+		}
+	}
+
+	private static void saveIfChanged() {
+		Path path = getConfigPath();
+		CatRealmWikiConfig current = instance;
+		try {
+			JsonConfigIO.saveAtomicIfChanged(path, current);
 		} catch (IOException e) {
 			CatRealmWikiClient.LOGGER.warn("[CRWiki] Failed to save config {}", path, e);
 		}
@@ -95,8 +97,8 @@ public final class CatRealmWikiConfig {
 	static CatRealmWikiConfig readOrMigrateFromPath(Path path) {
 		CatRealmWikiConfig loaded = new CatRealmWikiConfig();
 		if (Files.exists(path)) {
-			try (Reader reader = Files.newBufferedReader(path, StandardCharsets.UTF_8)) {
-				CatRealmWikiConfig parsed = GSON.fromJson(reader, CatRealmWikiConfig.class);
+			try {
+				CatRealmWikiConfig parsed = JsonConfigIO.read(path, CatRealmWikiConfig.class);
 				if (parsed != null) {
 					loaded = parsed;
 				}

@@ -437,7 +437,7 @@ public final class SyncCommands {
 		Identifier model = stack.get(DataComponents.ITEM_MODEL);
 		CustomModelData cmd = stack.get(DataComponents.CUSTOM_MODEL_DATA);
 		boolean explicitName = CatRealmDisplayItemResolver.hasExplicitName(stack);
-		Optional<Component> resolved = CatRealmDisplayItemResolver.resolve(itemDisplay);
+		Optional<Component> resolved = CatRealmDisplayItemResolver.resolveStack(stack);
 		StringBuilder sb = new StringBuilder(" - ItemDisplay: item=").append(itemId);
 		if (model != null) {
 			sb.append(", model=").append(model);

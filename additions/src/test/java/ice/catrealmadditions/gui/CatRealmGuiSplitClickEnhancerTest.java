@@ -175,6 +175,20 @@ class CatRealmGuiSplitClickEnhancerTest {
 		// Expired pending action does not intercept
 		CatRealmGuiSplitClickEnhancer.setPending(GuiProfile.MAIL_COMPOSE, GuiProfile.MAIL_COMPOSE.leftActionLabel(), 1_000L);
 		assertFalse(CatRealmGuiSplitClickEnhancer.tryInterceptDialog(dialog, access, null, 4_000L));
+
+		// Expired bypassReturn does not auto-cancel a later dialog
+		sentCustomId.set(null);
+		CatRealmGuiSplitClickEnhancer.setPending(GuiProfile.MAIL_COMPOSE, GuiProfile.MAIL_COMPOSE.rightLabel(), 10_000L);
+		assertTrue(CatRealmGuiSplitClickEnhancer.tryInterceptDialog(dialog, access, null, 10_500L));
+		assertEquals(bodyActionId, sentCustomId.get());
+		sentCustomId.set(null);
+		assertFalse(CatRealmGuiSplitClickEnhancer.tryInterceptDialog(
+				dialog,
+				access,
+				null,
+				10_500L + CatRealmGuiSplitClickEnhancer.BYPASS_RETURN_TTL_MS + 1L
+		));
+		assertNull(sentCustomId.get());
 	}
 
 	@Test
@@ -372,12 +386,35 @@ class CatRealmGuiSplitClickEnhancerTest {
 		assertFalse(CatRealmGuiSplitClickEnhancer.isMonthlyCardWarpItem("購買月卡！", selectActionLore));
 		assertFalse(CatRealmGuiSplitClickEnhancer.isMonthlyCardWarpItem("其他物品", monthlyCardLore));
 
-		// Room mode slot indices (cols 1-8 only)
+		// Room mode slot indices (cols 1-8 only) and tightened column-0 tab layout
 		assertFalse(CatRealmGuiSplitClickEnhancer.isRoomModeSlotIndex(0));
 		assertFalse(CatRealmGuiSplitClickEnhancer.isRoomModeSlotIndex(45));
 		assertTrue(CatRealmGuiSplitClickEnhancer.isRoomModeSlotIndex(1));
 		assertTrue(CatRealmGuiSplitClickEnhancer.isRoomModeSlotIndex(13));
 		assertTrue(CatRealmGuiSplitClickEnhancer.isRoomModeSlotIndex(53));
+
+		assertTrue(CatRealmGuiSplitClickEnhancer.isRoomModeTabLayout(
+				54,
+				List.of("PVE", "PVP", "任務", "限定", "節慶", "其他"),
+				false
+		));
+		// Reject uniform decorative border in column 0
+		assertFalse(CatRealmGuiSplitClickEnhancer.isRoomModeTabLayout(
+				54,
+				List.of("邊框", "邊框", "邊框", "邊框", "邊框"),
+				false
+		));
+		// Reject blank tab names or tabs carrying 選擇操作
+		assertFalse(CatRealmGuiSplitClickEnhancer.isRoomModeTabLayout(
+				54,
+				List.of("PVE", "   ", "任務", "限定", "節慶"),
+				false
+		));
+		assertFalse(CatRealmGuiSplitClickEnhancer.isRoomModeTabLayout(
+				54,
+				List.of("PVE", "PVP", "任務", "限定", "節慶"),
+				true
+		));
 	}
 
 	@Test
